@@ -11,7 +11,7 @@ import { useOpenFiles, sortOpenFilesByStructure } from '../../hooks/useOpenFiles
 import { useFileWatcher } from '../../hooks/useFileWatcher';
 import { useTheme } from '../../hooks/useTheme';
 import { useSourceControl } from '../../hooks/useSourceControl';
-import { getWorkspace, closeWorkspace, rephraseProactiveMessage, checkoutBranch } from '../../api/files';
+import { getWorkspace, openWorkspace, closeWorkspace, rephraseProactiveMessage, checkoutBranch } from '../../api/files';
 import { useUpdateCheck } from '../../hooks/useUpdateCheck';
 import { useProactiveHelp } from '../../hooks/useProactiveHelp';
 import { createIdleChurnSignal } from '../../services/proactiveSignals';
@@ -32,6 +32,20 @@ const RIGHT_MAX = 1200;
 const TRAY_DEFAULT = 200;
 const TRAY_MIN = 80;
 const TRAY_MAX = 600;
+
+function syncWorkspaceUrl(path: string | null) {
+  try {
+    const url = new URL(window.location.href);
+    if (path) {
+      url.searchParams.set('ws', path);
+    } else {
+      url.searchParams.delete('ws');
+    }
+    window.history.replaceState(null, '', url.toString());
+  } catch {
+    // History API unavailable — silently skip
+  }
+}
 
 function playBell() {
   try {
@@ -376,10 +390,31 @@ export function WorkbenchLayout() {
     setContextNodes([]);
   }, []);
 
-  // Restore workspace from server on mount
+  // Open workspace from ?ws= query param if provided, otherwise restore from server on mount
   useEffect(() => {
+    const rawWs = new URLSearchParams(window.location.search).get('ws')?.trim();
+    if (rawWs) {
+      const targetPath = rawWs.startsWith('/') || /^[a-zA-Z]:[/\\]/.test(rawWs) ? rawWs : `/${rawWs}`;
+      openWorkspace(targetPath)
+        .then(ws => {
+          if (ws.path) {
+            setWorkspacePath(ws.path);
+            syncWorkspaceUrl(ws.path);
+          }
+        })
+        .catch(() => {
+          getWorkspace().then(ws => {
+            if (ws.path) setWorkspacePath(ws.path);
+          }).catch(() => {});
+        });
+      return;
+    }
+
     getWorkspace().then(ws => {
-      if (ws.path) setWorkspacePath(ws.path);
+      if (ws.path) {
+        setWorkspacePath(ws.path);
+        syncWorkspaceUrl(ws.path);
+      }
     }).catch(() => {});
   }, []);
 
@@ -449,6 +484,7 @@ export function WorkbenchLayout() {
     const doSwitch = () => {
       closeAllFiles();
       setWorkspacePath(path);
+      syncWorkspaceUrl(path);
       setActiveView('explorer');
     };
 
@@ -473,6 +509,7 @@ export function WorkbenchLayout() {
   const handleCloseProject = useCallback(() => {
     closeAllFiles();
     setWorkspacePath(null);
+    syncWorkspaceUrl(null);
     closeWorkspace().catch(() => {});
   }, [closeAllFiles]);
 
