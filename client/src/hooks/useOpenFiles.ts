@@ -72,6 +72,7 @@ export function useOpenFiles() {
   const [activeFilePath, setActiveFilePath] = useState<string | null>(null);
   // Track in-flight opens to prevent duplicate fetches
   const openingPaths = useRef<Set<string>>(new Set());
+  const pendingSaves = useRef(new Map<string, Promise<void>>());
   // Holds local File objects when a project was opened via the directory picker.
   // Using a ref avoids recreating openFile/saveFile callbacks when the map changes.
   const localFileMapRef = useRef<Map<string, File> | null>(null);
@@ -233,31 +234,34 @@ export function useOpenFiles() {
 
   const saveFile = useCallback(async (filePath: string | null) => {
     if (!filePath) return;
-    setOpenFiles(prev => {
-      const file = prev.find(f => f.path === filePath);
-      if (!file || !file.isDirty) return prev;
+    const file = openFilesRef.current.find(f => f.path === filePath);
+    const previousSave = pendingSaves.current.get(filePath);
+    if (!file || (!file.isDirty && !previousSave)) return;
 
-      if (localFileMapRef.current?.has(filePath)) {
-        // Local project opened via browser picker — no write-back (File API is read-only
-        // for <input webkitdirectory>). Mark saved in-memory so the dirty indicator clears.
-        return prev.map(f =>
-          f.path === filePath ? { ...f, savedContent: f.content, isDirty: false } : f
-        );
-      }
+    const { content } = file;
+    const markSaved = () => {
+      setOpenFiles(current => current.map(f =>
+        f.path === filePath ? { ...f, savedContent: content, isDirty: f.content !== content } : f
+      ));
+    };
 
-      const saveFn = file.isExternal ? putExternalFileContent : putFileContent;
-      saveFn(filePath, file.content)
-        .then(() => {
-          setOpenFiles(current =>
-            current.map(f =>
-              f.path === filePath ? { ...f, savedContent: f.content, isDirty: false } : f
-            )
-          );
-        })
-        .catch(err => console.error('Save failed:', err));
+    if (localFileMapRef.current?.has(filePath)) {
+      // The browser directory picker provides read-only File objects.
+      markSaved();
+      return;
+    }
 
-      return prev;
-    });
+    const write = file.isExternal ? putExternalFileContent : putFileContent;
+    const pending = (previousSave ?? Promise.resolve())
+      .then(() => write(filePath, content))
+      .then(markSaved)
+      .catch(err => console.error('Save failed:', err));
+
+    pendingSaves.current.set(filePath, pending);
+    await pending;
+    if (pendingSaves.current.get(filePath) === pending) {
+      pendingSaves.current.delete(filePath);
+    }
   }, []);
 
   const openUrl = useCallback((url: string) => {
@@ -301,10 +305,12 @@ export function useOpenFiles() {
 
   /** Re-fetches a file from disk if it's open and not dirty (called by file watcher). */
   const refreshFile = useCallback((absPath: string) => {
+    if (pendingSaves.current.has(absPath)) return;
     const file = openFilesRef.current.find(f => f.path === absPath);
     if (!file || file.isDirty || file.isImage || file.isPdf || file.isUrl || file.isExternal || localFileMapRef.current?.has(absPath)) return;
     fetchFileContent(absPath)
       .then(content => {
+        if (pendingSaves.current.has(absPath)) return;
         setOpenFiles(prev =>
           prev.map(f =>
             f.path === absPath && !f.isDirty
