@@ -66,6 +66,56 @@ async function inspect(command: string, workspace: string | null): Promise<{ par
   return { parts: described.parts, matched, similarRuleLabel, autoApprovalReason };
 }
 
+function waitForApproval(
+  request: TerminalCommandRequest,
+  workspace: string | null,
+  parts: CommandPart[] | null,
+  abortSignal: { aborted: boolean },
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const finish = (approved: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      pendingCommands.delete(request.id);
+      resolve(approved);
+    };
+
+    const timer = setTimeout(() => finish(false), APPROVAL_TIMEOUT_MS);
+    pendingCommands.set(request.id, { ...request, createdAt: Date.now(), resolve: finish, workspace, parts });
+
+    const poll = setInterval(() => {
+      if (settled) {
+        clearInterval(poll);
+      } else if (abortSignal.aborted) {
+        clearInterval(poll);
+        finish(false);
+      }
+    }, 250);
+  });
+}
+
+export async function requestCommandApprovalOnce(
+  request: TerminalCommandRequest,
+  res: Response,
+  abortSignal: { aborted: boolean },
+): Promise<boolean> {
+  if (abortSignal.aborted) return false;
+  res.write(`event: command_approval\ndata: ${JSON.stringify({
+    id: request.id,
+    command: request.command,
+    reason: request.reason,
+    longRunning: request.longRunning,
+    cwd: rootPath,
+    rememberLabel: null,
+    directoryLabel: null,
+    similarLabel: null,
+    similarRuleLabel: null,
+  })}\n\n`);
+  return waitForApproval(request, rootPath, null, abortSignal);
+}
+
 export async function requestTerminalApproval(
   request: TerminalCommandRequest,
   res: Response,
@@ -97,28 +147,7 @@ export async function requestTerminalApproval(
     similarRuleLabel,
   })}\n\n`);
 
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const finish = (approved: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      pendingCommands.delete(id);
-      resolve(approved);
-    };
-
-    const timer = setTimeout(() => finish(false), APPROVAL_TIMEOUT_MS);
-    pendingCommands.set(id, { ...request, createdAt: Date.now(), resolve: finish, workspace, parts });
-
-    const poll = setInterval(() => {
-      if (settled) {
-        clearInterval(poll);
-      } else if (abortSignal.aborted) {
-        clearInterval(poll);
-        finish(false);
-      }
-    }, 250);
-  });
+  return waitForApproval(request, workspace, parts, abortSignal);
 }
 
 export async function resolveTerminalApproval(id: string, approved: boolean, remember = false, scope: RuleScope = 'exact'): Promise<boolean> {

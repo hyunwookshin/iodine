@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import { Response } from 'express';
 import { executeTool } from './fileTools';
+import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { rootPath } from '../state';
 import { redactSecrets } from './redactSecrets';
@@ -87,6 +88,10 @@ async function executeAgentToolRaw(
       preview: 'Commit message populated for review',
       error: false,
     };
+  }
+
+  if (name === 'git_sync') {
+    return gitSync(input, res, abortSignal, toolCallId);
   }
 
   if (name !== 'run_terminal_command') return executeTool(name, input, toolCallId);

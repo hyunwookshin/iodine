@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   rootPath: '/ws' as string | null,
   executeTool: vi.fn(),
+  gitSync: vi.fn(),
   requestTerminalApproval: vi.fn(),
   runTerminalCommand: vi.fn(),
 }));
@@ -14,6 +15,7 @@ vi.mock('../src/state', () => ({
   },
 }));
 vi.mock('../src/services/fileTools', () => ({ executeTool: mocks.executeTool }));
+vi.mock('../src/services/gitTools', () => ({ gitSync: mocks.gitSync }));
 vi.mock('../src/services/terminalCommands', () => ({
   requestTerminalApproval: mocks.requestTerminalApproval,
   runTerminalCommand: mocks.runTerminalCommand,
@@ -130,6 +132,17 @@ describe('git_commit_compose', () => {
     const r = await executeAgentTool('git_commit_compose', { message: ' fix: x \n' }, res, live());
     expect(parseEvent(writes[0])).toEqual({ event: 'git_commit_compose', data: { message: 'fix: x' } });
     expect(r.error).toBe(false);
+  });
+});
+
+describe('git_sync', () => {
+  it('delegates to gitSync with response, abortSignal, and toolCallId', async () => {
+    mocks.gitSync.mockResolvedValue({ content: 'Synced', preview: 'Synced', error: false });
+    const { res } = makeRes();
+    const signal = live();
+    const r = await executeAgentTool('git_sync', { remote: 'upstream' }, res, signal, 'sync-call');
+    expect(mocks.gitSync).toHaveBeenCalledWith({ remote: 'upstream' }, res, signal, 'sync-call');
+    expect(r).toEqual({ content: 'Synced', preview: 'Synced', error: false });
   });
 });
 

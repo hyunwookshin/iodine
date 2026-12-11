@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { buildTree, readFileContent, writeFileContent, validatePath } from './fileSystem';
 import { saveSnapshot } from './editSnapshots';
+import { gitCommit } from './gitTools';
 import { rootPath } from '../state';
 
 export type ToolResult = { content: string; preview: string; error: boolean };
@@ -167,6 +168,10 @@ export async function executeTool(name: string, input: Record<string, unknown>, 
       return { content, preview: content.slice(0, 200), error: false };
     }
 
+    if (name === 'git_commit') {
+      return await gitCommit(input);
+    }
+
     return { content: `Unknown tool: ${name}`, preview: `Unknown tool: ${name}`, error: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -237,6 +242,35 @@ export const TOOL_SCHEMAS = {
         message: { type: 'string', description: 'The complete commit message to place in the Source Control message editor' },
       },
       required: ['message'],
+    },
+  },
+  git_commit: {
+    description: 'Create a git commit in the workspace without requiring user approval. Optionally stage specific files or all changes before committing, and returns git output messages.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        message: { type: 'string', description: 'The commit message' },
+        files: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of workspace-relative or absolute file paths to stage before committing',
+        },
+        stage_all: {
+          type: 'boolean',
+          description: 'Set true to stage all tracked and untracked changes (git add -A) before committing',
+        },
+      },
+      required: ['message'],
+    },
+  },
+  git_sync: {
+    description: 'Sync the current branch with its remote by running git pull --rebase and pushing to the remote, bubbling all git output messages up. Runs immediately when the working tree has no staged or unstaged changes; pauses for user approval (and uses --autostash) if there are staged or unstaged changes.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        remote: { type: 'string', description: 'Remote name to sync with (defaults to "origin")' },
+        branch: { type: 'string', description: 'Branch name to sync (defaults to the currently checked-out branch)' },
+      },
     },
   },
   run_terminal_command: {
