@@ -5,7 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { useCodingAssistant } from '../../hooks/useCodingAssistant';
 import { openWorkspace, fetchOverallDiff } from '../../api/files';
 import { fetchConversations, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
-import { UIMessage, UIBlock } from '../../types';
+import { UIMessage, UIBlock, ChatAttachment, AttachmentMimeType } from '../../types';
 import { PROVIDERS } from '../../providers';
 import type { Provider } from '../../providers';
 import type { FileNode } from '../../types';
@@ -190,6 +190,71 @@ function MicIcon({ size = 13 }: { size?: number }) {
   );
 }
 
+function PaperclipIcon({ size = 13 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+    </svg>
+  );
+}
+
+const ATTACHMENT_TYPES: Record<string, { mimeType: AttachmentMimeType; kind: ChatAttachment['kind'] }> = {
+  png: { mimeType: 'image/png', kind: 'image' },
+  jpg: { mimeType: 'image/jpeg', kind: 'image' },
+  jpeg: { mimeType: 'image/jpeg', kind: 'image' },
+  gif: { mimeType: 'image/gif', kind: 'image' },
+  pdf: { mimeType: 'application/pdf', kind: 'pdf' },
+  txt: { mimeType: 'text/plain', kind: 'text' },
+};
+const ATTACHMENT_ACCEPT = Object.keys(ATTACHMENT_TYPES).map(ext => '.' + ext).join(',');
+const MAX_ATTACHMENTS = 10;
+// Anthropic caps images at 5 MB; PDFs and text get more room. The server enforces the same ceiling.
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+async function readAttachment(file: File): Promise<ChatAttachment> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const type = ATTACHMENT_TYPES[ext];
+  if (!type) throw new Error(`${file.name}: only ${ATTACHMENT_ACCEPT.replace(/,/g, ', ')} files can be attached`);
+  const limit = type.kind === 'image' ? MAX_IMAGE_BYTES : MAX_FILE_BYTES;
+  if (file.size > limit) throw new Error(`${file.name} is larger than ${limit / 1024 / 1024} MB`);
+  const data = type.kind === 'text'
+    ? await file.text()
+    : await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+      reader.onerror = () => reject(reader.error ?? new Error(`Could not read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+  return { id: crypto.randomUUID(), name: file.name, mimeType: type.mimeType, kind: type.kind, data, size: file.size };
+}
+
+function AttachmentChip({ attachment, onRemove }: { attachment: ChatAttachment; onRemove?: () => void }) {
+  const isImage = attachment.kind === 'image';
+  return (
+    <div title={attachment.name} style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 5, background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 8, padding: isImage ? 2 : '3px 8px', fontSize: 11, color: 'var(--color-text-secondary)', maxWidth: 180 }}>
+      {isImage
+        ? <img src={`data:${attachment.mimeType};base64,${attachment.data}`} alt={attachment.name} style={{ display: 'block', width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }} />
+        : <><span style={{ fontSize: 10, flexShrink: 0 }}>{attachment.kind === 'pdf' ? '📕' : '📄'}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachment.name}</span></>}
+      {onRemove && <button onClick={onRemove} title="Remove attachment" style={isImage
+        ? { position: 'absolute', top: -6, right: -6, width: 16, height: 16, borderRadius: '50%', border: '1px solid var(--color-border)', background: 'var(--color-bg-sidebar)', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 11, lineHeight: 1, padding: 0 }
+        : { background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button>}
+    </div>
+  );
+}
+
+function UserMessageBubble({ msg }: { msg: UIMessage & { role: 'user' } }) {
+  return (
+    <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'flex-end' }}>
+      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '100%' }}>
+        <div style={{ alignSelf: 'stretch', fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>You</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div>
+        {msg.attachments && msg.attachments.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginBottom: msg.content ? 4 : 0 }}>{msg.attachments.map(att => <AttachmentChip key={att.id} attachment={att} />)}</div>}
+        {msg.content && <div style={{ background: 'var(--color-bg-user-bubble)', borderRadius: 16, padding: '8px 10px', fontSize: 13, color: 'var(--color-text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', textAlign: 'left' }}>{msg.content}</div>}
+      </div>
+    </div>
+  );
+}
+
 function SpeakingWave() {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'flex-end', gap: 2, height: 12 }}>
@@ -201,7 +266,7 @@ function SpeakingWave() {
 }
 
 function MessageBubble({ msg, isLast, sendApproval, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled }: { msg: UIMessage; isLast: boolean; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: 'exact' | 'directory' | 'similar') => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void }) {
-  if (msg.role === 'user') return <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'flex-end' }}><div style={{ display: 'inline-flex', flexDirection: 'column', maxWidth: '100%' }}><div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>You</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div><div style={{ background: 'var(--color-bg-user-bubble)', borderRadius: 16, padding: '8px 10px', fontSize: 13, color: 'var(--color-text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', textAlign: 'left' }}>{msg.content}</div></div></div>;
+  if (msg.role === 'user') return <UserMessageBubble msg={msg} />;
   const isStreaming = msg.isStreaming;
   const hasFileTool = msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
   const verballyText = !isStreaming ? msg.blocks.filter((b): b is UIBlock & { type: 'text' } => b.type === 'text').map(b => b.content).join('\n\n').trim() : '';
@@ -260,6 +325,9 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   useImperativeHandle(ref, () => ({ injectProactiveMessage, showPendingProactive, notifyEditorActivity, focus: () => textareaRef.current?.focus() }), [injectProactiveMessage, showPendingProactive, notifyEditorActivity]);
   const [input, setInput] = useState(''); const [isTutorMode, setIsTutorMode] = useState(true); const [providerStatus, setProviderStatus] = useState<Record<string, boolean>>({}); const [showHelp, setShowHelp] = useState(false); const apiConfigured = providerStatus[provider.id] ?? null; const [wsInput, setWsInput] = useState(''); const [wsOpening, setWsOpening] = useState(false); const [wsError, setWsError] = useState<string | null>(null); const scrollRef = useRef<HTMLDivElement>(null);
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [pastConversations, setPastConversations] = useState<ConversationRecord[]>([]);
   const [showConversations, setShowConversations] = useState(false);
   const [iogramCollapsed, setIogramCollapsed] = useState(true);
@@ -334,7 +402,19 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const handleSetWorkspace = async () => { if (!wsInput.trim()) return; setWsOpening(true); setWsError(null); try { const result = await openWorkspace(wsInput.trim()); if (result.path) { onWorkspaceOpen(result.path); setWsInput(''); } } catch (err) { setWsError(err instanceof Error ? err.message : 'Failed to open folder'); } finally { setWsOpening(false); } };
   useEffect(() => { if (!showConversations && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [uiMessages, showConversations]);
   useEffect(() => { if (meetingActive) setShowConversations(false); }, [meetingActive]);
-  const handleSend = () => { const text = input.trim(); if (!text || isLoading || conversationsLoading || meetingActive) return; setInput(''); const isFresh = showConversations; setShowConversations(false); if (isFresh) { clearMessages(); } const editorContext = getEditorContext?.() ?? null; const ctxPaths = contextNodes.map(n => !workspacePath ? n.path : n.path.startsWith(workspacePath + '/') ? n.path.slice(workspacePath.length + 1) : n.path); onClearContextNodes(); const extraCtx = commitDiffContext?.content ?? undefined; onClearCommitDiffContext?.(); sendMessage(text, activeFilePath, editorContext, ctxPaths.length > 0 ? ctxPaths : undefined, isTutorMode, isFresh, extraCtx); onMessageSent?.(); };
+  const handleAttachFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setAttachmentError(null);
+    const room = MAX_ATTACHMENTS - attachments.length;
+    const picked = Array.from(files);
+    if (picked.length > room) setAttachmentError(`Up to ${MAX_ATTACHMENTS} files can be attached to one message.`);
+    const results = await Promise.allSettled(picked.slice(0, Math.max(0, room)).map(readAttachment));
+    const added = results.flatMap(r => r.status === 'fulfilled' ? [r.value] : []);
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+    if (failed) setAttachmentError(failed.reason instanceof Error ? failed.reason.message : String(failed.reason));
+    if (added.length > 0) setAttachments(prev => [...prev, ...added]);
+  };
+  const handleSend = () => { const text = input.trim(); if ((!text && attachments.length === 0) || isLoading || conversationsLoading || meetingActive) return; setInput(''); const sentAttachments = attachments; setAttachments([]); setAttachmentError(null); const isFresh = showConversations; setShowConversations(false); if (isFresh) { clearMessages(); } const editorContext = getEditorContext?.() ?? null; const ctxPaths = contextNodes.map(n => !workspacePath ? n.path : n.path.startsWith(workspacePath + '/') ? n.path.slice(workspacePath.length + 1) : n.path); onClearContextNodes(); const extraCtx = commitDiffContext?.content ?? undefined; onClearCommitDiffContext?.(); sendMessage(text, activeFilePath, editorContext, ctxPaths.length > 0 ? ctxPaths : undefined, isTutorMode, isFresh, extraCtx, sentAttachments.length > 0 ? sentAttachments : undefined); onMessageSent?.(); };
   const handleDeleteConversation = async (id: string) => {
     if (!workspacePath) return;
     await apiDeleteConversation(workspacePath, id);
@@ -506,6 +586,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     recordingStreamRef.current?.getTracks().forEach(t => t.stop());
   }, []);
 
+  const hasDraft = input.trim().length > 0 || attachments.length > 0;
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); } };
   return <div className={isWatching ? 'assistant-panel assistant-panel-attention' : 'assistant-panel'} style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', position: 'relative' }}><style>{`@keyframes shimmer-sweep { 0% { background-position: 200% center; } 100% { background-position: -200% center; } } @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } } @keyframes wave-bar { from { height: 2px; } to { height: 11px; } } .wave-bar { animation: wave-bar 0.65s ease-in-out infinite alternate; } @keyframes watching-pulse { 0%, 100% { opacity: .4; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.15); } } @keyframes assistant-attention { 0%, 100% { box-shadow: inset 0 0 0 1px #e7c54770, 0 0 0 0 #e7c54700, 0 0 10px #e7c54745; } 50% { box-shadow: inset 0 0 0 2px #e7c547, 0 0 0 7px #e7c54735, 0 0 30px #e7c547aa; } } .assistant-panel-attention { animation: assistant-attention 1.15s ease-in-out infinite; } @keyframes ack-pulse { 0%, 100% { box-shadow: 0 0 0 0 #e7c54700, 0 0 6px #e7c54760; } 50% { box-shadow: 0 0 0 4px #e7c54740, 0 0 18px #e7c547cc; } } .ack-pulse { animation: ack-pulse 1.15s ease-in-out infinite; } @media (prefers-reduced-motion: reduce) { .ack-pulse { animation: none; box-shadow: 0 0 10px #e7c547aa; } } .watching-dot { display:inline-block; width:10px; height:10px; border-radius:50%; background:#e7c547; box-shadow:0 0 0 3px #e7c54745, 0 0 14px #e7c547; animation:watching-pulse .7s ease-in-out infinite; flex-shrink:0; } .watching-alert { color:#e7c547; font-weight:700; font-style:normal; text-shadow:0 0 8px #e7c54780; } .md-body { font-size:13px; color:var(--color-text-primary); line-height:1.6; word-break:break-word; margin-bottom:4px; } .md-body > *:first-child { margin-top:0; } .md-body > *:last-child { margin-bottom:0; } .md-body h1,.md-body h2,.md-body h3,.md-body h4 { font-weight:600; margin:10px 0 4px; } .md-body h1 { font-size:16px; } .md-body h2 { font-size:14px; } .md-body h3,.md-body h4 { font-size:13px; } .md-body p { margin:4px 0; } .md-body ul,.md-body ol { margin:4px 0; padding-left:18px; } .md-body li { margin:2px 0; } .md-body strong { font-weight:600; } .md-body em { font-style:italic; } .md-body blockquote { border-left:3px solid var(--color-border); margin:6px 0; padding:2px 10px; color:var(--color-text-secondary); } .md-body hr { border:none; border-top:1px solid var(--color-border); margin:8px 0; } .md-body a { color:#4fc1ff; text-decoration:underline; } .md-body table { border-collapse:collapse; font-size:12px; margin:6px 0; width:100%; } .md-body th,.md-body td { border:1px solid var(--color-border); padding:4px 8px; text-align:left; } .md-body th { background:#ffffff0a; font-weight:600; } .md-pre { background:var(--color-bg-editor); border:1px solid var(--color-border); border-radius:5px; padding:8px 10px; overflow-x:auto; margin:6px 0; font-size:12px; font-family:monospace; white-space:pre; } .md-code-inline { background:#ffffff12; border-radius:5px; padding:1px 4px; font-size:12px; font-family:monospace; }`}</style>
       <div style={{ display: 'flex', alignItems: 'center', padding: '0 10px', borderBottom: showHelp ? 'none' : '1px solid var(--color-border)', flexShrink: 0, gap: 6, height: 36 }}>
@@ -565,6 +646,8 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         {activeSystemNode && onOpenNode && <button onClick={() => onOpenNode(activeSystemNode)} title="Navigate to this node in System View" style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 5, background: 'transparent', border: '1px solid var(--color-accent, #0e639c)', borderRadius: 999, padding: '2px 8px', fontSize: 11, color: 'var(--color-accent, #0e639c)', cursor: 'pointer', flexShrink: 0 }}>◎ {activeSystemNode}</button>}
         {commitDiffContext && <div style={{ display: 'flex', alignItems: 'center', gap: 3, background: 'rgba(78,201,176,0.08)', border: '1px solid rgba(78,201,176,0.3)', borderRadius: 999, padding: '2px 6px 2px 7px', fontSize: 11, color: '#4ec9b0', alignSelf: 'flex-start', maxWidth: '100%' }}><span style={{ fontSize: 10, flexShrink: 0 }}>⎇</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>commit {commitDiffContext.shortHash}</span><button onClick={onClearCommitDiffContext} title="Remove diff context" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4ec9b0', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button></div>}
         {contextNodes.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{contextNodes.map(node => <div key={node.path} style={{ display: 'flex', alignItems: 'center', gap: 3, background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 6px 2px 7px', fontSize: 11, color: 'var(--color-text-secondary)', maxWidth: '100%' }}><span style={{ fontSize: 10, flexShrink: 0 }}>{node.type === 'directory' ? '📁' : '📄'}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{node.name}</span><button onClick={() => onRemoveContextNode(node.path)} title="Remove from context" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button></div>)}</div>}
+        {attachments.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingTop: 4 }}>{attachments.map(att => <AttachmentChip key={att.id} attachment={att} onRemove={() => setAttachments(prev => prev.filter(a => a.id !== att.id))} />)}</div>}
+        {attachmentError && <div style={{ padding: '6px 10px', background: '#f4877112', border: '1px solid #f4877160', borderRadius: 6, fontSize: 11, color: '#f48771', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span>📎 {attachmentError}</span><button onClick={() => setAttachmentError(null)} style={{ background: 'none', border: 'none', color: '#f48771', cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: '0 2px' }}>×</button></div>}
         {verballyError && <div style={{ padding: '6px 10px', background: '#f4877112', border: '1px solid #f4877160', borderRadius: 6, fontSize: 11, color: '#f48771', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span>🔊 Voice Memo: {verballyError}</span><button onClick={() => setVerballyError(null)} style={{ background: 'none', border: 'none', color: '#f48771', cursor: 'pointer', fontSize: 13, lineHeight: 1, padding: '0 2px' }}>×</button></div>}
         {meetingError && <div style={{ padding: '6px 10px', background: '#f4877112', border: '1px solid #f4877160', borderRadius: 6, fontSize: 11, color: '#f48771' }}>🎙 {meetingError}</div>}
         {isWatching && <div className="watching-alert" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '7px 10px', border: '1px solid #e7c547', borderRadius: 6, background: '#e7c54718' }}><span className="watching-dot" />Assistant is actively watching your progress</div>}
@@ -605,8 +688,10 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         }} title="Start a live voice meeting" style={{ alignSelf: 'stretch', background: 'rgba(78,201,176,0.1)', border: '1px solid rgba(78,201,176,0.35)', borderRadius: 8, color: '#4ec9b0', cursor: 'pointer', fontSize: 12, padding: '7px 12px', fontWeight: 600, textAlign: 'center' }}>Start a meeting</button>}
         {meetingActive && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, padding: '7px 10px', border: '1px solid rgba(78,201,176,0.4)', borderRadius: 6, background: 'rgba(78,201,176,0.08)', color: '#4ec9b0' }}><span style={{ width: 7, height: 7, borderRadius: '50%', background: '#f5a623', boxShadow: '0 0 6px #f5a62399', display: 'inline-block', flexShrink: 0, animation: 'meeting-dot-pulse 2s ease-in-out infinite' }} />Live meeting in progress — chat is paused</div>}
         <textarea ref={textareaRef} value={input} onChange={e => { setInput(e.target.value); onUserTyping?.(); }} onKeyDown={handleKeyDown} placeholder="Ask anything… (Enter to send, Shift+Enter for newline)" rows={3} disabled={isLoading || !!meetingActive} style={{ background: 'var(--color-bg-input)', border: '1px solid var(--color-border)', borderRadius: 10, color: 'var(--color-text-primary)', fontSize: 12, padding: '9px 11px', resize: 'none', fontFamily: 'inherit', outline: 'none', width: '100%', boxSizing: 'border-box', opacity: meetingActive ? 0.4 : 1 }} />
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><button role="switch" aria-checked={isTutorMode} onClick={() => setIsTutorMode(v => !v)} title={isTutorMode ? 'Mentor Mode on — AI will guide you step by step' : 'Enable Mentor Mode'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: '5px 4px', color: isTutorMode ? '#4ec9b0' : 'var(--color-text-secondary)', fontSize: 11, fontWeight: isTutorMode ? 600 : 400 }}><span style={{ position: 'relative', width: 26, height: 15, borderRadius: 999, background: isTutorMode ? '#4ec9b0' : 'var(--color-border)', transition: 'background .15s ease', flexShrink: 0 }}><span style={{ position: 'absolute', top: 2, left: isTutorMode ? 13 : 2, width: 11, height: 11, borderRadius: '50%', background: '#fff', transition: 'left .15s ease' }} /></span>Mentor</button>{isLoading && <button onClick={() => stopExecution()} style={{ background: '#f4877118', border: '1px solid #f4877160', borderRadius: 999, color: '#f48771', cursor: 'pointer', fontSize: 12, padding: '5px 14px', fontWeight: 600 }}>Stop</button>}<button onClick={isRecording ? stopRecording : startRecording} disabled={isTranscribing || !!meetingActive} title={isRecording ? 'Stop recording' : isTranscribing ? 'Transcribing…' : 'Voice input'} style={{ background: isRecording ? '#f4877118' : 'none', border: `1px solid ${isRecording ? '#f48771' : 'var(--color-border)'}`, borderRadius: 999, color: isRecording ? '#f48771' : isTranscribing ? 'var(--color-text-secondary)' : 'var(--color-text-secondary)', cursor: isTranscribing || meetingActive ? 'default' : 'pointer', padding: '5px 8px', display: 'inline-flex', alignItems: 'center', transition: 'background 0.15s ease, border-color 0.15s ease', opacity: meetingActive ? 0.4 : 1 }}>{isTranscribing ? <span style={{ fontSize: 11 }}>…</span> : <MicIcon />}</button><button onClick={handleSend} disabled={isLoading || !input.trim() || !!meetingActive} style={{ background: isLoading || !input.trim() || meetingActive ? '#ffffff18' : '#0e639c', border: 'none', borderRadius: 999, color: isLoading || !input.trim() || meetingActive ? 'var(--color-text-secondary)' : '#fff', cursor: isLoading || !input.trim() || meetingActive ? 'default' : 'pointer', fontSize: 12, padding: '5px 15px', fontWeight: 600 }}>{isLoading ? 'Thinking…' : 'Send'}</button></div>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+          <input ref={fileInputRef} type="file" accept={ATTACHMENT_ACCEPT} multiple hidden onChange={e => { void handleAttachFiles(e.target.files); e.target.value = ''; }} />
+          <button onClick={() => fileInputRef.current?.click()} disabled={isLoading || !!meetingActive || attachments.length >= MAX_ATTACHMENTS} title="Attach images, PDFs, or text files" aria-label="Attach files" style={{ background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 999, color: 'var(--color-text-secondary)', cursor: isLoading || meetingActive || attachments.length >= MAX_ATTACHMENTS ? 'default' : 'pointer', padding: '5px 8px', display: 'inline-flex', alignItems: 'center', opacity: isLoading || meetingActive ? 0.4 : 1 }}><PaperclipIcon /></button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><button role="switch" aria-checked={isTutorMode} onClick={() => setIsTutorMode(v => !v)} title={isTutorMode ? 'Mentor Mode on — AI will guide you step by step' : 'Enable Mentor Mode'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: '5px 4px', color: isTutorMode ? '#4ec9b0' : 'var(--color-text-secondary)', fontSize: 11, fontWeight: isTutorMode ? 600 : 400 }}><span style={{ position: 'relative', width: 26, height: 15, borderRadius: 999, background: isTutorMode ? '#4ec9b0' : 'var(--color-border)', transition: 'background .15s ease', flexShrink: 0 }}><span style={{ position: 'absolute', top: 2, left: isTutorMode ? 13 : 2, width: 11, height: 11, borderRadius: '50%', background: '#fff', transition: 'left .15s ease' }} /></span>Mentor</button>{isLoading && <button onClick={() => stopExecution()} style={{ background: '#f4877118', border: '1px solid #f4877160', borderRadius: 999, color: '#f48771', cursor: 'pointer', fontSize: 12, padding: '5px 14px', fontWeight: 600 }}>Stop</button>}<button onClick={isRecording ? stopRecording : startRecording} disabled={isTranscribing || !!meetingActive} title={isRecording ? 'Stop recording' : isTranscribing ? 'Transcribing…' : 'Voice input'} style={{ background: isRecording ? '#f4877118' : 'none', border: `1px solid ${isRecording ? '#f48771' : 'var(--color-border)'}`, borderRadius: 999, color: isRecording ? '#f48771' : isTranscribing ? 'var(--color-text-secondary)' : 'var(--color-text-secondary)', cursor: isTranscribing || meetingActive ? 'default' : 'pointer', padding: '5px 8px', display: 'inline-flex', alignItems: 'center', transition: 'background 0.15s ease, border-color 0.15s ease', opacity: meetingActive ? 0.4 : 1 }}>{isTranscribing ? <span style={{ fontSize: 11 }}>…</span> : <MicIcon />}</button><button onClick={handleSend} disabled={isLoading || !hasDraft || !!meetingActive} style={{ background: isLoading || !hasDraft || meetingActive ? '#ffffff18' : '#0e639c', border: 'none', borderRadius: 999, color: isLoading || !hasDraft || meetingActive ? 'var(--color-text-secondary)' : '#fff', cursor: isLoading || !hasDraft || meetingActive ? 'default' : 'pointer', fontSize: 12, padding: '5px 15px', fontWeight: 600 }}>{isLoading ? 'Thinking…' : 'Send'}</button></div>
         </div>
       </div>
     </div>;

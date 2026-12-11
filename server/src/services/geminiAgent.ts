@@ -3,6 +3,7 @@ import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
+import { type ChatMessage, toGeminiParts } from './chatAttachments';
 
 export async function loadGeminiKey(): Promise<string> {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
@@ -73,7 +74,7 @@ type GeminiContent = {
 };
 
 export async function runGeminiAgentLoop(
-  messages: { role: 'user' | 'assistant'; content: string }[],
+  messages: ChatMessage[],
   model: string,
   res: Response,
   abortSignal: { aborted: boolean },
@@ -88,7 +89,7 @@ export async function runGeminiAgentLoop(
   // Build Gemini contents array — 'assistant' → 'model'
   const history: GeminiContent[] = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }],
+    parts: toGeminiParts(m),
   }));
 
   while (true) {

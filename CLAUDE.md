@@ -255,6 +255,19 @@ Files and folders can be pinned to the Coding Assistant via the `+` hover menu i
 | `client/src/components/right/CodingAssistant.tsx` | Renders chips above the textarea. In `handleSend` converts nodes to workspace-relative paths, clears chips, and passes paths to `sendMessage`. |
 | `client/src/hooks/useCodingAssistant.ts` | `sendMessage` accepts `contextPaths?: string[]`. If present, prepends a `**Relevant paths hint**` block to the API content (before User Visual Context). |
 
+#### Chat File Attachments
+
+The paperclip button at the left of the Coding Assistant action bar attaches `.png`, `.jpg`/`.jpeg`, `.gif`, `.pdf` and `.txt` files to the next message. A message can be sent with attachments and no text.
+
+| File | Role |
+|------|------|
+| `client/src/components/right/CodingAssistant.tsx` | `readAttachment` reads files (base64 for images/PDFs, UTF-8 for text) and enforces 5 MB per image, 10 MB otherwise, and 10 files per message. Shows removable chips above the textarea and the attachments in the user bubble. |
+| `client/src/hooks/useCodingAssistant.ts` | `sendMessage` takes `attachments` as its 8th argument and stores them on both the UI message and the history entry. Text attachments are redacted when the secret firewall is on. |
+| `server/src/services/chatAttachments.ts` | Validation (`isValidAttachmentList`) plus one mapper per provider: Anthropic `image`/`document`, OpenAI `image_url`/`file` (chat) and `input_image`/`input_file` (responses), Gemini `inlineData`. Text files become a labelled text part. Files go before the typed text. |
+| `server/src/routes/agent.ts`, `server/src/routes/conversations.ts` | Reject malformed attachments; saved conversations keep them so reloads still show them. |
+
+History resends every earlier attachment on each turn, so `express.json` allows 50 MB in `server/src/app.ts`.
+
 #### Right Panel & Provider/Model Display
 
 The right panel contains three tabs: **Conversation**, **Build**, and **System View**. Each tab can use a different LLM provider and model. The **Provider/Model callout** (showing current provider name and model label) appears above all three tabs *except* the Conversation tab, where the provider and model are set directly within the chat UI and displaying them would be redundant.

@@ -45,11 +45,32 @@ export type UIBlock =
       /** What a saved rule would cover, or null when this command can never be remembered. */
       rememberLabel?: string | null; directoryLabel?: string | null; similarLabel?: string | null; similarRuleLabel?: string | null; autoApproved?: boolean; autoApprovalReason?: string | null };
 
+export type AttachmentMimeType =
+  | 'image/png'
+  | 'image/jpeg'
+  | 'image/gif'
+  | 'application/pdf'
+  | 'text/plain';
+
+export interface ChatAttachment {
+  id: string;
+  name: string;
+  mimeType: AttachmentMimeType;
+  kind: 'image' | 'pdf' | 'text';
+  /** Base64 data (without data: prefix) for images/PDFs; UTF-8 text for text/plain. */
+  data: string;
+  size: number;
+}
+
 export type UIMessage =
-  | { id: string; role: 'user'; content: string; timestamp: number }
+  | { id: string; role: 'user'; content: string; timestamp: number; attachments?: ChatAttachment[] }
   | { id: string; role: 'assistant'; blocks: UIBlock[]; isStreaming: boolean; timestamp: number };
 
-export interface HistoryMessage { role: 'user' | 'assistant'; content: string; }
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: ChatAttachment[];
+}
 
 export const SONNET_MODELS = [
   { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },

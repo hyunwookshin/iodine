@@ -20,6 +20,7 @@ import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
 import Anthropic from '@anthropic-ai/sdk';
+import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 
 const GRAPH_FILE_LIMIT = 160;
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.venv', 'venv']);
@@ -91,7 +92,7 @@ router.post('/agent/revert', async (req, res) => {
 
 router.post('/agent/chat', async (req, res) => {
   const { messages, model, provider, activeFile, tutorMode, redactSecrets } = req.body as {
-    messages?: { role: 'user' | 'assistant'; content: string }[];
+    messages?: ChatMessage[];
     model?: string;
     provider?: string;
     activeFile?: string | null;
@@ -103,6 +104,9 @@ router.post('/agent/chat', async (req, res) => {
 
   if (!messages || !Array.isArray(messages)) {
     return res.status(400).json({ error: 'messages array is required' });
+  }
+  if (!messages.every(m => isValidAttachmentList(m?.attachments))) {
+    return res.status(400).json({ error: 'Unsupported or oversized attachment' });
   }
 
   const selectedModel = model || 'claude-sonnet-4-6';
@@ -133,7 +137,7 @@ router.post('/agent/chat', async (req, res) => {
     } else if (selectedProvider === 'google') {
       await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact);
     } else {
-      const history: Anthropic.MessageParam[] = messages.map(m => ({ role: m.role, content: m.content }));
+      const history: Anthropic.MessageParam[] = messages.map(toAnthropicMessage);
       await runAgentLoop(history, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact);
     }
   } catch (err: unknown) {

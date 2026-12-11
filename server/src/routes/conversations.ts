@@ -3,11 +3,12 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { type ChatMessage, isValidAttachmentList } from '../services/chatAttachments';
 
 export interface ConversationRecord {
   id: string;
   timestamp: number;
-  history: { role: 'user' | 'assistant'; content: string }[];
+  history: ChatMessage[];
   uiMessages: unknown[];
   summary?: string;
 }
@@ -40,7 +41,8 @@ function isValidHistory(value: unknown): value is ConversationRecord['history'] 
     && value.every(message => isObject(message)
       && (message.role === 'user' || message.role === 'assistant')
       && typeof message.content === 'string'
-      && message.content.length <= MAX_CONTENT_LENGTH);
+      && message.content.length <= MAX_CONTENT_LENGTH
+      && isValidAttachmentList(message.attachments));
 }
 
 function isValidUiBlock(value: unknown): boolean {
@@ -78,7 +80,7 @@ function isValidUiBlock(value: unknown): boolean {
 function isValidUiMessage(value: unknown): boolean {
   if (!isObject(value) || (value.role !== 'user' && value.role !== 'assistant')) return false;
   if (typeof value.id !== 'string' || typeof value.timestamp !== 'number' || !Number.isFinite(value.timestamp)) return false;
-  if (value.role === 'user') return typeof value.content === 'string';
+  if (value.role === 'user') return typeof value.content === 'string' && isValidAttachmentList(value.attachments);
   return Array.isArray(value.blocks) && value.blocks.every(isValidUiBlock) && typeof value.isStreaming === 'boolean';
 }
 

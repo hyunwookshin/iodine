@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { UIMessage, UIBlock, HistoryMessage } from '../types';
+import { UIMessage, UIBlock, HistoryMessage, ChatAttachment } from '../types';
 import type { Provider } from '../providers';
 import { fetchOverallDiff } from '../api/files';
 import { saveConversation, clearConversations, type ConversationRecord } from '../api/conversations';
@@ -469,8 +469,9 @@ export function useCodingAssistant(
 
   // ── sendMessage ───────────────────────────────────────────────────────────────
 
-  const sendMessage = useCallback(async (text: string, activeFilePath?: string | null, editorContext?: string | null, contextPaths?: string[], tutorMode?: boolean, fresh?: boolean, extraContext?: string | null) => {
-    if (!text.trim() || isLoading) return;
+  const sendMessage = useCallback(async (text: string, activeFilePath?: string | null, editorContext?: string | null, contextPaths?: string[], tutorMode?: boolean, fresh?: boolean, extraContext?: string | null, attachments?: ChatAttachment[]) => {
+    const hasAttachments = Boolean(attachments && attachments.length > 0);
+    if ((!text.trim() && !hasAttachments) || isLoading) return;
 
     const sendWorkspacePath = workspacePathRef.current;
     const sendConversationId = conversationIdRef.current;
@@ -483,7 +484,18 @@ export function useCodingAssistant(
     streamingTextRef.current = '';
     toolUsedInTurnRef.current = false;
 
-    const userMsg: UIMessage = { id: uid(), role: 'user', content: text, timestamp: Date.now() };
+    const redact = redactSecretsEnabledRef.current;
+    const sanitizedAttachments = hasAttachments
+      ? attachments!.map(att => (redact && att.kind === 'text' ? { ...att, data: redactSecrets(att.data) } : att))
+      : undefined;
+
+    const userMsg: UIMessage = {
+      id: uid(),
+      role: 'user',
+      content: text,
+      timestamp: Date.now(),
+      ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
+    };
     const assistantId = uid();
     const assistantMsg: UIMessage = { id: assistantId, role: 'assistant', blocks: [], isStreaming: true, timestamp: Date.now() };
 
@@ -521,11 +533,17 @@ export function useCodingAssistant(
       apiContent += `\n\n---\n${extraContext}`;
     }
     // Firewall: mask secrets from every client-side source before it reaches the AI.
-    const redact = redactSecretsEnabledRef.current;
     if (redact) {
       apiContent = redactSecrets(apiContent);
     }
-    const newHistory: HistoryMessage[] = [...(fresh ? [] : history), { role: 'user', content: apiContent }];
+    const newHistory: HistoryMessage[] = [
+      ...(fresh ? [] : history),
+      {
+        role: 'user',
+        content: apiContent,
+        ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
+      },
+    ];
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -540,7 +558,10 @@ export function useCodingAssistant(
           const routeResponse = await fetch(`${FAST_API_BASE}/api/route`, {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({prompt: newHistory, models: provider.models}),
+            body: JSON.stringify({
+              prompt: newHistory.map(({ role, content }) => ({ role, content })),
+              models: provider.models,
+            }),
             signal: controller.signal,
           });
           if (routeResponse.ok) {
@@ -752,7 +773,14 @@ export function useCodingAssistant(
                     const resp = await fetch('/api/proactive/conversation-summary', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ history: finalHistory, provider: provider.id, model }),
+                      body: JSON.stringify({
+                        history: finalHistory.map(m => ({
+                          role: m.role,
+                          content: m.content || (m.attachments?.map(a => `[Attached ${a.name}]`).join(' ') ?? ''),
+                        })),
+                        provider: provider.id,
+                        model,
+                      }),
                     });
                     if (!resp.ok || sendGeneration !== sessionGenerationRef.current) return;
                     const { summary } = await resp.json() as { summary: string | null };

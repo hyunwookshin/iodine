@@ -3,6 +3,7 @@ import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
+import { type ChatMessage, toOpenAIChatMessage, toOpenAIResponsesInput } from './chatAttachments';
 
 export async function loadOpenAIKey(): Promise<string> {
   if (process.env.OPENAI_TOKEN) return process.env.OPENAI_TOKEN;
@@ -49,14 +50,14 @@ function writeSSE(res: Response, event: string, data: unknown) {
 // on /v1/chat/completions. Emits the same SSE events as the chat-completions loop.
 async function runResponsesAgentLoop(
   client: OpenAI,
-  messages: { role: 'user' | 'assistant'; content: string }[],
+  messages: ChatMessage[],
   model: string,
   res: Response,
   abortSignal: { aborted: boolean },
   systemPrompt: string,
   redact: boolean = true,
 ) {
-  const input: OpenAI.Responses.ResponseInputItem[] = messages.map(m => ({ role: m.role, content: m.content }));
+  const input: OpenAI.Responses.ResponseInputItem[] = messages.map(toOpenAIResponsesInput);
 
   while (true) {
     if (abortSignal.aborted) return;
@@ -118,7 +119,7 @@ async function runResponsesAgentLoop(
 }
 
 export async function runOpenAIAgentLoop(
-  messages: { role: 'user' | 'assistant'; content: string }[],
+  messages: ChatMessage[],
   model: string,
   res: Response,
   abortSignal: { aborted: boolean },
@@ -138,7 +139,7 @@ export async function runOpenAIAgentLoop(
 
   const history: OpenAI.ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
-    ...messages.map(m => ({ role: m.role, content: m.content })),
+    ...messages.map(toOpenAIChatMessage),
   ];
 
   while (true) {
