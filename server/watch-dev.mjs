@@ -32,7 +32,9 @@ function killTree(child, signal = 'SIGTERM') {
   if (process.platform === 'win32') {
     spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
   } else {
-    child.kill(signal);
+    // Signal the whole group: killing only the wrapper shell orphans the node
+    // server, which keeps the port and makes every later restart fail.
+    try { process.kill(-child.pid, signal); } catch { child.kill(signal); }
   }
 }
 let pendingRestart = false;
@@ -44,6 +46,8 @@ function startServer() {
   proc = spawn('tsx', ['src/index.ts'], {
     stdio: 'inherit',
     shell: true,
+    // Own process group on POSIX so killTree can signal tsx and its node child together.
+    detached: process.platform !== 'win32',
     cwd: __dirname,
     env: { ...process.env },
   });
