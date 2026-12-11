@@ -21,10 +21,6 @@ export const PROVIDERS: Provider[] = [
       { id: 'claude-sonnet-5-5',        label: 'Claude Sonnet 5.5'},
       { id: 'claude-opus-5-5',          label: 'Claude Opus 5.5'},
       { id: 'claude-fable-5-2',         label: 'Claude Fable 5.2' },
-      { id: 'claude-fable-5-1',         label: 'Claude Fable 5.1' },
-      { id: 'claude-fable-5',           label: 'Claude Fable 5' },
-      { id: 'claude-opus-5',            label: 'Claude Opus 5' },
-      { id: 'claude-sonnet-5',          label: 'Claude Sonnet 5' },
     ],
     setupTitle: 'Anthropic API key',
     setupInstructions:
@@ -43,11 +39,9 @@ export const PROVIDERS: Provider[] = [
     // and RESPONSES_API_MODEL_PREFIXES in server/src/services/openaiAgent.ts,
     // otherwise the model may be routed to the wrong API or miss reasoning handling.
     models: [
-      { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol'},
-      { id: 'gpt-6-astra', label: 'GPT-6 Astra'},
-      { id: 'gpt-5.6-sol',   label: 'GPT-5.6 Sol' },
-      { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
-      { id: 'gpt-5.6-luna',  label: 'GPT-5.6 Luna' },
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna'},
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol'},
+      { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra'},
     ],
     setupTitle: 'OpenAI API key',
     setupInstructions:
@@ -63,9 +57,7 @@ export const PROVIDERS: Provider[] = [
     label: 'Google',
     models: [
       { id: 'gemini-4-hydrogen',    label: 'Gemini 4 Hydrogen'},
-      { id: 'gemini-4-carbon',       label: 'Gemini 4 Carbon'},
       { id: 'gemini-4-neon',         label: 'Gemini 4 Neon' },
-      { id: 'gemini-3.8-flash',      label: 'Gemini 3.8 Flash'},
     ],
     setupTitle: 'Google AI API key',
     setupInstructions:
