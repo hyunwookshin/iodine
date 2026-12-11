@@ -558,9 +558,9 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
                   <div style={{
                     position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 100,
                     minWidth: 200, padding: 4,
-                    background: 'var(--color-bg-secondary, #252526)',
+                    background: 'var(--color-bg-sidebar)',
                     border: '1px solid var(--color-border)', borderRadius: 4,
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.3)',
+                    boxShadow: 'var(--shadow-md)',
                   }}>
                     {[
                       {
@@ -588,7 +588,7 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
                           cursor: item.disabled ? 'default' : 'pointer',
                           opacity: item.disabled ? 0.5 : 1,
                         }}
-                        onMouseEnter={e => { if (!item.disabled) e.currentTarget.style.background = 'var(--color-hover, rgba(255,255,255,0.08))'; }}
+                        onMouseEnter={e => { if (!item.disabled) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
                         onMouseLeave={e => { e.currentTarget.style.background = 'none'; }}
                       >
                         <span>{item.label}</span>
