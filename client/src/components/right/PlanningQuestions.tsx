@@ -4,15 +4,20 @@ import './PlanningQuestions.css';
 type Question = { question: string; options: string[] };
 const nonempty = (s: unknown) => typeof s === 'string' && s.trim().length > 0;
 
-export function parseQuestions(text: string): Question[] | null {
-  const match = /^```planning-questions\s+([\s\S]+?)\s*```$/.exec(text.trim());
+export function parseQuestions(text: string) {
+  // A complete JSON array at the end of a reply needs no closing fence.
+  const match = /```planning-questions\s*(\[[\s\S]*?\])\s*(?:```|$)/.exec(text);
   if (!match) return null;
   try {
     const items = JSON.parse(match[1]);
     if (Array.isArray(items) && items.length > 0 && items.length <= 6 && items.every(q =>
       nonempty(q?.question) && Array.isArray(q.options) && q.options.length >= 2 &&
       q.options.length <= 5 && q.options.every(nonempty) && new Set(q.options).size === q.options.length
-    )) return items;
+    )) return {
+      questions: items as Question[],
+      before: text.slice(0, match.index).trimEnd(),
+      after: text.slice(match.index + match[0].length).trimStart(),
+    };
   } catch { /* Leave malformed blocks visible as markdown. */ }
   return null;
 }

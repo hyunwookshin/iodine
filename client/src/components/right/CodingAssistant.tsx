@@ -284,11 +284,20 @@ function MessageBubble({ msg, isLast, sendApproval, onAnswers, onSuggestion, onV
   };
   return <div style={{ marginBottom: 12 }}><div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><span>Assistant</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div><div>{msg.blocks.map((block, i) => { if (block.type === 'text') {
     const lastBlock = i === msg.blocks.length - 1;
-    if (isStreaming && lastBlock && block.content.trimStart().startsWith('```planning-questions')) {
-      return <div key={i} role="status">Preparing questions…</div>;
+    const marker = block.content.indexOf('```planning-questions');
+    if (marker >= 0) {
+      const markdown = (text: string) => text && <div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{text}</ReactMarkdown></div>;
+      if (isStreaming && lastBlock) return <div key={i}>
+        {markdown(block.content.slice(0, marker))}
+        <div role="status">Preparing questions…</div>
+      </div>;
+      const quiz = parseQuestions(block.content);
+      if (quiz) return <div key={i}>
+        {markdown(quiz.before)}
+        <PlanningQuestions questions={quiz.questions} active={isLast && lastBlock && !isStreaming} onSend={onAnswers} />
+        {markdown(quiz.after)}
+      </div>;
     }
-    const questions = parseQuestions(block.content);
-    if (questions) return <PlanningQuestions key={i} questions={questions} active={isLast && lastBlock && !isStreaming} onSend={onAnswers} />;
     const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { borderColor: '#e7c547', color: '#e7c547', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={(scope?: 'exact' | 'directory' | 'similar') => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; return <ToolBlock key={i} block={block} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={onReverted} />; })}{!isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
 }
 
