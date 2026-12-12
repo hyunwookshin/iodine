@@ -100,6 +100,8 @@ export function useCodingAssistant(
 
   // Stable conversation ID for the current session. Reset on clearMessages / set on loadConversation.
   const conversationIdRef = useRef<string>(uid());
+  // Session-only: never create a project-wide rule for Approve All.
+  const approvedChats = useRef(new Set<string>());
   const sessionGenerationRef = useRef(0);
   const previousWorkspacePathRef = useRef(workspacePath);
 
@@ -252,7 +254,11 @@ export function useCodingAssistant(
     setAcknowledgeStatus('pending', 'done', msgId);
   }, [setAcknowledgeStatus]);
 
-  const sendApproval = useCallback(async (id: string, approved: boolean, scope?: 'exact' | 'directory' | 'similar') => {
+  const sendApproval = useCallback(async (id: string, approved: boolean, scope?: 'exact' | 'directory' | 'similar' | 'chat') => {
+    if (scope === 'chat') {
+      if (approved) approvedChats.current.add(conversationIdRef.current);
+      scope = undefined;
+    }
     // Update block status immediately so buttons disappear
     setUiMessages(prev => prev.map(msg => {
       if (msg.role !== 'assistant') return msg;
@@ -722,7 +728,14 @@ export function useCodingAssistant(
               autoApproved: payload.autoApproved === true,
               autoApprovalReason: (payload.autoApprovalReason as string | null) ?? null,
             };
+            const approveForChat = !payload.autoApproved && approvedChats.current.has(sendConversationId)
+              && sendConversationId === conversationIdRef.current && !controller.signal.aborted;
+            if (approveForChat) {
+              approvalBlock.autoApproved = true;
+              approvalBlock.autoApprovalReason = 'Approve All is enabled for this chat.';
+            }
             updateAssistant(msg => ({ ...msg, blocks: [...msg.blocks, approvalBlock] }));
+            if (approveForChat) void sendApproval(approvalBlock.id, true);
           } else if (eventName === 'command_output') {
             const { id, data } = payload as { id: string; stream: string; data: string };
             updateAssistant(msg => ({
