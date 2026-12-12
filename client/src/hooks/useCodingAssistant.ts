@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
+import { useSetting } from '../settings/SettingsContext';
 import { UIMessage, UIBlock, HistoryMessage, ChatAttachment } from '../types';
 import type { Provider } from '../providers';
 import { fetchOverallDiff } from '../api/files';
@@ -102,6 +103,12 @@ export function useCodingAssistant(
   const conversationIdRef = useRef<string>(uid());
   // Session-only: never create a project-wide rule for Approve All.
   const approvedChats = useRef(new Set<string>());
+  const [autoApproveCommands] = useSetting('assistant.autoApproveCommands');
+  // An existing stream must respect permission changes before the next command.
+  const globalApproval = useRef(autoApproveCommands);
+  useLayoutEffect(() => {
+    globalApproval.current = autoApproveCommands;
+  }, [autoApproveCommands]);
   const sessionGenerationRef = useRef(0);
   const previousWorkspacePathRef = useRef(workspacePath);
 
@@ -728,11 +735,14 @@ export function useCodingAssistant(
               autoApproved: payload.autoApproved === true,
               autoApprovalReason: (payload.autoApprovalReason as string | null) ?? null,
             };
-            const approveForChat = !payload.autoApproved && approvedChats.current.has(sendConversationId)
+            const approveGlobally = globalApproval.current === true;
+            const approveForChat = !payload.autoApproved && (approveGlobally || approvedChats.current.has(sendConversationId))
               && sendConversationId === conversationIdRef.current && !controller.signal.aborted;
             if (approveForChat) {
               approvalBlock.autoApproved = true;
-              approvalBlock.autoApprovalReason = 'Approve All is enabled for this chat.';
+              approvalBlock.autoApprovalReason = approveGlobally
+                ? 'Terminal commands are auto-approved in all chats.'
+                : 'Approve All is enabled for this chat.';
             }
             updateAssistant(msg => ({ ...msg, blocks: [...msg.blocks, approvalBlock] }));
             if (approveForChat) void sendApproval(approvalBlock.id, true);

@@ -68,6 +68,13 @@ export const SETTINGS = {
     ],
     default: 'google',
   },
+  'assistant.autoApproveCommands': {
+    type: 'boolean',
+    section: 'assistant',
+    label: 'Auto-approve terminal commands in all chats',
+    description: 'Run terminal commands without asking for approval in every chat, including new chats. Commands can delete files or expose sensitive data. This setting stays on after reload.',
+    default: false,
+  },
   'proactive.churnDetection': {
     type: 'boolean',
     section: 'assistant',
