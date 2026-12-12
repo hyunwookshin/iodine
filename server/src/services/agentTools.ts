@@ -38,6 +38,24 @@ async function executeAgentToolRaw(
   abortSignal: { aborted: boolean },
   toolCallId?: string,
 ) {
+  if (name === 'switch_project') {
+    const projects: (string | null)[] = res.locals?.recentProjects ?? [];
+    const index = input.index;
+    if (index === 0) {
+      res.locals.projectsInspected = true;
+      const content = projects.length ? JSON.stringify(projects.map((name, i) => ({ index: i + 1, name }))) : 'No other recent projects.';
+      return { content, preview: content, error: false };
+    }
+    if (abortSignal.aborted || !res.locals?.projectsInspected || res.locals.projectQueued ||
+        typeof index !== 'number' || !Number.isInteger(index) || index < 1 || index > 5 || !projects[index - 1]) {
+      return { content: 'Select one valid project after inspecting with index 0.', preview: 'Invalid project selection', error: true };
+    }
+    res.locals.projectQueued = true;
+    res.write(`event: switch_project\ndata: ${JSON.stringify({ index })}\n\n`);
+    const content = `Queued switch to ${projects[index - 1]} after this reply. End the turn now.`;
+    return { content, preview: content, error: false };
+  }
+
   if (name === 'open_file') {
     let filePath = typeof input.path === 'string' ? input.path.trim() : '';
     if (!filePath) {

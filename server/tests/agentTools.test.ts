@@ -104,6 +104,21 @@ describe('open_file', () => {
   });
 });
 
+describe('switch_project', () => {
+  it('only queues an inspected, in-range project once', async () => {
+    const { res, writes } = makeRes();
+    res.locals = { recentProjects: ['work/editor', 'work/api'] };
+    const select = (index: number) => executeAgentTool('switch_project', { index }, res, live());
+    expect((await select(1)).error).toBe(true);
+    expect((await select(0)).content).toContain('work/api');
+    expect((await select(3)).error).toBe(true);
+    expect((await select(2)).error).toBe(false);
+    expect((await select(1)).error).toBe(true);
+    expect(writes).toHaveLength(1);
+    expect(parseEvent(writes[0])).toEqual({ event: 'switch_project', data: { index: 2 } });
+  });
+});
+
 describe('invoke_summary', () => {
   it('rejects missing path', async () => {
     const { res } = makeRes();

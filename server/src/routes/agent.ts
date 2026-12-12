@@ -99,6 +99,10 @@ router.post('/agent/revert', async (req, res) => {
 });
 
 router.post('/agent/chat', async (req, res) => {
+  const projects = req.body.recentProjects;
+  res.locals.recentProjects = Array.isArray(projects)
+    ? projects.slice(0, 5).map((name: unknown) => typeof name === 'string' ? name : null)
+    : [];
   const { messages, model, provider, activeFile, tutorMode, redactSecrets } = req.body as {
     messages?: ChatMessage[];
     model?: string;

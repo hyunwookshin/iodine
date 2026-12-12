@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect, useLayoutEffect } from 'react';
 import { useSetting } from '../settings/SettingsContext';
+import { readRecentProjects } from '../recentProjects';
 import { UIMessage, UIBlock, HistoryMessage, ChatAttachment } from '../types';
 import type { Provider } from '../providers';
 import { fetchOverallDiff } from '../api/files';
@@ -589,10 +590,16 @@ export function useCodingAssistant(
         }
       }
 
+      const projectPaths = readRecentProjects().filter(p => p !== sendWorkspacePath);
+      const recentProjects = projectPaths.map(p => {
+        const name = p.split(/[\\/]/).slice(-2).join('/');
+        return redact ? redactSecrets(name) : name;
+      });
+      let pendingProject: string | undefined;
       const response = await fetch(`${API_BASE}/api/agent/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: newHistory, model: modelToUse, provider: provider.id, activeFile: activeFilePath ?? null, tutorMode: tutorMode ?? false, redactSecrets: redact }),
+        body: JSON.stringify({ recentProjects, messages: newHistory, model: modelToUse, provider: provider.id, activeFile: activeFilePath ?? null, tutorMode: tutorMode ?? false, redactSecrets: redact }),
         signal: controller.signal,
       });
 
@@ -690,6 +697,9 @@ export function useCodingAssistant(
             }
           } else if (eventName === 'plan_updated') {
             window.dispatchEvent(new CustomEvent('iodine:plan', { detail: payload }));
+          } else if (eventName === 'switch_project') {
+            const index = payload.index;
+            if (typeof index === 'number' && Number.isInteger(index)) pendingProject = projectPaths[index - 1];
           } else if (eventName === 'invoke_summary') {
             const filePath = payload.path as string;
             if (filePath) onSummaryRequestRef.current?.(filePath);
@@ -830,7 +840,12 @@ export function useCodingAssistant(
             if (capturedText.trim()) {
               armedReplyRef.current = capturedText;
             }
+            if (pendingProject && !controller.signal.aborted && sendGeneration === sessionGenerationRef.current && workspacePathRef.current === sendWorkspacePath) {
+              window.dispatchEvent(new CustomEvent('iodine:switch-project', { detail: pendingProject }));
+              pendingProject = undefined;
+            }
           } else if (eventName === 'error') {
+            pendingProject = undefined;
             flushNow();
             const errText = payload.message as string;
             updateAssistant(msg => ({

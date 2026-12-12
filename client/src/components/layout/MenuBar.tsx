@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readRecentProjects } from '../../recentProjects';
 import { findWorkspace, openWorkspace, downloadProjectMetadata, importProjectMetadata, clearProjectMetadata, searchFiles, fetchApprovalRules, deleteApprovalRule, type ApprovalRuleSummary } from '../../api/files';
 import type { Theme } from '../../hooks/useTheme';
 import type { UpdateInfo } from '../../hooks/useUpdateCheck';
@@ -104,13 +105,7 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
       document.removeEventListener('keydown', closeOnEscape);
     };
   }, [projectMenuOpen]);
-  const [recentProjects, setRecentProjects] = useState<string[]>(() => {
-    try {
-      const paths: unknown = JSON.parse(localStorage.getItem('iodine.recentProjects') ?? '[]');
-      if (Array.isArray(paths)) return paths.filter(p => typeof p === 'string' && p).slice(0, 5);
-    } catch { /* Storage may be unavailable or invalid. */ }
-    return [];
-  });
+  const [recentProjects, setRecentProjects] = useState<string[]>(readRecentProjects);
 
   useEffect(() => {
     if (!workspacePath) return;
@@ -272,6 +267,15 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
       setOpening(false);
     }
   };
+
+  useEffect(() => {
+    const switchProject = (event: Event) => {
+      const path = (event as CustomEvent<string>).detail;
+      if (path !== workspacePath && recentProjects.includes(path)) void openProjectPath(path);
+    };
+    window.addEventListener('iodine:switch-project', switchProject);
+    return () => window.removeEventListener('iodine:switch-project', switchProject);
+  }, [recentProjects, workspacePath, openProjectPath]);
 
   const handleFallbackKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') handleFallbackSubmit();
