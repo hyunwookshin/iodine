@@ -82,6 +82,24 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [recentProjects, setRecentProjects] = useState<string[]>(() => {
+    try {
+      const paths: unknown = JSON.parse(localStorage.getItem('iodine.recentProjects') ?? '[]');
+      if (Array.isArray(paths)) return paths.filter(p => typeof p === 'string' && p).slice(0, 5);
+    } catch { /* Storage may be unavailable or invalid. */ }
+    return [];
+  });
+
+  useEffect(() => {
+    if (!workspacePath) return;
+    setRecentProjects(paths => paths[0] === workspacePath ? paths :
+      [workspacePath, ...paths.filter(p => p !== workspacePath)].slice(0, 5));
+  }, [workspacePath]);
+
+  useEffect(() => {
+    try { localStorage.setItem('iodine.recentProjects', JSON.stringify(recentProjects)); }
+    catch { /* Keep history in memory when storage is disabled. */ }
+  }, [recentProjects]);
   const [helpMenuOpen, setHelpMenuOpen] = useState(false);
   const [showFallback, setShowFallback] = useState(false);
   const [showCloseAllDialog, setShowCloseAllDialog] = useState(false);
@@ -211,8 +229,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
     setShowFallback(true);
   };
 
-  const handleFallbackSubmit = async () => {
-    const p = pathInput.trim();
+  const handleFallbackSubmit = () => openProjectPath(pathInput.trim());
+
+  const openProjectPath = async (p: string) => {
     if (!p || opening) return;
     setOpening(true);
     setError(null);
@@ -224,6 +243,8 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
         setPathInput('');
       }
     } catch (err) {
+      setPathInput(p);
+      setShowFallback(true);
       setError(err instanceof Error ? err.message : 'Failed to open folder');
     } finally {
       setOpening(false);
@@ -419,6 +440,27 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
               >
                 Open Project…
               </button>
+              <details style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>
+                <summary style={{ cursor: 'pointer', padding: '5px 16px' }}
+                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
+                  onMouseLeave={e => (e.currentTarget.style.background = 'none')}>
+                  Recent Projects
+                </summary>
+                {!recentProjects.length && <div style={{ padding: '5px 24px', color: 'var(--color-text-secondary)' }}>No recent projects</div>}
+                {recentProjects.map(path => (
+                  <button key={path} title={path} disabled={opening}
+                    onClick={() => {
+                      setProjectMenuOpen(false);
+                      if (path !== workspacePath) void openProjectPath(path);
+                    }}
+                    style={{ display: 'block', width: '100%', padding: '5px 24px', textAlign: 'left', color: 'inherit', fontSize: 13 }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = 'none')}>
+                    {path === workspacePath && '✓ '}{path.split(/[\\/]/).pop() || path}
+                    <span style={{ display: 'block', width: 'min(300px, 55vw)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--color-text-secondary)', fontSize: 11 }}>{path}</span>
+                  </button>
+                ))}
+              </details>
 
               {workspacePath && (
                 <button
