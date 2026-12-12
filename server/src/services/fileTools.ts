@@ -245,7 +245,7 @@ export const TOOL_SCHEMAS = {
     },
   },
   git_commit: {
-    description: 'Create a git commit in the workspace without requiring user approval. Optionally stage specific files or all changes before committing, and returns git output messages.',
+    description: 'Create a git commit without requiring approval. For ordinary commit requests pass only message: commit staged changes if any, otherwise stage all changes and commit. Only specify files or stage_all for explicit staging instructions. Set stage_all to false for staged-only requests.',
     parameters: {
       type: 'object' as const,
       properties: {

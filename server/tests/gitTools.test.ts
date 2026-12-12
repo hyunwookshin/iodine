@@ -93,6 +93,7 @@ describe('gitCommit', () => {
 
   it('commits staged changes directly and bubbles git output', async () => {
     mockGit((args) => {
+      if (args[0] === 'diff') return { exitCode: 1 };
       if (args[0] === 'commit') {
         return { stdout: '[master abc1234] feat: add tools\n 1 file changed, 10 insertions(+)\n' };
       }
@@ -103,7 +104,33 @@ describe('gitCommit', () => {
     expect(r.error).toBe(false);
     expect(mocks.requestCommandApprovalOnce).not.toHaveBeenCalled();
     expect(r.content).toContain('[master abc1234] feat: add tools');
-    expect(mocks.execFile.mock.calls.map(c => c[1])).toEqual([['commit', '-m', 'feat: add tools']]);
+    expect(mocks.execFile.mock.calls.map(c => c[1])).toEqual([
+      ['diff', '--cached', '--quiet', '--ignore-submodules=none'],
+      ['commit', '-m', 'feat: add tools'],
+    ]);
+  });
+
+  it('stages everything by default when nothing is staged', async () => {
+    mockGit(() => ({}));
+    const r = await gitCommit({ message: 'all' });
+    expect(r.error).toBe(false);
+    expect(mocks.execFile.mock.calls.map(c => c[1])).toEqual([
+      ['diff', '--cached', '--quiet', '--ignore-submodules=none'],
+      ['add', '-A'],
+      ['commit', '-m', 'all'],
+    ]);
+  });
+
+  it('stops if checking staged changes fails', async () => {
+    mockGit(() => ({ exitCode: 128 }));
+    expect((await gitCommit({ message: 'test' })).error).toBe(true);
+    expect(mocks.execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects explicit staged-only requests', async () => {
+    mockGit(() => ({}));
+    await gitCommit({ message: 'only', stage_all: false });
+    expect(mocks.execFile.mock.calls.map(c => c[1])).toEqual([['commit', '-m', 'only']]);
   });
 
   it('stages specified files then commits', async () => {

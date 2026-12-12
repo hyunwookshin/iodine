@@ -98,7 +98,17 @@ export async function gitCommit(input: Record<string, unknown>): Promise<ToolRes
 
   const steps: GitStepResult[] = [];
 
-  if (stageAll) {
+  let stageByDefault = false;
+  if (!hasFiles && input.stage_all === undefined) {
+    const check = await runGit(['diff', '--cached', '--quiet', '--ignore-submodules=none'], rootPath);
+    // Git returns 1 for staged changes, 0 for an empty index diff.
+    if (check.exitCode !== 0 && check.exitCode !== 1) {
+      return { content: summarizeSteps([check]), preview: 'Could not check staged changes', error: true };
+    }
+    stageByDefault = check.exitCode === 0;
+  }
+
+  if (stageAll || stageByDefault) {
     const addStep = await runGit(['add', '-A'], rootPath);
     steps.push(addStep);
     if (addStep.exitCode !== 0) {
