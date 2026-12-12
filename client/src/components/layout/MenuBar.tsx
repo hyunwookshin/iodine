@@ -82,6 +82,28 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
   const [editorMenuOpen, setEditorMenuOpen] = useState(false);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [recentMenuOpen, setRecentMenuOpen] = useState(false);
+  const projectMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!projectMenuOpen) {
+      setRecentMenuOpen(false);
+      return;
+    }
+    const closeOutside = (event: Event) => {
+      if (!projectMenuRef.current?.contains(event.target as Node)) setProjectMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setProjectMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    document.addEventListener('focusin', closeOutside);
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      document.removeEventListener('focusin', closeOutside);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [projectMenuOpen]);
   const [recentProjects, setRecentProjects] = useState<string[]>(() => {
     try {
       const paths: unknown = JSON.parse(localStorage.getItem('iodine.recentProjects') ?? '[]');
@@ -391,10 +413,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
         }}
       >
         <div style={{display: 'flex', alignItems: 'center', gap:0}}>
-          <div style={{ position: 'relative' }}>
+          <div ref={projectMenuRef} style={{ position: 'relative' }}>
           <button
             onClick={() => setProjectMenuOpen(v => !v)}
-            onBlur={() => setTimeout(() => setProjectMenuOpen(false), 150)}
             style={{
               padding: '0 10px',
               height: 24,
@@ -440,12 +461,19 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
               >
                 Open Project…
               </button>
-              <details style={{ fontSize: 13, color: 'var(--color-text-primary)' }}>
-                <summary style={{ cursor: 'pointer', padding: '5px 16px' }}
-                  onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'none')}>
-                  Recent Projects
-                </summary>
+              <div style={{ position: 'relative', fontSize: 13, color: 'var(--color-text-primary)' }}>
+                <button aria-expanded={recentMenuOpen}
+                  onMouseEnter={() => setRecentMenuOpen(true)}
+                  onClick={() => setRecentMenuOpen(true)}
+                  style={{ display: 'flex', justifyContent: 'space-between', width: '100%', padding: '5px 16px',
+                    color: 'inherit', fontSize: 13, background: recentMenuOpen ? 'var(--color-bg-selected)' : 'none' }}>
+                  Recent Projects <span aria-hidden="true">▶</span>
+                </button>
+                {recentMenuOpen && <div style={{
+                  position: 'absolute', left: '100%', top: -5, zIndex: 1, padding: '4px 0',
+                  background: 'var(--color-bg-sidebar)', border: '1px solid var(--color-border)',
+                  borderRadius: 4, boxShadow: '0 4px 16px rgba(0,0,0,0.5)', whiteSpace: 'nowrap',
+                }}>
                 {!recentProjects.length && <div style={{ padding: '5px 24px', color: 'var(--color-text-secondary)' }}>No recent projects</div>}
                 {recentProjects.map(path => (
                   <button key={path} title={path} disabled={opening}
@@ -460,7 +488,8 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                     <span style={{ display: 'block', width: 'min(300px, 55vw)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--color-text-secondary)', fontSize: 11 }}>{path}</span>
                   </button>
                 ))}
-              </details>
+                </div>}
+              </div>
 
               {workspacePath && (
                 <button
