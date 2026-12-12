@@ -42,6 +42,7 @@ export const PROVIDERS: Provider[] = [
       { id: 'gpt-6-luna', label: 'GPT-6 Luna'},
       { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol'},
       { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra'},
+      { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra'},
     ],
     setupTitle: 'OpenAI API key',
     setupInstructions:
