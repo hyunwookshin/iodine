@@ -55,7 +55,13 @@ export function useCodingAssistant(
   onFileTreeRefresh?: () => void,
   onSummaryRequest?: (filePath: string) => void,
   redactSecretsEnabled: boolean = true,
+  suspendQueue = false,
 ) {
+  type PendingChat = { id: string; generation: number; args: Parameters<typeof sendMessage> };
+  const [queue, setQueue] = useState<{ items: PendingChat[]; paused: boolean }>({ items: [], paused: false });
+  const pauseQueue = useCallback(() => {
+    setQueue(q => q.items.length ? { ...q, paused: true } : q);
+  }, []);
   const [uiMessages, setUiMessages] = useState<UIMessage[]>([]);
   const [history, setHistory] = useState<HistoryMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -142,6 +148,7 @@ export function useCodingAssistant(
   useEffect(() => {
     if (previousWorkspacePathRef.current === workspacePath) return;
     previousWorkspacePathRef.current = workspacePath;
+    setQueue({ items: [], paused: false });
     sessionGenerationRef.current += 1;
     abortControllerRef.current?.abort();
     watchControllerRef.current?.abort();
@@ -291,7 +298,7 @@ export function useCodingAssistant(
   }, []);
 
   const stopExecution = useCallback((source: 'stop_button' | 'microphone' = 'stop_button') => {
-    const controller = abortControllerRef.current;
+    const controller = abortControllerRef.current ?? watchControllerRef.current;
     if (!controller || controller.signal.aborted) return;
 
     eventContextQueueRef.current.enqueue({
@@ -326,6 +333,7 @@ export function useCodingAssistant(
     watchController: AbortController,
   ) => {
     const watchGeneration = sessionGenerationRef.current;
+    let completed = false;
     const assistantId = uid();
     const assistantMsg: UIMessage = { id: assistantId, role: 'assistant', blocks: [], isStreaming: true, timestamp: Date.now() };
 
@@ -395,6 +403,7 @@ export function useCodingAssistant(
               return { ...msg, blocks };
             });
           } else if (eventName === 'done') {
+            completed = true;
             updateWatchMsg(msg => {
               setHistory(h => [...h, { role: 'assistant', content: watchText }]);
               return { ...msg, isStreaming: false };
@@ -418,9 +427,12 @@ export function useCodingAssistant(
         return prev.map(m => m.id === assistantId ? { ...m, isStreaming: false } : m);
       });
     } finally {
-      if (watchGeneration === sessionGenerationRef.current) setIsLoading(false);
+      if (watchGeneration === sessionGenerationRef.current) {
+        if (!completed || watchController.signal.aborted) pauseQueue();
+        setIsLoading(false);
+      }
     }
-  }, [model, provider]);
+  }, [model, provider, pauseQueue]);
 
   // Stored in a ref so startProgressWatch (stable deps) always calls the latest version.
   const runProgressCheckRef = useRef(runProgressCheck);
@@ -490,6 +502,8 @@ export function useCodingAssistant(
     const sendWorkspacePath = workspacePathRef.current;
     const sendConversationId = conversationIdRef.current;
     const sendGeneration = sessionGenerationRef.current;
+    let completed = false;
+    let failed = false;
 
     // Cancel any in-progress watch and clear any armed reply before starting a new message.
     armedReplyRef.current = null;
@@ -512,6 +526,11 @@ export function useCodingAssistant(
     };
     const assistantId = uid();
     const assistantMsg: UIMessage = { id: assistantId, role: 'assistant', blocks: [], isStreaming: true, timestamp: Date.now() };
+
+    // Reserve the turn before context collection can yield to another submission.
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsLoading(true);
 
     // Collect proactive context if a signal fired before this message.
     // Injected into the API content only — the UI shows only the user's typed text.
@@ -558,12 +577,8 @@ export function useCodingAssistant(
         ...(sanitizedAttachments?.length ? { attachments: sanitizedAttachments } : {}),
       },
     ];
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-
     setUiMessages(fresh ? [userMsg, assistantMsg] : (prev => [...prev, userMsg, assistantMsg]));
     setHistory(newHistory);
-    setIsLoading(true);
 
     try {
       let modelToUse = model;
@@ -790,6 +805,7 @@ export function useCodingAssistant(
             const finalHistory: HistoryMessage[] = [...newHistory, { role: 'assistant', content: capturedText }];
             updateAssistant(msg => ({ ...msg, isStreaming: false }));
             setHistory(finalHistory);
+            completed = !pendingProject;
             if (sendWorkspacePath && capturedText.trim()) {
               pendingSaveRef.current = {
                 workspacePath: sendWorkspacePath,
@@ -845,6 +861,7 @@ export function useCodingAssistant(
               pendingProject = undefined;
             }
           } else if (eventName === 'error') {
+            failed = true;
             pendingProject = undefined;
             flushNow();
             const errText = payload.message as string;
@@ -900,11 +917,36 @@ export function useCodingAssistant(
       });
     } finally {
       if (abortControllerRef.current === controller) abortControllerRef.current = null;
-      if (sendGeneration === sessionGenerationRef.current) setIsLoading(false);
+      if (sendGeneration === sessionGenerationRef.current) {
+        if (!completed || failed || controller.signal.aborted) pauseQueue();
+        setIsLoading(false);
+      }
     }
-  }, [history, isLoading, model, provider]);
+  }, [history, isLoading, model, provider, pauseQueue]);
+
+  const enqueueMessage = (...args: Parameters<typeof sendMessage>) => {
+    if (!args[0].trim() && !args[7]?.length) return;
+    const item = { id: uid(), generation: sessionGenerationRef.current, args };
+    setQueue(q => ({ ...q, items: [...q.items, item] }));
+  };
+  const removeQueuedMessage = (id: string) => setQueue(q => {
+    const items = q.items.filter(item => item.id !== id);
+    return { items, paused: items.length > 0 && q.paused };
+  });
+  const resumeQueue = () => setQueue(q => ({ ...q, paused: false }));
+
+  // Wait for the render containing the completed turn's history before dispatch.
+  useEffect(() => {
+    const next = queue.items[0];
+    if (!next || queue.paused || suspendQueue || isLoading) return;
+    if (abortControllerRef.current && !abortControllerRef.current.signal.aborted) return;
+    if (next.generation !== sessionGenerationRef.current) return;
+    removeQueuedMessage(next.id);
+    void sendMessage(...next.args);
+  }, [queue, suspendQueue, isLoading, sendMessage]);
 
   const clearMessages = useCallback(() => {
+    setQueue({ items: [], paused: false });
     sessionGenerationRef.current += 1;
     armedReplyRef.current = null;
     abortControllerRef.current?.abort();
@@ -927,6 +969,7 @@ export function useCodingAssistant(
 
   /** Restore a saved conversation into the chat (replaces current state). */
   const loadConversation = useCallback((record: ConversationRecord) => {
+    setQueue({ items: [], paused: false });
     sessionGenerationRef.current += 1;
     armedReplyRef.current = null;
     abortControllerRef.current?.abort();
@@ -979,6 +1022,7 @@ export function useCodingAssistant(
     canRetryConversationSave,
     conversationSaveRevision,
     sendMessage,
+    queue, enqueueMessage, removeQueuedMessage, resumeQueue,
     enqueueEventContext,
     stopExecution,
     clearMessages,
