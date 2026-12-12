@@ -31,7 +31,15 @@ it('limits planning writes and preserves the approved document during execution'
       expect(terminal(command)?.error).toBe(true);
     }
     expect(terminal('ls', true)?.error).toBe(true);
-    expect(run('draft_plan', { summary: 'Build', steps: [{ description: 'Test' }] })?.error).toBe(false);
+    const updates: { body: string; revision: string; focus: boolean }[] = [];
+    const draft = planningTool(root, 'draft_plan', { summary: 'Build', steps: [{ description: 'Test' }] }, plan => updates.push(plan));
+    expect(draft?.content).not.toContain('Build');
+    expect(updates[0]).toMatchObject({ body: read(), focus: true });
+    const toggle = () => planningTool(root, 'set_plan_step', { step: 1, checked: true }, plan => updates.push(plan), updates[0].revision);
+    expect(toggle()?.error).toBe(false);
+    expect(updates[1]).toMatchObject({ body: read(), focus: false });
+    expect(toggle()?.error).toBe(true);
+    run('set_plan_step', { step: 1, checked: false });
     expect(run('edit_file', { path: file, old_string: 'Test', new_string: 'Verify' })?.error).toBe(false);
     const original = read();
     expect(run('exit_planning_mode')?.error).toBe(false);

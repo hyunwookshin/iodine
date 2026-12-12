@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { fetchFileContent, putFileContent, fetchExternalFileContent, putExternalFileContent } from '../api/files';
 import type { FileNode, OpenFile } from '../types';
 import { SETTINGS_TAB_PATH } from '../settings/constants';
@@ -284,6 +284,24 @@ export function useOpenFiles() {
     };
     setOpenFiles(prev => [...prev, entry]);
     setActiveFilePath(path);
+  }, []);
+
+  useEffect(() => {
+    const path = 'iodine://plan';
+    function update(event: Event) {
+      const { body, revision, focus, previous } = (event as CustomEvent).detail;
+      const plan = { body, revision };
+      setOpenFiles(files => {
+        const existing = files.find(f => f.path === path);
+        if (previous && existing?.plan?.revision !== previous) return files;
+        if (existing) return files.map(f => f === existing ? { ...f, plan } : f);
+        if (!focus) return files;
+        return [...files, { path, name: 'Plan', content: '', savedContent: '', isDirty: false, language: 'plaintext', plan }];
+      });
+      if (focus) setActiveFilePath(path);
+    }
+    window.addEventListener('iodine:plan', update);
+    return () => window.removeEventListener('iodine:plan', update);
   }, []);
 
   /** Open (or focus) the built-in Settings tab. */

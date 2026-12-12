@@ -20,7 +20,9 @@ export async function executeAgentTool(
   toolCallId?: string,
   redact: boolean = true,
 ) {
-  const result = planningTool(rootPath, name, input) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId);
+  const result = planningTool(rootPath, name, input, plan => {
+    res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
+  }) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId);
   if (!redact) return result;
   return {
     ...result,

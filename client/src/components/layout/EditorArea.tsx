@@ -1,6 +1,7 @@
 import React, { forwardRef, useImperativeHandle, useState, useEffect, useCallback, useRef } from 'react';
 import type { editor as MonacoEditorAPI } from 'monaco-editor';
 import { MarkdownRenderer } from '../editor/MarkdownRenderer';
+import { PlanView } from '../editor/PlanView';
 import { useSummary } from '../../hooks/useSummary';
 import { resolveWorkspacePath } from '../editor/MarkdownUtils';
 import { EditorTabs } from '../editor/EditorTabs';
@@ -125,7 +126,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
   function EditorArea({ openFiles, activeFilePath, onTabClick, onTabClose, onTabReorder, onContentChange, workspacePath, provider, model, summaryRequestPath, onSummaryHandled, onActivity, onEditorViewChange, onSummaryContentChange, onActiveHeadingChange, onOpenFile, onPreviewRequest, previewRequestPath, onPreviewHandled, onSummaryRequest, onSummaryOpen, canGoBack, canGoForward, onGoBack, onGoForward, activeCommitHash, onCommitDiffClose, onCommitCheckout, onCommitDiffAddToContext, activeMeeting, onMeetingClose, meetingAnalyserNode, meetingMicAnalyserNode, meetingSpeaking, meetingMuted, onMeetingMuteToggle, joinedRight }, ref) {
     const activeFile = openFiles.find(f => f.path === activeFilePath) ?? null;
     const { diff: diffData, refreshDiff } = useFileDiff(
-      (activeFile?.isImage || activeFile?.isUrl || activeFile?.isExternal || activeFile?.isSettings) ? null : (activeFile?.path ?? null),
+      (activeFile?.isImage || activeFile?.isUrl || activeFile?.isExternal || activeFile?.isSettings || activeFile?.plan) ? null : (activeFile?.path ?? null),
       activeFile?.content ?? '',
     );
     const containerRef = useRef<HTMLDivElement>(null);
@@ -399,7 +400,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     }), [applyNavigation, activeFilePath, activeFile, editorView, summaryContent]);
 
     // Built-in pages (e.g. Settings) get no file toolbar buttons.
-    const isFileTab = !!activeFile && !activeFile.isSettings;
+    const isFileTab = !!activeFile && !activeFile.isSettings && !activeFile.plan;
     const showPreviewButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && isPreviewable(activeFile.path);
     const showSummaryButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && (!!workspacePath || !!activeFile.isExternal) && !activeFile.path.endsWith('.md');
     const showConflictsButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && !activeFile.isExternal && hasConflictMarkers(activeFile.content ?? '');
@@ -603,7 +604,9 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
 
           {/* ── Content area ── */}
           {activeFile ? (
-            activeFile.isSettings ? (
+            activeFile.plan ? (
+              <PlanView {...activeFile.plan} />
+            ) : activeFile.isSettings ? (
               <SettingsPage />
 
             ) : activeFile.isImage ? (

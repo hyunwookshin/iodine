@@ -19,6 +19,7 @@ import { architectureGraphInitMessage, architectureGraphSystemPrompt } from '../
 import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
+import { planningTool } from '../services/planning';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 
@@ -45,6 +46,13 @@ function countFiles(dir: string): number {
 }
 
 const router = Router();
+
+router.post('/agent/plan/step', (req, res) => {
+  const { revision, step, checked } = req.body ?? {};
+  if (typeof revision !== 'string') return res.sendStatus(400);
+  const result = planningTool(rootPath, 'set_plan_step', { step, checked }, plan => res.json(plan), revision);
+  if (!res.headersSent) res.status(409).json({ error: result?.content });
+});
 
 router.get('/agent/status', async (_req, res) => {
   const [anthropicOk, openaiOk, geminiOk] = await Promise.all([

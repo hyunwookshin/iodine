@@ -688,6 +688,8 @@ export function useCodingAssistant(
             if (filePath) {
               onNavigateToLineRef.current?.(filePath, line, endLine, startCol, endCol);
             }
+          } else if (eventName === 'plan_updated') {
+            window.dispatchEvent(new CustomEvent('iodine:plan', { detail: payload }));
           } else if (eventName === 'invoke_summary') {
             const filePath = payload.path as string;
             if (filePath) onSummaryRequestRef.current?.(filePath);

@@ -258,7 +258,7 @@ export function WorkbenchLayout() {
 
   meetingTabsRef.current = {
     root: workspacePath ?? null,
-    paths: openFiles.filter(f => !f.path.startsWith('http') && !f.isSettings).map(f => f.path),
+    paths: openFiles.filter(f => !f.path.startsWith('http') && !f.isSettings && !f.plan).map(f => f.path),
     active: activeFilePath ?? null,
   };
 

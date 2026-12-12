@@ -23,6 +23,7 @@ export interface OpenFile {
   isExternal?: boolean;
   /** Built-in Settings page (path is SETTINGS_TAB_PATH). */
   isSettings?: boolean;
+  plan?: { body: string; revision: string };
 }
 
 export type SidebarView = 'explorer' | 'scm' | 'outline';

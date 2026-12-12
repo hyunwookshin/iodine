@@ -45,7 +45,9 @@ function text(value: unknown) {
 }
 
 // Keep each small document update synchronous so simultaneous tool calls cannot lose changes.
-export function planningTool(root: string | null | undefined, name: string, input: Record<string, unknown>): ToolResult | undefined {
+export function planningTool(root: string | null | undefined, name: string, input: Record<string, unknown>,
+  onSave?: (plan: { body: string; revision: string; focus: boolean }) => void,
+  expectedRevision?: string): ToolResult | undefined {
   if (!root) return controls.has(name) ? result('No workspace open', true) : undefined;
   const file = planPath(root);
   const planning = active.has(root);
@@ -69,6 +71,8 @@ export function planningTool(root: string | null | undefined, name: string, inpu
     if (planning && !direct && !controls.has(name)) return readOnly.has(name) ? undefined : result('Only project reads and plan changes are allowed while planning.', true);
     if (fs.existsSync(file) && !fs.lstatSync(file).isFile()) return result('Invalid plan file', true);
     const read = () => fs.readFileSync(file, 'utf8');
+    const revision = (body: string) => createHash('sha256').update(root).update('\0').update(body).digest('hex');
+    if (expectedRevision !== undefined && expectedRevision !== revision(read())) return result('Plan changed.', true);
     const save = (body: string) => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const tmp = `${file}.${randomUUID()}`;
@@ -76,13 +80,14 @@ export function planningTool(root: string | null | undefined, name: string, inpu
         fs.writeFileSync(tmp, body, { flag: 'wx', mode: 0o600 });
         fs.renameSync(tmp, file);
       } finally { fs.rmSync(tmp, { force: true }); }
+      onSave?.({ body, revision: revision(body), focus: name === 'draft_plan' });
     };
     if (name === 'draft_plan') {
       if (!Array.isArray(input.steps) || !input.steps.length) return result('Provide plan steps.', true);
       const steps = input.steps.map(step => `- [ ] ${text(step.description)}${step.files?.length ? ' — ' + step.files.map(text).join(', ') : ''}`);
       const body = `# Plan\n\n${text(input.summary)}\n\n${steps.join('\n')}\n`;
       save(body);
-      return result(`${body}\nPresent this plan and wait for user approval.`);
+      return result('Plan opened in the editor. Ask briefly for approval or changes without repeating the plan, then stop.');
     }
     if (name === 'set_plan_step') {
       if (!Number.isSafeInteger(input.step) || typeof input.checked !== 'boolean') return result('Invalid step or checked value.', true);
