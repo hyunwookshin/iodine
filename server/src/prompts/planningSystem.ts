@@ -1,8 +1,19 @@
+const planningQuestionsSkill = `
+Skill: planning clarification questions
+When planning requires user decisions, ask related questions together before drafting. Respond with ONLY one fenced planning-questions JSON block like this, then stop and wait:
+\`\`\`planning-questions
+[{"question":"Where should settings be saved?","options":["This device only","Sync across devices"]}]
+\`\`\`
+Use 1–6 questions with 2–5 distinct concise single-choice strings each. Never include Other: the UI appends a free-text choice. Do not use this for plan approval. Answers clarify requirements, not permission to implement.
+`;
+
 export const PLANNING_AVAILABLE_ADDENDUM = `
+${planningQuestionsSkill}
 If a task is complex enough to need a multi-step plan (changes across several files, architectural decisions, unclear requirements), call enter_planning_mode before making any edits. Skip it for small, well-defined changes.
 `;
 
 export const PLANNING_ACTIVE_ADDENDUM = `
+${planningQuestionsSkill}
 You are in PLANNING MODE. This overrides any earlier instruction about editing or writing files.
 - You may read, list, and search files, and call draft_plan. You cannot edit or create files.
 - Present your plan with draft_plan, then stop and ask the user for feedback. Do not start implementing.

@@ -1,0 +1,32 @@
+.plan-quiz {
+  --accent: #4ec9b0;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-subtle);
+  padding: 14px;
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.plan-quiz header { color: var(--color-text-secondary); font-size: 12px; font-weight: 600; }
+.plan-quiz fieldset { border: none; min-width: 0; margin: 8px 0; padding: 0; }
+.plan-quiz legend { font-size: 15px; font-weight: 600; padding: 0; margin-bottom: 6px; }
+.plan-quiz label, .plan-quiz button, .plan-quiz textarea {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.plan-quiz label { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.plan-quiz input { accent-color: var(--accent); margin: 0; }
+.plan-quiz label:hover, .plan-quiz button:enabled:hover { border-color: var(--accent); }
+.plan-quiz label:has(:checked) { border-color: var(--accent); background: #4ec9b018; }
+.plan-quiz textarea { box-sizing: border-box; width: 100%; resize: vertical; cursor: text; margin-top: 8px; }
+.plan-quiz article { padding: 12px 0; border-bottom: 1px solid var(--color-border); white-space: pre-wrap; }
+.plan-quiz article button { float: right; margin-left: 8px; padding: 3px 8px; }
+.plan-quiz footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.plan-quiz footer button:last-child { background: var(--accent); color: #102825; font-weight: 600; }
+.plan-quiz button:disabled { opacity: .45; cursor: default; }
