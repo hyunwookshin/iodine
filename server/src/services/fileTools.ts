@@ -313,7 +313,7 @@ export const TOOL_SCHEMAS = {
     description: 'Switch into planning mode. Use when a task needs a multi-step plan ' +
     '(multiple files, architectural decisions, unclear requirements). ' +
     'Not for small, well-defined edits. In planning mode you can read and search ' +
-    'but cannot edit or create files.',
+    'but only the designated plan may be written. Git and terminal are disabled.',
     parameters: {
       type: 'object',
       properties: {}
@@ -328,6 +328,20 @@ export const TOOL_SCHEMAS = {
     parameters: { 
       type: 'object', 
       properties: {} 
+    },
+  },
+  set_plan_step: {
+    description: 'Toggle only a plan checkbox by 1-based step number, without reading the plan.',
+    parameters: {
+      type: 'object',
+      properties: { step: { type: 'integer' }, checked: { type: 'boolean' } },
+      required: ['step', 'checked'],
+    },
+  },
+  append_plan_note: {
+    description: 'Append a timestamped note about a change to the plan without reading it.',
+    parameters: {
+      type: 'object', properties: { note: { type: 'string' } }, required: ['note'],
     },
   },
   draft_plan: {

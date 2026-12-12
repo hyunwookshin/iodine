@@ -1,8 +1,9 @@
 import { rootPath } from '../state';
+import { isPlanning, planPath } from '../services/planning';
 import { TUTOR_SYSTEM_ADDENDUM } from '../prompts/tutorSystem';
 import { PLANNING_AVAILABLE_ADDENDUM, PLANNING_ACTIVE_ADDENDUM } from "../prompts/planningSystem";
 
-export function buildSystemPrompt(activeFile: string | null, tutorMode?: boolean, planningMode?: boolean): string {
+export function buildSystemPrompt(activeFile: string | null, tutorMode?: boolean, planningMode = isPlanning(rootPath)): string {
   const workspaceInfo = rootPath ? `Workspace: ${rootPath}` : 'No workspace is currently open.';
   const activeFileInfo = activeFile ? `The user currently has this file open in the editor: ${activeFile}` : '';
   const base = `You are a coding assistant with access to the user's project files.
@@ -32,5 +33,5 @@ If you feel that the user is progressively struggling or not making progress, be
   if (tutorMode) {
     return base + TUTOR_SYSTEM_ADDENDUM;
   } 
-  return base + (planningMode ? PLANNING_ACTIVE_ADDENDUM : PLANNING_AVAILABLE_ADDENDUM);
+  return base + (planningMode && rootPath ? `${PLANNING_ACTIVE_ADDENDUM}\nDesignated plan: ${planPath(rootPath)}` : PLANNING_AVAILABLE_ADDENDUM);
 }

@@ -2,6 +2,7 @@ import { ChildProcess, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import { Response } from 'express';
 import { rootPath } from '../state';
+import { isPlanning, planningCommand } from './planning';
 import type { ToolResult } from './fileTools';
 import { autoApproveEnabled, canUseDirectoryScope, findMatch, findSimilarMatch, findSimilarRule, loadRules, logDecision, logMatch, ruleLabel, ruleSummary, saveRule, updateRuleEmbedding, type ApprovalRule, type RuleScope } from './commandApproval/rules';
 import { describeCommand, type CommandPart } from './commandApproval/signature';
@@ -12,6 +13,7 @@ export interface TerminalCommandRequest {
   command: string;
   reason: string;
   longRunning: boolean;
+  planning?: boolean;
 }
 
 interface PendingCommand extends TerminalCommandRequest {
@@ -214,7 +216,15 @@ export async function runTerminalCommand(
     // Wrap in quotes + verbatim args (same as Node's own `shell: true`) so Node
     // doesn't backslash-escape quotes, which cmd.exe doesn't understand.
     const shellArgs = isWindows ? ['/d', '/s', '/c', `"${request.command}"`] : ['-lc', request.command];
-    const child = spawn(shell, shellArgs, {
+    // Approval can outlive a mode change. Apply the stricter mode at either point.
+    const restricted = request.planning || isPlanning(rootPath);
+    const literal = restricted ? planningCommand(request.command) : undefined;
+    if (restricted && (!literal || request.longRunning)) {
+      resolve({ content: 'Command blocked in planning mode.', preview: 'Command blocked', error: true });
+      return;
+    }
+    const child = spawn(literal?.executable ?? shell, literal?.args ?? shellArgs, {
+      stdio: [literal ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       cwd: rootPath!,
       env: process.env,
       detached: false,

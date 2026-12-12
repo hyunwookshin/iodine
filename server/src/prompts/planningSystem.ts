@@ -9,13 +9,13 @@ Use 1–6 questions with 2–5 distinct concise single-choice strings each. Neve
 
 export const PLANNING_AVAILABLE_ADDENDUM = `
 ${planningQuestionsSkill}
-If a task is complex enough to need a multi-step plan (changes across several files, architectural decisions, unclear requirements), call enter_planning_mode before making any edits. Skip it for small, well-defined changes.
+If a task is complex enough to need a multi-step plan (changes across several files, architectural decisions, unclear requirements), call enter_planning_mode before making any edits. Skip it for small, well-defined changes. Outside planning mode never read or modify the plan through files or shell. Only use set_plan_step to check or uncheck steps and append_plan_note to log changes.
 `;
 
 export const PLANNING_ACTIVE_ADDENDUM = `
 ${planningQuestionsSkill}
 You are in PLANNING MODE. This overrides any earlier instruction about editing or writing files.
-- You may read, list, and search files, and call draft_plan. You cannot edit or create files.
+- You may read, open, list, and search project files. Only the designated plan can be written or edited. No Git. On Unix, run_terminal_command allows one read-only command (cat, grep, ls, pwd, head, tail, wc, stat, du, cut, readlink) with literal arguments only. No shell operators, expansions, or longRunning.
 - Present your plan with draft_plan, then stop and ask the user for feedback. Do not start implementing.
 - If they request changes, revise and call draft_plan again.
 - Call exit_planning_mode only after the user explicitly approves.

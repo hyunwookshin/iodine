@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import path from 'path';
 import { Response } from 'express';
 import { executeTool } from './fileTools';
+import { isPlanning, planningTool } from './planning';
 import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { rootPath } from '../state';
@@ -19,7 +20,7 @@ export async function executeAgentTool(
   toolCallId?: string,
   redact: boolean = true,
 ) {
-  const result = await executeAgentToolRaw(name, input, res, abortSignal, toolCallId);
+  const result = planningTool(rootPath, name, input) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId);
   if (!redact) return result;
   return {
     ...result,
@@ -109,6 +110,7 @@ async function executeAgentToolRaw(
   }
 
   const id = toolCallId ?? randomUUID();
+  const planning = isPlanning(rootPath);
   const approved = await requestTerminalApproval({ id, command, reason, longRunning }, res, abortSignal);
   if (!approved) {
     return {
@@ -118,7 +120,7 @@ async function executeAgentToolRaw(
     };
   }
 
-  return runTerminalCommand({ id, command, reason, longRunning }, (stream, data) => {
+  return runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {
     if (!abortSignal.aborted) {
       res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream, data })}\n\n`);
     }

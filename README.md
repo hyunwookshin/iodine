@@ -46,6 +46,14 @@ To update: `npm install -g iodine-ide@latest`.
 - **System View** — interactive architecture graph generated from the codebase; nodes link back to source locations
 - Supports Anthropic Claude, OpenAI GPT, and Google Gemini
 
+## Planning mode
+
+Ask the agent to draft a plan before implementing a change. In planning mode, it can list, search, read, and open project files, but it cannot edit them or run Git commands. It can write only to the workspace plan at `~/.iodine/<workspace-hash>/plan.md`.
+
+On macOS and Linux, the agent can request one read-only command at a time: `cat`, `grep`, `ls`, `pwd`, `head`, `tail`, `wc`, `stat`, `du`, `cut`, or `readlink`. Normal approval rules apply. Commands run without a shell, so use `grep -n 'TODO' README.md` rather than `cat README.md | grep TODO`. Pipes, redirects, command substitution, and long-running commands are blocked. On Windows, use the file tools instead.
+
+After you approve the plan and the agent leaves planning mode, normal project edits resume. The agent’s file tools can no longer read or edit the plan directly. To track progress, the agent can check or uncheck steps with `set_plan_step` and append timestamped notes with `append_plan_note`. To revise the plan itself, re-enter planning mode. These file-tool restrictions do not sandbox terminal commands outside planning mode.
+
 ## Running from source
 
 ```bash

@@ -126,12 +126,11 @@ export async function runOpenAIAgentLoop(
   activeFile: string | null = null,
   customSystemPrompt?: string,
   tutorMode?: boolean,
-  planningMode?: boolean,
   redact: boolean = true,
 ) {
   const apiKey = await loadOpenAIKey();
   const client = new OpenAI({ apiKey });
-  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, planningMode);
+  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode);
 
   if (requiresResponsesAPI(model)) {
     return runResponsesAgentLoop(client, messages, model, res, abortSignal, systemPrompt, redact);
