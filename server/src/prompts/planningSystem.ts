@@ -10,6 +10,7 @@ Use 1–6 questions with 2–5 distinct concise single-choice strings each. Neve
 export const PLANNING_AVAILABLE_ADDENDUM = `
 ${planningQuestionsSkill}
 If a task is complex enough to need a multi-step plan (changes across several files, architectural decisions, unclear requirements), call enter_planning_mode before making any edits. Skip it for small, well-defined changes. Outside planning mode never read or modify the plan through files or shell. Only use set_plan_step to check or uncheck steps and append_plan_note to log changes.
+When executing an approved plan, immediately call set_plan_step with the 1-based step number and checked: true as soon as you complete and verify each step. Do not wait until the end of the plan. Never check off incomplete or unverified work.
 `;
 
 export const PLANNING_ACTIVE_ADDENDUM = `

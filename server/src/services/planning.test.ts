@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { planPath, planningCommand, planningTool } from './planning';
+import { planPath, planningCommand, planningTool, savedPlanContext } from './planning';
 
 it.skipIf(process.platform === 'win32')('passes quoted patterns and filenames as literal arguments', () => {
   const parsed = planningCommand(`grep -n 'a|b' "my file"`);
@@ -47,6 +47,8 @@ it('limits planning writes and preserves the approved document during execution'
     for (const name of ['read_file', 'open_file', 'edit_file', 'write_file', 'draft_plan']) expect(run(name, { path: file })?.error).toBe(true);
     run('set_plan_step', { step: 1, checked: true });
     expect(read()).toBe(original.replace('[ ]', '[x]'));
+    expect(savedPlanContext(root)).toContain(file);
+    expect(savedPlanContext(root)).toContain('[x] Verify');
     run('set_plan_step', { step: 1, checked: false });
     expect(read()).toBe(original);
     run('append_plan_note', { note: 'Changed scope' });
