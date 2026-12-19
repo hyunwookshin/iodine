@@ -58,6 +58,7 @@ export const PROVIDERS: Provider[] = [
     label: 'Google',
     models: [
       { id: 'gemini-4-hydrogen',    label: 'Gemini 4 Hydrogen'},
+      { id: 'gemini-4-helium',    label: 'Gemini 4 Helium'},
       { id: 'gemini-4-neon',         label: 'Gemini 4 Neon' },
     ],
     setupTitle: 'Google AI API key',
