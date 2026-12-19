@@ -73,4 +73,4 @@ export const PROVIDERS: Provider[] = [
 ];
 
 export const DEFAULT_PROVIDER = PROVIDERS.find((provider) => provider.id === 'google')!;
-export const DEFAULT_MODEL = 'gemini-4-hydrogen';
+export const DEFAULT_MODEL = 'gemini-4-helium';
