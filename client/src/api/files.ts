@@ -88,6 +88,17 @@ export async function locateFile(filename: string, contentHash?: string): Promis
   return data.paths;
 }
 
+/** Batch-check which workspace file paths still exist as regular files. */
+export async function checkFilesExist(paths: string[]): Promise<string[]> {
+  if (paths.length === 0) return [];
+  const data = await request<{ existing: string[] }>('/api/files/exists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paths }),
+  });
+  return data.existing;
+}
+
 /** Search for files whose names contain the query string.
  *  Pass `workspaceOnly: true` to restrict to the open workspace; otherwise searches common dirs too. */
 export async function searchFiles(query: string, workspaceOnly = false): Promise<string[]> {

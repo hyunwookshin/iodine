@@ -5,7 +5,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
-import { buildTree, readFileContent, writeFileContent, readExternalFile, writeExternalFile, resolveWorkspacePath } from '../services/fileSystem';
+import { buildTree, readFileContent, writeFileContent, readExternalFile, writeExternalFile, resolveWorkspacePath, validatePath } from '../services/fileSystem';
 import { rootPath, setRootPath, clearRootPath } from '../state';
 
 const execAsync = promisify(exec);
@@ -351,6 +351,33 @@ function searchFiles(query: string, roots: SearchRoot[], maxResults: number): st
   }
   return results;
 }
+
+router.post('/files/exists', async (req, res) => {
+  if (!rootPath) {
+    return res.status(400).json({ error: 'No workspace open' });
+  }
+  const { paths } = req.body as { paths?: unknown };
+  if (!Array.isArray(paths)) {
+    return res.status(400).json({ error: 'paths array is required' });
+  }
+
+  const seen = new Set<string>();
+  const existing: string[] = [];
+  for (const raw of paths) {
+    if (typeof raw !== 'string' || !raw.trim() || seen.has(raw)) continue;
+    seen.add(raw);
+    try {
+      const absPath = resolveWorkspacePath(raw, rootPath);
+      validatePath(absPath, rootPath);
+      const stat = await fs.promises.stat(absPath);
+      if (stat.isFile()) existing.push(raw);
+    } catch {
+      // Missing, unreadable, or outside the workspace — omit from results.
+    }
+  }
+
+  return res.json({ existing });
+});
 
 router.post('/files/search', (req, res) => {
   const { query, workspaceOnly } = req.body as { query?: string; workspaceOnly?: boolean };

@@ -116,6 +116,10 @@ export function WorkbenchLayout() {
 
   // Paths/nodes added to the Coding Assistant context via the file-tree dropdown.
   const [contextNodes, setContextNodes] = useState<FileNode[]>([]);
+  const contextPaths = useMemo(() => new Set(contextNodes.map(n => n.path)), [contextNodes]);
+  // Bumped whenever the Context sidebar should rescan past conversations for files.
+  const [contextRefreshKey, setContextRefreshKey] = useState(0);
+  const refreshContextFiles = useCallback(() => setContextRefreshKey(key => key + 1), []);
 
   // AI provider/model — shared by RightPanel (chat/system view) and EditorArea (AI summary)
   const [provider, setProviderState] = useState<Provider>(() => {
@@ -518,14 +522,19 @@ export function WorkbenchLayout() {
     openFiles
       .filter(f => f.path === deletedPath || f.path.startsWith(deletedPath + '/'))
       .forEach(f => closeFile(f.path));
-  }, [openFiles, closeFile]);
+    refreshContextFiles();
+  }, [openFiles, closeFile, refreshContextFiles]);
 
   /** Close tabs for the old path when a file or directory is renamed. */
   const handleRenameSuccess = useCallback((oldPath: string) => {
     openFiles
       .filter(f => f.path === oldPath || f.path.startsWith(oldPath + '/'))
       .forEach(f => closeFile(f.path));
-  }, [openFiles, closeFile]);
+    refreshContextFiles();
+  }, [openFiles, closeFile, refreshContextFiles]);
+
+  // Tab switches and agent file writes can change which context files exist.
+  useEffect(() => { refreshContextFiles(); }, [activeFilePath, fileTreeRefreshKey, refreshContextFiles]);
 
   /** Sort tabs by file structure using tree traversal order. */
   const handleSortTabsByFileStructure = useCallback(() => {
@@ -666,6 +675,8 @@ export function WorkbenchLayout() {
               pendingCommitMessage={pendingCommitMessage}
               onPendingCommitMessageApplied={() => setPendingCommitMessage(null)}
               onCommitSelect={setActiveCommitHash}
+              contextRefreshKey={contextRefreshKey}
+              contextPaths={contextPaths}
             />
             <ResizeDivider
               currentWidth={sidebarWidth}
@@ -756,6 +767,7 @@ export function WorkbenchLayout() {
               onWatchTrigger={() => { playBell(); rightPanelRef.current?.triggerPulse(); }}
               onAssistantReply={onAssistantReply}
               onFileTreeRefresh={() => setFileTreeRefreshKey(key => key + 1)}
+              onConversationsRefresh={refreshContextFiles}
               onSummaryRequest={handleAgentSummaryRequest}
               commitDiffContext={commitDiffContext}
               onClearCommitDiffContext={() => setCommitDiffContext(null)}

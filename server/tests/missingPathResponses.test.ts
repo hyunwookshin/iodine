@@ -42,3 +42,36 @@ describe('missing workspace paths', () => {
     await expect(response.json()).resolves.toEqual({ error: 'File not found' });
   });
 });
+
+describe('POST /files/exists', () => {
+  async function exists(paths: unknown) {
+    return fetch(`${baseUrl}/files/exists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths }),
+    });
+  }
+
+  it('returns only regular files inside the workspace, once each', async () => {
+    await fs.promises.mkdir(path.join(workspacePath, 'src'));
+    await fs.promises.writeFile(path.join(workspacePath, 'src', 'a.ts'), '');
+    const absolute = path.join(workspacePath, 'b.ts');
+    await fs.promises.writeFile(absolute, '');
+
+    const response = await exists(['src/a.ts', 'src/a.ts', absolute, 'src', 'missing.ts', '../outside.ts', '/etc/hosts', 7, '']);
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ existing: ['src/a.ts', absolute] });
+  });
+
+  it('rejects a body without a paths array', async () => {
+    const response = await exists('src/a.ts');
+    expect(response.status).toBe(400);
+  });
+
+  it('rejects requests when no workspace is open', async () => {
+    clearRootPath();
+    const response = await exists([]);
+    expect(response.status).toBe(400);
+  });
+});

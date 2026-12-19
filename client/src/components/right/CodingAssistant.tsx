@@ -310,14 +310,14 @@ export interface CodingAssistantHandle {
   notifyEditorActivity: () => void;
   focus: () => void;
 }
-interface CodingAssistantProps { workspacePath: string | null; activeFilePath: string | null; onWorkspaceOpen: (path: string) => void; provider: Provider; model: string; setProvider: (id: string) => void; setModel: (id: string) => void; getEditorContext?: () => string | null; contextNodes: FileNode[]; onRemoveContextNode: (path: string) => void; onClearContextNodes: () => void; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onOpenNode?: (nodeName: string, nodeId?: string) => void; activeSystemNode?: string | null; graph: SystemGraph; onOpenIogram: () => void; onUserTyping?: () => void; onMessageSent?: () => void; onAssistantBusyChange?: (busy: boolean) => void; onWatchTrigger?: () => void; onAssistantReply?: (text: string, hadToolUse: boolean) => void; onFileTreeRefresh?: () => void; onSummaryRequest?: (filePath: string) => void; commitDiffContext?: { shortHash: string; content: string } | null; onClearCommitDiffContext?: () => void; /** When true, disables the input area for the duration of a live meeting. */ meetingActive?: boolean;
+interface CodingAssistantProps { workspacePath: string | null; activeFilePath: string | null; onWorkspaceOpen: (path: string) => void; provider: Provider; model: string; setProvider: (id: string) => void; setModel: (id: string) => void; getEditorContext?: () => string | null; contextNodes: FileNode[]; onRemoveContextNode: (path: string) => void; onClearContextNodes: () => void; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onOpenNode?: (nodeName: string, nodeId?: string) => void; activeSystemNode?: string | null; graph: SystemGraph; onOpenIogram: () => void; onUserTyping?: () => void; onMessageSent?: () => void; onAssistantBusyChange?: (busy: boolean) => void; onWatchTrigger?: () => void; onAssistantReply?: (text: string, hadToolUse: boolean) => void; onFileTreeRefresh?: () => void; /** Called after the saved conversation list changes (save, delete, clear). */ onConversationsRefresh?: () => void; onSummaryRequest?: (filePath: string) => void; commitDiffContext?: { shortHash: string; content: string } | null; onClearCommitDiffContext?: () => void; /** When true, disables the input area for the duration of a live meeting. */ meetingActive?: boolean;
   /** Starts a live meeting session, optionally with prior conversation context. */
   onMeetingStart?: (context?: string) => void;
   /** Error from the live meeting hook (e.g. wrong provider, mic denied). */
   meetingError?: string | null;
 }
 
-export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistantProps>(function CodingAssistant({ workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenNode, activeSystemNode, graph, onOpenIogram, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError }, ref) {
+export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistantProps>(function CodingAssistant({ workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenNode, activeSystemNode, graph, onOpenIogram, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError }, ref) {
   const [ttsProvider] = useSetting('voice.ttsProvider');
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
@@ -382,6 +382,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       setPastConversations(convs);
       conversationLoadErrorRef.current = null;
       setConversationLoadError(null);
+      onConversationsRefresh?.();
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Failed to load conversations';
       conversationLoadErrorRef.current = msg;
@@ -458,6 +459,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     const updated = await fetchConversations(workspacePath);
     setPastConversations(updated);
     pastConversationsRef.current = updated;
+    onConversationsRefresh?.();
   };
 
   const handleClearAll = async () => {
@@ -466,6 +468,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       pastConversationsRef.current = [];
       setPastConversations([]);
       setShowConversations(false);
+      onConversationsRefresh?.();
     } catch {
       // The hook exposes the persistence error without discarding the list.
     }

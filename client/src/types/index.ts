@@ -26,7 +26,7 @@ export interface OpenFile {
   plan?: { body: string; revision: string };
 }
 
-export type SidebarView = 'explorer' | 'scm' | 'outline';
+export type SidebarView = 'explorer' | 'scm' | 'outline' | 'context';
 
 export interface WorkspaceInfo {
   path: string | null;

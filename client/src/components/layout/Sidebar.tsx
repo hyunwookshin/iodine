@@ -1,6 +1,7 @@
 import { FileExplorer } from '../sidebar/FileExplorer';
 import { SourceControlPanel } from '../sidebar/SourceControlPanel';
 import { OutlinePanel } from '../sidebar/OutlinePanel';
+import { ContextPanel } from '../sidebar/ContextPanel';
 import type { FileNode, SidebarView } from '../../types';
 
 interface SidebarProps {
@@ -37,7 +38,13 @@ interface SidebarProps {
   onPendingCommitMessageApplied?: () => void;
   /** Called when the user clicks a non-HEAD commit to inspect its diff. */
   onCommitSelect?: (hash: string) => void;
+  /** Bumped whenever the Context panel should rescan past conversations. */
+  contextRefreshKey?: number;
+  /** Absolute paths already pinned as Coding Assistant context chips. */
+  contextPaths?: ReadonlySet<string>;
 }
+
+const EMPTY_PATHS: ReadonlySet<string> = new Set();
 
 export function Sidebar({
   activeView,
@@ -60,6 +67,8 @@ export function Sidebar({
   pendingCommitMessage,
   onPendingCommitMessageApplied,
   onCommitSelect,
+  contextRefreshKey = 0,
+  contextPaths = EMPTY_PATHS,
 }: SidebarProps) {
   // Helper to open a file given only its absolute path (from SCM panel)
   const handleOpenByPath = (absPath: string) => {
@@ -84,6 +93,15 @@ export function Sidebar({
           content={outlineContent ?? null}
           activeHeadingId={activeHeadingId}
           onNavigate={onOutlineNavigate}
+        />
+      ) : activeView === 'context' ? (
+        <ContextPanel
+          workspacePath={workspacePath}
+          activeFilePath={activeFilePath}
+          refreshKey={contextRefreshKey}
+          contextPaths={contextPaths}
+          onOpenFile={onFileClick}
+          onAddToContext={node => onAddToContext?.(node)}
         />
       ) : activeView === 'explorer' ? (
         <FileExplorer

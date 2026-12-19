@@ -59,6 +59,8 @@ interface RightPanelProps {
   onWatchTrigger?: () => void;
   onAssistantReply?: (text: string, hadToolUse: boolean) => void;
   onFileTreeRefresh?: () => void;
+  /** Called after the saved conversation list changes (save, delete, clear). */
+  onConversationsRefresh?: () => void;
   onSummaryRequest?: (filePath: string) => void;
   commitDiffContext?: { shortHash: string; content: string } | null;
   onClearCommitDiffContext?: () => void;
@@ -77,7 +79,7 @@ interface RightPanelProps {
 }
 
 export const RightPanel = forwardRef<RightPanelHandle, RightPanelProps>(
-function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
+function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
   const [activeTab, setActiveTab] = useState<RightTab>('assistant');
   const panelRef             = useRef<HTMLDivElement>(null);
   const pulseAutoStopRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -299,6 +301,7 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspac
           onWatchTrigger={onWatchTrigger}
           onAssistantReply={onAssistantReply}
           onFileTreeRefresh={onFileTreeRefresh}
+          onConversationsRefresh={onConversationsRefresh}
           onSummaryRequest={onSummaryRequest}
           commitDiffContext={commitDiffContext}
           onClearCommitDiffContext={onClearCommitDiffContext}
