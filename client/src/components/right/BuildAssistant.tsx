@@ -108,7 +108,7 @@ function Section({
             border: '1px solid var(--color-border)',
           }}
         >
-          {state.generating ? '⟳ Generating…' : '✨ Generate'}
+          {state.generating ? '⟳ Generating…' : 'Generate'}
         </button>
 
         <button

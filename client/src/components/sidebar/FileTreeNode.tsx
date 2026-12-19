@@ -472,9 +472,7 @@ export function FileTreeNode({
                             onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
                             onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                           >
-                            <span style={{ fontSize: 11 }}>
-                              {summaryCached === true ? '📖' : '✨'}
-                            </span>
+                            {summaryCached === true && <span style={{ fontSize: 11 }}>📖</span>}
                             {summaryCached === true ? 'View Summary' : 'Generate Summary'}
                           </button>
                         </>

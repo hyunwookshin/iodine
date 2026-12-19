@@ -111,7 +111,7 @@ function CommandApprovalBlock({ block, onApprove, onReject }: { block: UIBlock &
 
   return <div style={{ background: 'var(--color-bg-subtle)', border: `1px solid ${borderColor}`, borderRadius: 6, marginBottom: 8, overflow: 'hidden' }}>
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: 'var(--color-bg-subtler)', borderBottom: '1px solid var(--color-border)' }}>
-      <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}><span>⚡</span><span style={{ fontWeight: 600 }}>Terminal command</span></span>
+      <span style={{ fontSize: 11, fontWeight: 600 }}>Terminal command</span>
       <span style={{ fontSize: 10, color: statusColor, background: statusBg, border: `1px solid ${statusColor}40`, borderRadius: 999, padding: '2px 7px' }}>{isPending ? 'waiting for approval' : isApproved ? (block.autoApproved ? 'auto-approved' : 'approved') : 'rejected'}</span>
     </div>
     <div style={{ padding: '8px 10px' }}>

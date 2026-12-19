@@ -647,7 +647,7 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
           disabled={generating || !workspacePath}
           title={workspacePath ? 'Explore workspace and generate graph with AI' : 'Open a workspace first'}
         >
-          {generating ? '… Analyzing' : '⚡ Generate'}
+          {generating ? '… Analyzing' : 'Generate'}
         </button>
 
         <button
