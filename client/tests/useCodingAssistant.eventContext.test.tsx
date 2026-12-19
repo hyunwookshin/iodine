@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER } from '../src/providers';
 import { useCodingAssistant } from '../src/hooks/useCodingAssistant';
 
+vi.mock('../src/settings/SettingsContext', () => ({ useSetting: () => [false] }));
+
 function chatResponse() {
   const body = 'event: done\ndata: {}\n\n';
   return new Response(body, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });

@@ -209,7 +209,7 @@ describe('run_terminal_command', () => {
     );
     const req = { id: 't1', command: 'ls', reason: 'r', longRunning: true };
     expect(mocks.requestTerminalApproval).toHaveBeenCalledWith(req, res, signal);
-    expect(mocks.runTerminalCommand).toHaveBeenCalledWith(req, expect.any(Function));
+    expect(mocks.runTerminalCommand).toHaveBeenCalledWith({ ...req, planning: false }, expect.any(Function));
     expect(parseEvent(writes[0])).toEqual({
       event: 'command_output',
       data: { id: 't1', stream: 'stdout', data: 'hello' },
