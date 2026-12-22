@@ -9,6 +9,10 @@ import {
   readConversation,
   saveConversationRecord,
 } from '../services/conversationStore';
+import {
+  cancelAllSubagentsForWorkspace,
+  cancelSubagentsForConversation,
+} from '../services/subagents/subagentManager';
 
 export type { ConversationRecord };
 
@@ -77,6 +81,8 @@ export function createConversationsRouter(options: ConversationRouterOptions = {
     if (!isValidId(id)) return res.status(400).json({ error: 'valid id is required' });
 
     try {
+      // Stop any active subagent workers first so they cannot recreate deleted JSON files.
+      cancelSubagentsForConversation(workspacePath, id);
       deleteConversationWithDescendants(workspacePath, id, cacheRoot);
       return res.json({ ok: true });
     } catch (error) {
@@ -89,6 +95,7 @@ export function createConversationsRouter(options: ConversationRouterOptions = {
     if (!workspacePath) return res.status(400).json({ error: 'workspacePath is required' });
 
     try {
+      cancelAllSubagentsForWorkspace(workspacePath);
       clearAllConversationsInWorkspace(workspacePath, cacheRoot);
       return res.json({ ok: true });
     } catch (error) {

@@ -6,7 +6,7 @@ import { isPlanning, planPath, planningTool } from './planning';
 import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { rootPath } from '../state';
-import { redactSecrets } from './redactSecrets';
+import { createStreamingRedactor, redactSecrets } from './redactSecrets';
 import { SUBAGENT_BLOCKED_TOOLS, type SubagentConfig } from './subagents/types';
 
 export interface AgentLoopOptions {
@@ -61,7 +61,7 @@ export async function executeAgentTool(
   if (!result) {
     result = planningTool(rootPath, name, input, plan => {
       res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
-    }) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId, options);
+    }) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId, redact, options);
   }
   if (!redact) return result;
   return {
@@ -77,6 +77,7 @@ async function executeAgentToolRaw(
   res: Response,
   abortSignal: { aborted: boolean },
   toolCallId?: string,
+  redact: boolean = true,
   options?: AgentLoopOptions,
 ) {
   if (name === 'switch_project') {
@@ -153,7 +154,7 @@ async function executeAgentToolRaw(
   }
 
   if (name === 'git_sync') {
-    return gitSync(input, res, abortSignal, toolCallId);
+    return gitSync(input, res, abortSignal, toolCallId, redact);
   }
 
   if (name !== 'run_terminal_command') return executeTool(name, input, toolCallId);
@@ -183,9 +184,19 @@ async function executeAgentToolRaw(
     }
   }
 
-  return runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {
+  const emitStreamChunk = (stream: 'stdout' | 'stderr', data: string) => {
     if (!abortSignal.aborted) {
       res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream, data })}\n\n`);
     }
+  };
+  const stdoutRedactor = createStreamingRedactor(redact, data => emitStreamChunk('stdout', data));
+  const stderrRedactor = createStreamingRedactor(redact, data => emitStreamChunk('stderr', data));
+
+  const cmdResult = await runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {
+    if (stream === 'stdout') stdoutRedactor.push(data);
+    else stderrRedactor.push(data);
   });
+  stdoutRedactor.flush();
+  stderrRedactor.flush();
+  return cmdResult;
 }

@@ -540,6 +540,9 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
 
   const handleDeleteConversation = async (id: string) => {
     if (!workspacePath) return;
+    if (id === activeConversationId) {
+      clearMessages();
+    }
     await apiDeleteConversation(workspacePath, id);
     if (viewingSubagentId === id) {
       setViewingSubagentId(null);
@@ -553,6 +556,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
 
   const handleClearAll = async () => {
     try {
+      clearMessages();
       await clearAllConversations();
       pastConversationsRef.current = [];
       setPastConversations([]);

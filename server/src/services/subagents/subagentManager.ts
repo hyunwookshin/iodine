@@ -70,13 +70,47 @@ function shortId(id: string): string {
  * - Serializes every subagent conversation to disk and emits live UI snapshots.
  * - Routes signed plan task updates from subagents through the single root coordinator.
  */
+const activeManagers = new Set<SubagentManager>();
+
+/**
+ * Immediately stops any running subagents belonging to `conversationId` (either a root
+ * conversation or a specific subagent and its descendants) and prevents them from
+ * re-persisting deleted conversation JSON files to disk.
+ */
+export function cancelSubagentsForConversation(workspacePath: string, conversationId: string): void {
+  for (const manager of Array.from(activeManagers)) {
+    if (manager.workspacePath === workspacePath) {
+      manager.cancelConversation(conversationId);
+    }
+  }
+}
+
+/**
+ * Stops all running subagents in `workspacePath` and suppresses any further disk writes
+ * (called when clearing all conversations for a workspace).
+ */
+export function cancelAllSubagentsForWorkspace(workspacePath: string): void {
+  for (const manager of Array.from(activeManagers)) {
+    if (manager.workspacePath === workspacePath) {
+      manager.cancelAllForClear();
+    }
+  }
+}
+
 export class SubagentManager {
   private readonly sessions = new Map<string, ManagedSubagent>();
+  private readonly deletedIds = new Set<string>();
   private readonly registry: SubagentRuntimeRegistry;
   private disposed = false;
+  private suppressAllPersistence = false;
+
+  get workspacePath(): string {
+    return this.options.workspacePath;
+  }
 
   constructor(private readonly options: SubagentManagerOptions) {
     this.registry = options.registry ?? defaultSubagentRuntimeRegistry;
+    activeManagers.add(this);
     this.hydrateExistingDescendants();
   }
 
@@ -109,7 +143,14 @@ export class SubagentManager {
     return this.sessions.get(id)?.record;
   }
 
+  private isDeleted(id: string): boolean {
+    return this.suppressAllPersistence
+      || this.deletedIds.has(this.options.rootConversationId)
+      || this.deletedIds.has(id);
+  }
+
   private persist(session: ManagedSubagent, live = false) {
+    if (this.isDeleted(session.record.id)) return;
     session.record.timestamp = Date.now();
     const recordToSave: ConversationRecord = {
       ...session.record,
@@ -171,6 +212,7 @@ export class SubagentManager {
     });
 
     handle.onEvent(evt => {
+      if (this.isDeleted(session.record.id)) return;
       if (evt.type === 'state_snapshot') {
         if (Array.isArray(evt.data.history)) {
           session.record.history = evt.data.history as ChatMessage[];
@@ -572,6 +614,54 @@ export class SubagentManager {
     };
   }
 
+  /**
+   * Stops and removes a deleted root conversation (and all its subagents) or a
+   * specific deleted subagent (and its descendants) without writing them back to disk.
+   */
+  cancelConversation(conversationId: string) {
+    if (conversationId === this.options.rootConversationId) {
+      this.deletedIds.add(conversationId);
+      this.suppressAllPersistence = true;
+      for (const id of this.sessions.keys()) this.deletedIds.add(id);
+      this.dispose();
+      return;
+    }
+
+    if (!this.sessions.has(conversationId)) return;
+
+    const toCancel = new Set<string>([conversationId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const [id, session] of this.sessions.entries()) {
+        if (toCancel.has(id)) continue;
+        if (session.record.parentId && toCancel.has(session.record.parentId)) {
+          toCancel.add(id);
+          grew = true;
+        }
+      }
+    }
+
+    for (const id of toCancel) {
+      this.deletedIds.add(id);
+      const session = this.sessions.get(id);
+      if (session) {
+        session.handle?.abort();
+        session.handle?.dispose();
+        session.handle = null;
+        this.sessions.delete(id);
+      }
+    }
+  }
+
+  /** Stops all running subagents when clearing the entire workspace's conversations. */
+  cancelAllForClear() {
+    this.suppressAllPersistence = true;
+    this.deletedIds.add(this.options.rootConversationId);
+    for (const id of this.sessions.keys()) this.deletedIds.add(id);
+    this.dispose();
+  }
+
   abortAll() {
     for (const session of this.sessions.values()) {
       session.handle?.abort();
@@ -585,6 +675,7 @@ export class SubagentManager {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    activeManagers.delete(this);
     for (const session of this.sessions.values()) {
       session.handle?.abort();
       session.handle?.dispose();

@@ -5,6 +5,7 @@ import { Response } from 'express';
 import { rootPath } from '../state';
 import { validatePath } from './fileSystem';
 import type { ToolResult } from './fileTools';
+import { redactSecrets } from './redactSecrets';
 import { requestCommandApprovalOnce } from './terminalCommands';
 
 interface GitStepResult {
@@ -60,14 +61,16 @@ function emitStepOutput(
   step: GitStepResult,
   res: Response,
   abortSignal: { aborted: boolean },
+  redact: boolean,
 ) {
   if (abortSignal.aborted) return;
-  res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stdout', data: `$ ${step.command}\n` })}\n\n`);
+  const mask = (text: string) => (redact ? redactSecrets(text) : text);
+  res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stdout', data: mask(`$ ${step.command}\n`) })}\n\n`);
   if (step.stdout) {
-    res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stdout', data: step.stdout })}\n\n`);
+    res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stdout', data: mask(step.stdout) })}\n\n`);
   }
   if (step.stderr) {
-    res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stderr', data: step.stderr })}\n\n`);
+    res.write(`event: command_output\ndata: ${JSON.stringify({ id, stream: 'stderr', data: mask(step.stderr) })}\n\n`);
   }
 }
 
@@ -179,6 +182,7 @@ export async function gitSync(
   res: Response,
   abortSignal: { aborted: boolean },
   toolCallId?: string,
+  redact: boolean = true,
 ): Promise<ToolResult> {
   if (!rootPath) {
     return { content: 'No workspace open', preview: 'No workspace open', error: true };
@@ -276,7 +280,7 @@ export async function gitSync(
   if (pullArgs) {
     const pullStep = await runGit(pullArgs, rootPath);
     steps.push(pullStep);
-    if (isDirty) emitStepOutput(approvalId, pullStep, res, abortSignal);
+    if (isDirty) emitStepOutput(approvalId, pullStep, res, abortSignal, redact);
     if (pullStep.exitCode !== 0) {
       const content = summarizeSteps(steps, notes);
       return {
@@ -289,7 +293,7 @@ export async function gitSync(
 
   const pushStep = await runGit(pushArgs, rootPath);
   steps.push(pushStep);
-  if (isDirty) emitStepOutput(approvalId, pushStep, res, abortSignal);
+  if (isDirty) emitStepOutput(approvalId, pushStep, res, abortSignal, redact);
 
   const content = summarizeSteps(steps, notes);
   const msg = latestOutputMessage(steps);

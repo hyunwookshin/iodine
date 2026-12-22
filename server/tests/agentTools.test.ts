@@ -151,12 +151,12 @@ describe('git_commit_compose', () => {
 });
 
 describe('git_sync', () => {
-  it('delegates to gitSync with response, abortSignal, and toolCallId', async () => {
+  it('delegates to gitSync with response, abortSignal, toolCallId, and redact flag', async () => {
     mocks.gitSync.mockResolvedValue({ content: 'Synced', preview: 'Synced', error: false });
     const { res } = makeRes();
     const signal = live();
     const r = await executeAgentTool('git_sync', { remote: 'upstream' }, res, signal, 'sync-call');
-    expect(mocks.gitSync).toHaveBeenCalledWith({ remote: 'upstream' }, res, signal, 'sync-call');
+    expect(mocks.gitSync).toHaveBeenCalledWith({ remote: 'upstream' }, res, signal, 'sync-call', true);
     expect(r).toEqual({ content: 'Synced', preview: 'Synced', error: false });
   });
 });
@@ -257,12 +257,34 @@ describe('secret redaction', () => {
     expect(r.error).toBe(false);
   });
 
-  it('masks secrets in terminal output', async () => {
+  it('masks secrets in terminal output and live streamed command_output chunks (including split chunks)', async () => {
     mocks.requestTerminalApproval.mockResolvedValue(true);
-    mocks.runTerminalCommand.mockResolvedValue({ content: `$ env\n${KEY}`, preview: 'env', error: false });
-    const { res } = makeRes();
+    mocks.runTerminalCommand.mockImplementation(async (_req, onOutput) => {
+      // Split the secret across two chunks on the same line
+      onOutput('stdout', 'OPENAI_API_KEY=sk-proj-');
+      onOutput('stdout', 'abcdefghijklmnopqrstuvwx1234\nvisible=ok\n');
+      onOutput('stderr', `ERR: ${KEY}`);
+      return { content: `$ env\n${KEY}`, preview: 'env', error: false };
+    });
+    const { res, writes } = makeRes();
     const r = await executeAgentTool('run_terminal_command', { command: 'env', reason: 'r' }, res, live(), 't1', true);
     expect(r.content).not.toContain(KEY);
+    const streamedText = writes.map(w => parseEvent(w).data.data as string).join('');
+    expect(streamedText).not.toContain(KEY);
+    expect(streamedText).toMatch(/\[REDACTED:\*+\]/);
+    expect(streamedText).toContain('visible=ok');
+  });
+
+  it('leaves live terminal output unredacted when redaction is off', async () => {
+    mocks.requestTerminalApproval.mockResolvedValue(true);
+    mocks.runTerminalCommand.mockImplementation(async (_req, onOutput) => {
+      onOutput('stdout', `OPENAI_API_KEY=${KEY}\n`);
+      return { content: `$ env\n${KEY}`, preview: 'env', error: false };
+    });
+    const { res, writes } = makeRes();
+    await executeAgentTool('run_terminal_command', { command: 'env', reason: 'r' }, res, live(), 't1', false);
+    const streamedText = writes.map(w => parseEvent(w).data.data as string).join('');
+    expect(streamedText).toContain(KEY);
   });
 
   it('leaves tool results untouched when redaction is off', async () => {

@@ -4,8 +4,14 @@ import { resolveTerminalApproval } from '../services/terminalCommands';
 const router = Router();
 
 router.post('/agent/terminal/approval', async (req, res) => {
-  const { id, approved, remember, scope } = req.body as { id?: string; approved?: boolean; remember?: boolean; scope?: string };
-  if (!id || typeof approved !== 'boolean') {
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+    id?: unknown;
+    approved?: unknown;
+    remember?: unknown;
+    scope?: unknown;
+  };
+  const { id, approved, remember, scope } = body;
+  if (typeof id !== 'string' || !id.trim() || typeof approved !== 'boolean') {
     return res.status(400).json({ error: 'id and approved are required' });
   }
   if (scope !== undefined && scope !== 'exact' && scope !== 'directory' && scope !== 'similar') {

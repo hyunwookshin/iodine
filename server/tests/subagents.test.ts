@@ -5,9 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TOOL_SCHEMAS } from '../src/services/fileTools';
 import { executeAgentTool } from '../src/services/agentTools';
 import { planningTool } from '../src/services/planning';
-import { readConversation } from '../src/services/conversationStore';
+import { deleteConversationWithDescendants, readConversation } from '../src/services/conversationStore';
 import { setRootPathMemoryOnly } from '../src/state';
-import { SubagentManager } from '../src/services/subagents/subagentManager';
+import {
+  SubagentManager,
+  cancelAllSubagentsForWorkspace,
+  cancelSubagentsForConversation,
+} from '../src/services/subagents/subagentManager';
 import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
 import { LocalProcessSubagentRuntime } from '../src/services/subagents/localProcessRuntime';
 import {
@@ -283,5 +287,101 @@ describe('SubagentManager orchestration rules', () => {
     expect(handle.kind).toBe('local');
     handle.dispose();
   }, 15_000);
+
+  it('stops running subagents and prevents recreating deleted conversation files on delete / clear all', async () => {
+    let resolveTurn!: (res: SubagentTurnResult) => void;
+    const aborted = vi.fn();
+    const disposed = vi.fn();
+
+    const registry = new SubagentRuntimeRegistry();
+    registry.register({
+      kind: 'local',
+      capabilities: RUNTIME_CAPABILITIES.local,
+      async spawn(params) {
+        return {
+          id: params.id,
+          kind: 'local',
+          sendTurn: () => new Promise<SubagentTurnResult>(resolve => { resolveTurn = resolve; }),
+          abort: aborted,
+          dispose: disposed,
+          onEvent: () => () => {},
+        };
+      },
+    });
+
+    const manager = new SubagentManager({
+      rootConversationId: 'root-del',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 10, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const forked = await manager.forkSubagent('root-del', 0, {
+      summary: 'Long running worker',
+      task: 'Do slow work',
+      wait: false,
+    });
+    expect(forked.error).toBe(false);
+    const subId = JSON.parse(forked.content).subagentId as string;
+    expect(readConversation(tmpDir, subId, tmpCacheRoot)).not.toBeNull();
+
+    // Delete the root conversation while the subagent is still running
+    cancelSubagentsForConversation(tmpDir, 'root-del');
+    deleteConversationWithDescendants(tmpDir, 'root-del', tmpCacheRoot);
+
+    expect(aborted).toHaveBeenCalled();
+    expect(disposed).toHaveBeenCalled();
+    expect(readConversation(tmpDir, subId, tmpCacheRoot)).toBeNull();
+
+    // Even if the in-flight turn resolves late, it must NOT recreate the deleted file
+    resolveTurn({
+      text: 'late result',
+      history: [{ role: 'user', content: 'Do slow work' }, { role: 'assistant', content: 'late result' }],
+      uiMessages: [],
+    });
+    await new Promise(r => setTimeout(r, 20));
+    expect(readConversation(tmpDir, subId, tmpCacheRoot)).toBeNull();
+
+    // Also verify cancelAllSubagentsForWorkspace suppresses persistence
+    const aborted2 = vi.fn();
+    const manager2 = new SubagentManager({
+      rootConversationId: 'root-clear',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 10, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: (() => {
+        const r = new SubagentRuntimeRegistry();
+        r.register({
+          kind: 'local',
+          capabilities: RUNTIME_CAPABILITIES.local,
+          async spawn(params) {
+            return {
+              id: params.id,
+              kind: 'local',
+              sendTurn: () => new Promise<SubagentTurnResult>(resolve => { resolveTurn = resolve; }),
+              abort: aborted2,
+              dispose: () => {},
+              onEvent: () => () => {},
+            };
+          },
+        });
+        return r;
+      })(),
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const forked2 = await manager2.forkSubagent('root-clear', 0, { summary: 'Worker 2', task: 'Work', wait: false });
+    const subId2 = JSON.parse(forked2.content).subagentId as string;
+    cancelAllSubagentsForWorkspace(tmpDir);
+    deleteConversationWithDescendants(tmpDir, subId2, tmpCacheRoot);
+    expect(aborted2).toHaveBeenCalled();
+    resolveTurn({ text: 'late 2', history: [], uiMessages: [] });
+    await new Promise(r => setTimeout(r, 20));
+    expect(readConversation(tmpDir, subId2, tmpCacheRoot)).toBeNull();
+  });
 });
 

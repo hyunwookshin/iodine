@@ -5,16 +5,16 @@ import os from 'os';
 import { existsSync } from 'fs';
 import { rootPath } from './state';
 
-// Track all active pty processes so we can kill them on server shutdown.
+// Track all active pty processes across instances so we can kill them on server shutdown.
 // tsx watch kills the Node process on file changes, which orphans pty children
 // and leaks fds. Registering SIGTERM/SIGINT handlers ensures they are cleaned up.
-const activePtys = new Set<ReturnType<typeof pty.spawn>>();
+const allActivePtys = new Set<pty.IPty>();
 
 function killAllPtys() {
-  for (const p of activePtys) {
+  for (const p of allActivePtys) {
     try { p.kill('SIGKILL'); } catch { /* already gone */ }
   }
-  activePtys.clear();
+  allActivePtys.clear();
 }
 
 process.once('SIGTERM', () => { killAllPtys(); process.exit(0); });
@@ -22,47 +22,78 @@ process.once('SIGINT',  () => { killAllPtys(); process.exit(0); });
 process.on('exit',     ()  => { killAllPtys(); });
 
 const MAX_TERMINALS = 20;
+const RETRY_DELAY_MS = 250;
 
-/** Attempt to spawn a pty, retrying once after a short delay on failure. */
+export interface TerminalSpawnHandle {
+  onData: (cb: (data: string) => void) => unknown;
+  onExit: (cb: (e: { exitCode: number; signal?: number }) => void) => unknown;
+  write: (data: string) => void;
+  resize: (cols: number, rows: number) => void;
+  kill: (signal?: string) => void;
+}
+
+export interface TerminalSessionController {
+  handleConnection: (ws: Pick<WebSocket, 'readyState' | 'send' | 'close' | 'on' | 'once'>, req: IncomingMessage) => void;
+  getActiveCount: () => number;
+  getPendingCount: () => number;
+}
+
+export interface TerminalControllerOptions {
+  spawnFn?: (shell: string, args: string[], opts: pty.IPtyForkOptions) => TerminalSpawnHandle;
+  retryDelayMs?: number;
+  maxTerminals?: number;
+}
+
+/** Attempt to spawn a pty, retrying once after a short delay on failure unless cancelled. */
 async function spawnWithRetry(
   shell: string,
   args: string[],
   opts: pty.IPtyForkOptions,
-): Promise<ReturnType<typeof pty.spawn>> {
+  spawnFn: (shell: string, args: string[], opts: pty.IPtyForkOptions) => TerminalSpawnHandle,
+  retryDelayMs: number,
+  isCancelled: () => boolean,
+  onRegisterCancelSleep: (cancel: () => void) => void,
+): Promise<TerminalSpawnHandle | null> {
+  if (isCancelled()) return null;
   try {
-    return pty.spawn(shell, args, opts);
+    return spawnFn(shell, args, opts);
   } catch {
+    if (isCancelled()) return null;
     // posix_spawnp can fail transiently (EAGAIN) — wait briefly and retry once.
-    await new Promise(r => setTimeout(r, 250));
-    return pty.spawn(shell, args, opts);
+    await new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, retryDelayMs);
+      onRegisterCancelSleep(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+    if (isCancelled()) return null;
+    return spawnFn(shell, args, opts);
   }
 }
 
-export function setupTerminalWebSocket(server: Server): void {
-  const wss = new WebSocketServer({ noServer: true });
+export function createTerminalSessionController(options: TerminalControllerOptions = {}): TerminalSessionController {
+  const spawnFn = options.spawnFn ?? ((s, a, o) => pty.spawn(s, a, o));
+  const retryDelayMs = options.retryDelayMs ?? RETRY_DELAY_MS;
+  const maxTerminals = options.maxTerminals ?? MAX_TERMINALS;
 
-  server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url!, 'http://localhost');
-    if (url.pathname !== '/terminal') return; // other paths handled by their own upgrade listeners
-    wss.handleUpgrade(req, socket as never, head, (ws) => {
-      wss.emit('connection', ws, req);
-    });
-  });
+  const activePtys = new Set<TerminalSpawnHandle>();
+  let pendingSpawns = 0;
 
-  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
-    // Enforce a cap on simultaneous terminals to avoid resource exhaustion.
-    if (activePtys.size >= MAX_TERMINALS) {
+  const handleConnection: TerminalSessionController['handleConnection'] = (ws, req) => {
+    // Reserve capacity upfront (active + in-flight spawns) to prevent concurrent bursts from exceeding cap.
+    if (activePtys.size + pendingSpawns >= maxTerminals) {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
           type: 'output',
-          data: `\r\nToo many open terminals (max ${MAX_TERMINALS}). Close an existing tab and try again.\r\n`,
+          data: `\r\nToo many open terminals (max ${maxTerminals}). Close an existing tab and try again.\r\n`,
         }));
         ws.close();
       }
       return;
     }
 
-    const url = new URL(req.url!, 'http://localhost');
+    const url = new URL(req.url || '/terminal', 'http://localhost');
     const cwdParam = url.searchParams.get('cwd');
     const cmdParam = url.searchParams.get('cmd');
 
@@ -86,15 +117,61 @@ export function setupTerminalWebSocket(server: Server): void {
       args = cmdParam ? ['-c', cmdParam] : [];
     }
 
+    let closed = ws.readyState !== WebSocket.OPEN;
+    let spawnedPty: TerminalSpawnHandle | null = null;
+    let cancelSleep: (() => void) | null = null;
+
+    const cleanupPty = (proc: TerminalSpawnHandle | null) => {
+      if (!proc) return;
+      activePtys.delete(proc);
+      allActivePtys.delete(proc as pty.IPty);
+      try { proc.kill(); } catch { /* already exited */ }
+    };
+
+    // Register close listener BEFORE spawning so disconnects during retry abort immediately
+    // and can never leak a PTY process or permanently consume terminal capacity.
+    ws.once('close', () => {
+      closed = true;
+      cancelSleep?.();
+      cancelSleep = null;
+      cleanupPty(spawnedPty);
+      spawnedPty = null;
+    });
+
+    if (closed) return;
+
+    pendingSpawns += 1;
+
     // Spawn asynchronously so we can retry on transient failures.
-    spawnWithRetry(shell, args, {
-      name: 'xterm-256color',
-      cols: 80,
-      rows: 24,
-      cwd,
-      env: process.env as Record<string, string>,
-    }).then(ptyProc => {
+    spawnWithRetry(
+      shell,
+      args,
+      {
+        name: 'xterm-256color',
+        cols: 80,
+        rows: 24,
+        cwd,
+        env: process.env as Record<string, string>,
+      },
+      spawnFn,
+      retryDelayMs,
+      () => closed || ws.readyState !== WebSocket.OPEN,
+      cancel => { cancelSleep = cancel; },
+    ).then(ptyProc => {
+      pendingSpawns = Math.max(0, pendingSpawns - 1);
+      cancelSleep = null;
+
+      if (!ptyProc) return;
+
+      // Client disconnected while spawn was completing — kill immediately and release slot.
+      if (closed || ws.readyState !== WebSocket.OPEN) {
+        try { ptyProc.kill('SIGKILL'); } catch { /* already exited */ }
+        return;
+      }
+
+      spawnedPty = ptyProc;
       activePtys.add(ptyProc);
+      allActivePtys.add(ptyProc as pty.IPty);
 
       ptyProc.onData((data) => {
         if (ws.readyState === WebSocket.OPEN) {
@@ -104,6 +181,8 @@ export function setupTerminalWebSocket(server: Server): void {
 
       ptyProc.onExit(({ exitCode }) => {
         activePtys.delete(ptyProc);
+        allActivePtys.delete(ptyProc as pty.IPty);
+        if (spawnedPty === ptyProc) spawnedPty = null;
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'exit', code: exitCode }));
           ws.close();
@@ -122,16 +201,12 @@ export function setupTerminalWebSocket(server: Server): void {
           // ignore malformed messages
         }
       });
-
-      ws.on('close', () => {
-        activePtys.delete(ptyProc);
-        try { ptyProc.kill(); } catch { /* already exited */ }
-      });
-
     }).catch(err => {
+      pendingSpawns = Math.max(0, pendingSpawns - 1);
+      cancelSleep = null;
       const errorMsg = err instanceof Error ? err.message : String(err);
       console.error('Terminal spawn error:', errorMsg);
-      if (ws.readyState === WebSocket.OPEN) {
+      if (!closed && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({
           type: 'output',
           data: `\r\nFailed to start terminal: ${errorMsg}\r\nShell: ${shell}\r\nCwd: ${cwd}\r\n`,
@@ -139,5 +214,28 @@ export function setupTerminalWebSocket(server: Server): void {
         ws.close();
       }
     });
+  };
+
+  return {
+    handleConnection,
+    getActiveCount: () => activePtys.size,
+    getPendingCount: () => pendingSpawns,
+  };
+}
+
+export function setupTerminalWebSocket(server: Server): void {
+  const wss = new WebSocketServer({ noServer: true });
+  const controller = createTerminalSessionController();
+
+  server.on('upgrade', (req, socket, head) => {
+    const url = new URL(req.url!, 'http://localhost');
+    if (url.pathname !== '/terminal') return; // other paths handled by their own upgrade listeners
+    wss.handleUpgrade(req, socket as never, head, (ws) => {
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
+    controller.handleConnection(ws, req);
   });
 }

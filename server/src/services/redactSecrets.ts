@@ -95,3 +95,58 @@ export function redactSecrets(text: string, rng: Rng = Math.random): string {
 
   return result;
 }
+
+const STREAM_MAX_LINE_BUFFER = 16 * 1024;
+const STREAM_MAX_PEM_BUFFER = 64 * 1024;
+const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/;
+
+/**
+ * Buffers streaming output by line (and across multi-line PEM blocks) so secrets
+ * split across arbitrary stdout/stderr chunks are still redacted before emission.
+ */
+export function createStreamingRedactor(
+  enabled: boolean,
+  emit: (chunk: string) => void,
+  rng: Rng = Math.random,
+) {
+  let buffer = '';
+
+  const flushBuffer = () => {
+    if (!buffer) return;
+    const out = redactSecrets(buffer, rng);
+    buffer = '';
+    if (out) emit(out);
+  };
+
+  return {
+    push(chunk: string) {
+      if (!chunk) return;
+      if (!enabled) {
+        emit(chunk);
+        return;
+      }
+      buffer += chunk;
+
+      // Hold multi-line private key blocks until the matching END marker arrives.
+      if (PEM_BEGIN_RE.test(buffer) && !PEM_END_RE.test(buffer)) {
+        if (buffer.length >= STREAM_MAX_PEM_BUFFER) flushBuffer();
+        return;
+      }
+
+      const lastNewline = buffer.lastIndexOf('\n');
+      if (lastNewline !== -1) {
+        const ready = buffer.slice(0, lastNewline + 1);
+        buffer = buffer.slice(lastNewline + 1);
+        const out = redactSecrets(ready, rng);
+        if (out) emit(out);
+      } else if (buffer.length >= STREAM_MAX_LINE_BUFFER) {
+        flushBuffer();
+      }
+    },
+    flush() {
+      if (!enabled) return;
+      flushBuffer();
+    },
+  };
+}

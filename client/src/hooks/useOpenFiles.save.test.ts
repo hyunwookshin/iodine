@@ -75,4 +75,58 @@ describe('useOpenFiles.saveFile', () => {
     await act(async () => finishSecond());
     expect(result.current.activeFile).toMatchObject({ content: latest, savedContent: latest, isDirty: false });
   });
+
+  it('ignores a stale refreshFile response that finishes after a newer edit and save', async () => {
+    const result = await openNotes();
+
+    // Start a slow refreshFile while the file is clean
+    let resolveStaleRefresh!: (content: string) => void;
+    readFile.mockReturnValueOnce(new Promise<string>(resolve => { resolveStaleRefresh = resolve; }));
+    act(() => result.current.refreshFile(path));
+
+    // User edits and saves before the stale refresh returns
+    act(() => result.current.updateContent(path, 'recently saved content'));
+    await act(async () => result.current.saveFile(path));
+    expect(result.current.activeFile).toMatchObject({
+      content: 'recently saved content',
+      savedContent: 'recently saved content',
+      isDirty: false,
+    });
+
+    // Stale refresh finally resolves with old disk content — must NOT overwrite saved content
+    await act(async () => {
+      resolveStaleRefresh(original);
+      await Promise.resolve();
+    });
+    expect(result.current.activeFile).toMatchObject({
+      content: 'recently saved content',
+      savedContent: 'recently saved content',
+      isDirty: false,
+    });
+  });
+
+  it('ignores an older refreshFile when a newer refreshFile already completed', async () => {
+    const result = await openNotes();
+
+    let resolveOlder!: (content: string) => void;
+    let resolveNewer!: (content: string) => void;
+    readFile
+      .mockReturnValueOnce(new Promise<string>(resolve => { resolveOlder = resolve; }))
+      .mockReturnValueOnce(new Promise<string>(resolve => { resolveNewer = resolve; }));
+
+    act(() => result.current.refreshFile(path));
+    act(() => result.current.refreshFile(path));
+
+    await act(async () => {
+      resolveNewer('newer disk content');
+      await Promise.resolve();
+    });
+    expect(result.current.activeFile?.content).toBe('newer disk content');
+
+    await act(async () => {
+      resolveOlder('older disk content');
+      await Promise.resolve();
+    });
+    expect(result.current.activeFile?.content).toBe('newer disk content');
+  });
 });

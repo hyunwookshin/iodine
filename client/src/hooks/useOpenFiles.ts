@@ -73,6 +73,14 @@ export function useOpenFiles() {
   // Track in-flight opens to prevent duplicate fetches
   const openingPaths = useRef<Set<string>>(new Set());
   const pendingSaves = useRef(new Map<string, Promise<void>>());
+  // Monotonic per-file version counter; bumped on every edit, save, open, close, or refresh
+  // so an in-flight refresh that started earlier can never overwrite newer edits/saves.
+  const fileVersions = useRef(new Map<string, number>());
+  const bumpFileVersion = useCallback((filePath: string): number => {
+    const next = (fileVersions.current.get(filePath) ?? 0) + 1;
+    fileVersions.current.set(filePath, next);
+    return next;
+  }, []);
   // Holds local File objects when a project was opened via the directory picker.
   // Using a ref avoids recreating openFile/saveFile callbacks when the map changes.
   const localFileMapRef = useRef<Map<string, File> | null>(null);
@@ -223,6 +231,7 @@ export function useOpenFiles() {
   }, []);
 
   const updateContent = useCallback((filePath: string, newContent: string) => {
+    bumpFileVersion(filePath);
     setOpenFiles(prev =>
       prev.map(f =>
         f.path === filePath
@@ -230,7 +239,7 @@ export function useOpenFiles() {
           : f
       )
     );
-  }, []);
+  }, [bumpFileVersion]);
 
   const saveFile = useCallback(async (filePath: string | null) => {
     if (!filePath) return;
@@ -238,8 +247,10 @@ export function useOpenFiles() {
     const previousSave = pendingSaves.current.get(filePath);
     if (!file || (!file.isDirty && !previousSave)) return;
 
+    bumpFileVersion(filePath);
     const { content } = file;
     const markSaved = () => {
+      bumpFileVersion(filePath);
       setOpenFiles(current => current.map(f =>
         f.path === filePath ? { ...f, savedContent: content, isDirty: f.content !== content } : f
       ));
@@ -262,7 +273,7 @@ export function useOpenFiles() {
     if (pendingSaves.current.get(filePath) === pending) {
       pendingSaves.current.delete(filePath);
     }
-  }, []);
+  }, [bumpFileVersion]);
 
   const openUrl = useCallback((url: string) => {
     const path = `__url__:${url}`;
@@ -326,9 +337,12 @@ export function useOpenFiles() {
     if (pendingSaves.current.has(absPath)) return;
     const file = openFilesRef.current.find(f => f.path === absPath);
     if (!file || file.isDirty || file.isImage || file.isPdf || file.isUrl || file.isExternal || localFileMapRef.current?.has(absPath)) return;
+    const requestVersion = bumpFileVersion(absPath);
     fetchFileContent(absPath)
       .then(content => {
+        // Discard stale responses if the file was edited, saved, closed, or refreshed again while in flight.
         if (pendingSaves.current.has(absPath)) return;
+        if (fileVersions.current.get(absPath) !== requestVersion) return;
         setOpenFiles(prev =>
           prev.map(f =>
             f.path === absPath && !f.isDirty
@@ -338,9 +352,10 @@ export function useOpenFiles() {
         );
       })
       .catch(() => { /* file deleted or unreadable — leave editor as-is */ });
-  }, []); // stable: reads state via ref, writes via functional setState
+  }, [bumpFileVersion]); // stable: reads state via ref, writes via functional setState
 
   const closeFile = useCallback((filePath: string) => {
+    bumpFileVersion(filePath);
     setOpenFiles(prev => {
       const idx = prev.findIndex(f => f.path === filePath);
       const next = prev.filter(f => f.path !== filePath);
@@ -353,12 +368,13 @@ export function useOpenFiles() {
 
       return next;
     });
-  }, []);
+  }, [bumpFileVersion]);
 
   const closeAllFiles = useCallback(() => {
+    for (const f of openFilesRef.current) bumpFileVersion(f.path);
     setOpenFiles([]);
     setActiveFilePath(null);
-  }, []);
+  }, [bumpFileVersion]);
 
   /** Close all files that are NOT dirty (unedited). Keep files that have unsaved changes. */
   const closeUneditedFiles = useCallback(() => {

@@ -95,9 +95,10 @@ router.delete('/agent/approval-rules/:id', async (req, res) => {
 });
 
 router.post('/agent/revert', async (req, res) => {
-  const { toolCallId, force } = req.body as { toolCallId?: string; force?: boolean };
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as { toolCallId?: string; force?: boolean };
+  const { toolCallId, force } = body;
   if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
-  if (!toolCallId) return res.status(400).json({ error: 'toolCallId is required' });
+  if (typeof toolCallId !== 'string' || !toolCallId.trim()) return res.status(400).json({ error: 'toolCallId is required' });
 
   try {
     const result = await revertEdit(rootPath, toolCallId, force === true);
@@ -109,7 +110,8 @@ router.post('/agent/revert', async (req, res) => {
 });
 
 router.post('/agent/chat', async (req, res) => {
-  const projects = req.body.recentProjects;
+  const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+  const projects = body.recentProjects;
   res.locals.recentProjects = Array.isArray(projects)
     ? projects.slice(0, 5).map((name: unknown) => typeof name === 'string' ? name : null)
     : [];
@@ -123,7 +125,7 @@ router.post('/agent/chat', async (req, res) => {
     conversationId,
     autoApproveAll,
     subagentConfig: rawSubagentConfig,
-  } = req.body as {
+  } = body as {
     messages?: ChatMessage[];
     model?: string;
     provider?: string;
