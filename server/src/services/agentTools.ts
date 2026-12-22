@@ -185,7 +185,7 @@ async function executeAgentToolRaw(
   }
 
   const id = toolCallId ?? randomUUID();
-  const planning = options?.isSubagent ? false : isPlanning(rootPath);
+  const planning = isPlanning(rootPath);
   if (!options?.autoApproveTerminal) {
     const approved = await requestTerminalApproval({ id, command, reason, longRunning }, res, abortSignal);
     if (!approved) {

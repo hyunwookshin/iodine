@@ -31,6 +31,21 @@ const readOnly = new Set(['read_file', 'open_file', 'search_files', 'list_direct
 const controls = new Set(['enter_planning_mode', 'exit_planning_mode', 'draft_plan', 'set_plan_step', 'append_plan_note']);
 export const isPlanning = (root?: string | null) => !!root && active.has(root);
 
+type PlanningModeListener = (root: string, entering: boolean) => void;
+const planningModeListeners = new Set<PlanningModeListener>();
+
+/** Subscribe to planning-mode transitions (used by SubagentManager to abort background workers on entry). */
+export function onPlanningModeChange(listener: PlanningModeListener): () => void {
+  planningModeListeners.add(listener);
+  return () => { planningModeListeners.delete(listener); };
+}
+
+function notifyPlanningModeChange(root: string, entering: boolean) {
+  for (const listener of planningModeListeners) {
+    try { listener(root, entering); } catch { /* listener errors must not break planning transitions */ }
+  }
+}
+
 export function planPath(root: string) {
   return path.join(os.homedir(), '.iodine', createHash('md5').update(root).digest('hex'), 'plan.md');
 }
@@ -70,11 +85,13 @@ export function planningTool(root: string | null | undefined, name: string, inpu
   try {
     if (name === 'enter_planning_mode') {
       active.add(root);
+      notifyPlanningModeChange(root, true);
       return result(`Planning mode active. Only ${file} is writable. Use draft_plan for review. Git disabled. ${terminalHelp}`);
     }
     if (name === 'exit_planning_mode') {
       if (!planning || !fs.existsSync(file)) return result('Draft a plan before exiting.', true);
       active.delete(root);
+      notifyPlanningModeChange(root, false);
       return result('Planning ended. Use set_plan_step or append_plan_note for progress only.');
     }
     if (!planning && name !== 'set_plan_step' && name !== 'append_plan_note') return result('Plan access requires planning mode.', true);

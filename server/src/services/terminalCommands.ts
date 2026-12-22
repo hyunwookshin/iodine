@@ -26,6 +26,14 @@ interface PendingCommand extends TerminalCommandRequest {
 
 const pendingCommands = new Map<string, PendingCommand>();
 const runningProcesses = new Map<string, ChildProcess>();
+
+/** Immediately terminates any in-flight terminal commands in this process (used on worker abort/shutdown). */
+export function killAllRunningTerminalCommands(): void {
+  for (const [id, child] of runningProcesses.entries()) {
+    runningProcesses.delete(id);
+    try { child.kill('SIGKILL'); } catch { /* already exited */ }
+  }
+}
 const APPROVAL_TIMEOUT_MS = 5 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 2 * 60 * 1000;
 const LONG_RUNNING_CAPTURE_MS = 15 * 1000;

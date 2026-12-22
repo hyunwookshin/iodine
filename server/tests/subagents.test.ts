@@ -683,5 +683,88 @@ describe('SubagentManager orchestration rules', () => {
     expect(hydrated[1].content).toContain('<tool_history>');
     expect(hydrated[1].content).toContain('read_file');
   });
+
+  it('aborts running background subagents when parent enters planning mode, blocks new forks/messages, and allows resurrection after exiting', async () => {
+    const prevHome = process.env.HOME;
+    const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'iodine-plan-iso-'));
+    process.env.HOME = tempHome;
+    try {
+      const aborted = vi.fn();
+      const disposed = vi.fn();
+      let spawnCount = 0;
+
+      const registry = new SubagentRuntimeRegistry();
+      registry.register({
+        kind: 'local',
+        capabilities: RUNTIME_CAPABILITIES.local,
+        async spawn(params) {
+          spawnCount += 1;
+          const isResurrected = spawnCount > 1;
+          return {
+            id: params.id,
+            kind: 'local',
+            sendTurn: msg => isResurrected
+              ? Promise.resolve({
+                text: `Resumed after planning: ${msg}`,
+                history: [...(params.initialHistory ?? []), { role: 'user', content: msg }, { role: 'assistant', content: 'Resumed' }],
+                uiMessages: [],
+              })
+              : new Promise<SubagentTurnResult>(() => { /* still running in background */ }),
+            abort: aborted,
+            dispose: disposed,
+            onEvent: () => () => {},
+          };
+        },
+      });
+
+      const manager = new SubagentManager({
+        rootConversationId: 'root-plan-iso',
+        workspacePath: tmpDir,
+        config: { maxDepth: 2, maxSubagents: 5, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+        allToolNames: Object.keys(TOOL_SCHEMAS),
+        redactSecrets: true,
+        registry,
+        cacheRoot: tmpCacheRoot,
+      });
+
+      // Fork a background subagent while NOT in planning mode
+      const bg = await manager.forkSubagent('root-plan-iso', 0, {
+        summary: 'Background editor',
+        task: 'Edit files in background',
+        wait: false,
+      });
+      expect(bg.error).toBe(false);
+      const subId = JSON.parse(bg.content).subagentId as string;
+      expect(manager.getRecord(subId)?.status).toBe('running');
+
+      // Parent enters planning mode -> running background subagent MUST be aborted & disposed immediately
+      expect(planningTool(tmpDir, 'enter_planning_mode', {})?.error).toBe(false);
+      expect(aborted).toHaveBeenCalledTimes(1);
+      expect(disposed).toHaveBeenCalledTimes(1);
+      expect(manager.getRecord(subId)?.status).toBe('aborted');
+
+      // Attempting to fork or message a subagent during planning mode is refused
+      const forkDuringPlan = await manager.forkSubagent('root-plan-iso', 0, { summary: 'Blocked', task: 'No' });
+      expect(forkDuringPlan.error).toBe(true);
+      expect(forkDuringPlan.content).toMatch(/planning mode/i);
+
+      const msgDuringPlan = await manager.messageSubagent('root-plan-iso', { subagent_id: subId, message: 'Continue' });
+      expect(msgDuringPlan.error).toBe(true);
+      expect(msgDuringPlan.content).toMatch(/planning mode/i);
+
+      // Exit planning mode -> subagent can now be resurrected cleanly without losing quota
+      expect(planningTool(tmpDir, 'draft_plan', { summary: 'Plan', steps: [{ description: 'Step 1' }] })?.error).toBe(false);
+      expect(planningTool(tmpDir, 'exit_planning_mode', {})?.error).toBe(false);
+
+      const resumed = await manager.messageSubagent('root-plan-iso', { subagent_id: subId, message: 'Proceed now' });
+      expect(resumed.error).toBe(false);
+      expect(JSON.parse(resumed.content).response).toContain('Proceed now');
+      expect(manager.getSubagentCount()).toBe(1);
+      manager.dispose();
+    } finally {
+      process.env.HOME = prevHome;
+      fs.rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
 });
 

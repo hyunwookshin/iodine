@@ -9,7 +9,7 @@ import {
   readAllConversations,
   saveConversationRecord,
 } from '../conversationStore';
-import { planningTool } from '../planning';
+import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import type { ToolResult } from '../fileTools';
 import { buildSubagentSystemPrompt } from './subagentPrompt';
 import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
@@ -73,6 +73,17 @@ function shortId(id: string): string {
  * - Routes signed plan task updates from subagents through the single root coordinator.
  */
 const activeManagers = new Set<SubagentManager>();
+
+// Entering planning mode immediately stops all running background subagents for that
+// workspace so they cannot keep modifying files or running commands while planning.
+onPlanningModeChange((workspacePath, entering) => {
+  if (!entering) return;
+  for (const manager of Array.from(activeManagers)) {
+    if (manager.workspacePath === workspacePath) {
+      manager.abortForPlanningMode();
+    }
+  }
+});
 
 /**
  * Immediately stops any running subagents belonging to `conversationId` (either a root
@@ -211,6 +222,9 @@ export class SubagentManager {
     if (this.disposed || this.isDeleted(session.record.id) || !this.sessions.has(session.record.id)) {
       throw new Error('Subagent was cancelled.');
     }
+    if (isPlanning(this.options.workspacePath)) {
+      throw new Error('Cannot run subagents while planning mode is active.');
+    }
     if (session.handle) return session.handle;
     if (session.pendingHandle) return session.pendingHandle;
 
@@ -260,12 +274,16 @@ export class SubagentManager {
         onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
       });
 
-      // Recheck cancellation immediately after async spawn so deleting a conversation
-      // or disposing the manager during worker startup never leaks an orphaned process.
-      if (this.disposed || this.isDeleted(session.record.id) || !this.sessions.has(session.record.id)) {
+      // Recheck cancellation and planning mode immediately after async spawn so deleting a
+      // conversation, disposing the manager, or entering planning mode mid-startup never leaks a worker.
+      if (this.disposed || this.isDeleted(session.record.id) || !this.sessions.has(session.record.id) || isPlanning(this.options.workspacePath)) {
         try { handle.abort(); } catch { /* ignore */ }
         try { handle.dispose(); } catch { /* ignore */ }
-        throw new Error('Subagent was cancelled during startup.');
+        throw new Error(
+          isPlanning(this.options.workspacePath)
+            ? 'Subagent stopped because planning mode became active during startup.'
+            : 'Subagent was cancelled during startup.',
+        );
       }
 
       handle.onEvent(evt => {
@@ -413,6 +431,13 @@ export class SubagentManager {
   ): Promise<ToolResult> {
     if (this.disposed) {
       return { content: 'Session is closed.', preview: 'Session closed', error: true };
+    }
+    if (isPlanning(this.options.workspacePath)) {
+      return {
+        content: 'Cannot fork subagents while planning mode is active. Exit planning mode first.',
+        preview: 'Blocked during planning mode',
+        error: true,
+      };
     }
 
     if (!this.options.config.autoApproveAll) {
@@ -602,6 +627,13 @@ export class SubagentManager {
     if (this.disposed) {
       return { content: 'Session is closed.', preview: 'Session closed', error: true };
     }
+    if (isPlanning(this.options.workspacePath)) {
+      return {
+        content: 'Cannot fork subagents while planning mode is active. Exit planning mode first.',
+        preview: 'Blocked during planning mode',
+        error: true,
+      };
+    }
     const subagentId = typeof input.subagent_id === 'string' ? input.subagent_id.trim() : '';
     const message = typeof input.message === 'string' ? input.message.trim() : '';
     if (!subagentId || !message) {
@@ -787,6 +819,34 @@ export class SubagentManager {
     this.deletedIds.add(this.options.rootConversationId);
     for (const id of this.sessions.keys()) this.deletedIds.add(id);
     this.dispose();
+  }
+
+  /**
+   * Immediately aborts and disposes all running/starting subagent processes when the workspace
+   * enters planning mode, preventing background workers from editing files or running commands.
+   * Keeps session metadata intact so subagents can still be resurrected after exiting planning mode.
+   */
+  abortForPlanningMode() {
+    for (const session of this.sessions.values()) {
+      if (session.handle) {
+        try { session.handle.abort(); } catch { /* ignore */ }
+        try { session.handle.dispose(); } catch { /* ignore */ }
+        session.handle = null;
+      }
+      if (session.pendingHandle) {
+        const pending = session.pendingHandle;
+        session.pendingHandle = null;
+        void pending.then(h => {
+          try { h.abort(); } catch { /* ignore */ }
+          try { h.dispose(); } catch { /* ignore */ }
+        }).catch(() => {});
+      }
+      session.activeTurn = null;
+      if (session.record.status === 'running') {
+        session.record.status = 'aborted';
+        this.persist(session, false);
+      }
+    }
   }
 
   abortAll() {

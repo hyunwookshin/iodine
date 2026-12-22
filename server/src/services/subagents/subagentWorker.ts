@@ -8,6 +8,7 @@ import { runGeminiAgentLoop } from '../geminiAgent';
 import { type ChatMessage, toAnthropicMessage } from '../chatAttachments';
 import type { ToolResult } from '../fileTools';
 import type { AgentLoopOptions } from '../agentTools';
+import { killAllRunningTerminalCommands } from '../terminalCommands';
 
 export type ParentToWorkerMessage =
   | {
@@ -411,12 +412,14 @@ process.on('message', (raw: ParentToWorkerMessage) => {
     }
   } else if (raw.type === 'abort') {
     if (activeAbort) activeAbort.aborted = true;
+    killAllRunningTerminalCommands();
     for (const [rpcId, resolver] of pendingRpcs.entries()) {
       pendingRpcs.delete(rpcId);
       resolver({ content: 'Aborted', preview: 'Aborted', error: true });
     }
   } else if (raw.type === 'shutdown') {
     if (activeAbort) activeAbort.aborted = true;
+    killAllRunningTerminalCommands();
     process.exit(0);
   }
 });
