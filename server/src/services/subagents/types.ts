@@ -152,7 +152,22 @@ export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([
   'fork_subagent',
   'wait_subagent',
   'message_subagent',
+  'list_subagents',
 ]);
+
+export interface ExistingSubagentSummary {
+  id: string;
+  summary: string;
+  model: string;
+  provider: string;
+  runtime: SubagentRuntimeKind;
+  status: SubagentStatus;
+  depth: number;
+  turns: number;
+  isLiveProcess: boolean;
+  relevantFiles?: string[];
+  taskUpdatesCount: number;
+}
 
 export const SUBAGENT_PLAN_PROGRESS_TOOLS = new Set<string>([
   'set_plan_step',

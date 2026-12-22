@@ -61,9 +61,28 @@ const RPC_TOOLS = new Set<string>([
   'fork_subagent',
   'wait_subagent',
   'message_subagent',
+  'list_subagents',
   'set_plan_step',
   'append_plan_note',
 ]);
+
+/**
+ * Ensures valid user/assistant alternation before appending a new user turn.
+ * When resurrecting a subagent whose previous turn failed or was aborted before
+ * producing an assistant reply, inserts a brief assistant placeholder so
+ * Anthropic/Gemini do not reject consecutive user messages.
+ */
+export function appendUserTurnWithAlternation(
+  priorHistory: readonly ChatMessage[],
+  message: string,
+): ChatMessage[] {
+  const next = [...priorHistory];
+  if (next.length > 0 && next[next.length - 1].role === 'user') {
+    next.push({ role: 'assistant', content: '[Previous turn ended before a reply was produced.]' });
+  }
+  next.push({ role: 'user', content: message });
+  return next;
+}
 
 function sendToParent(msg: WorkerToParentMessage) {
   if (typeof process.send === 'function') {
@@ -195,7 +214,7 @@ async function handleTurn(turnId: string, message: string) {
     timestamp: Date.now(),
   };
 
-  history = [...history, { role: 'user', content: message }];
+  history = appendUserTurnWithAlternation(history, message);
   uiMessages = [...uiMessages, userMsg, assistantMsg];
 
   let capturedText = '';

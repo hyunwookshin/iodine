@@ -414,15 +414,24 @@ export const TOOL_SCHEMAS = {
   },
   message_subagent: {
     description:
-      'Send a follow-up message to an existing direct child subagent. Only the parent that forked a subagent can communicate with it.',
+      'Send a follow-up message to an existing direct child subagent, resurrecting it in a fresh subprocess with its full prior conversation history if its previous process has exited. Reusing an existing subagent does NOT consume a new subagent quota slot. Only the parent that forked a subagent can communicate with it.',
     parameters: {
       type: 'object' as const,
       properties: {
-        subagent_id: { type: 'string', description: 'ID of the direct child subagent to message' },
+        subagent_id: { type: 'string', description: 'ID of the direct child subagent to message or resurrect' },
         message: { type: 'string', description: 'Follow-up instruction or question for the subagent' },
+        model: { type: 'string', description: 'Optional model ID from allowed subagent models to use when resurrecting a stopped subagent' },
         wait: { type: 'boolean', description: 'If true (default), wait inline for the reply. If false, run in parallel.' },
       },
       required: ['subagent_id', 'message'],
+    },
+  },
+  list_subagents: {
+    description:
+      'List your existing direct child subagents (including previously completed/stopped ones that can be resurrected via message_subagent without using new quota) along with current subagent quota usage.',
+    parameters: {
+      type: 'object' as const,
+      properties: {},
     },
   },
 } as const;

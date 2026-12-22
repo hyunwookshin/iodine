@@ -1,12 +1,18 @@
 import {
   FALLBACK_SUBAGENT_MODEL,
   inferModelSpec,
+  type ExistingSubagentSummary,
   type SubagentConfig,
   type SubagentForkContext,
   type SubagentRuntimeKind,
 } from './types';
 
-export function buildParentSubagentGuidance(config: SubagentConfig, depth: number): string {
+export function buildParentSubagentGuidance(
+  config: SubagentConfig,
+  depth: number,
+  existingChildren: readonly ExistingSubagentSummary[] = [],
+  totalSubagentsUsed = existingChildren.length,
+): string {
   if (depth >= config.maxDepth) return '';
 
   const enabledSpecs = config.allowedModels
@@ -18,17 +24,23 @@ export function buildParentSubagentGuidance(config: SubagentConfig, depth: numbe
     : `  - \`${FALLBACK_SUBAGENT_MODEL.model}\` (${FALLBACK_SUBAGENT_MODEL.label}, fallback default)`;
 
   const approvalClause = config.autoApproveAll
-    ? 'All terminal commands are currently pre-approved, so subagent forking is enabled.'
-    : 'Subagent forking is currently BLOCKED because terminal command auto-approval is OFF. If the user asks to fork/delegate to a subagent, you MUST refuse and ask them to enable "Auto-approve terminal commands in all chats" in Settings → Assistant (or click "Approve All (this chat)") first.';
+    ? 'All terminal commands are currently pre-approved, so subagent forking and resurrection are enabled.'
+    : 'Subagent forking and resurrection are currently BLOCKED because terminal command auto-approval is OFF. If the user asks to fork/delegate to a subagent, you MUST refuse and ask them to enable "Auto-approve terminal commands in all chats" in Settings → Assistant (or click "Approve All (this chat)") first.';
+
+  const existingSection = existingChildren.length > 0
+    ? `\n- Existing direct child subagents you can **resurrect and reuse** via \`message_subagent\` (spawns a fresh subprocess with its full prior conversation context and does **NOT** consume a new subagent quota slot):\n${existingChildren.map(c =>
+      `  - \`${c.id}\` — "${c.summary}" (model: ${c.model}, status: ${c.status}, turns: ${c.turns}${c.relevantFiles?.length ? `, files: ${c.relevantFiles.slice(0, 4).join(', ')}` : ''})`,
+    ).join('\n')}\n  Prefer reusing an existing subagent with \`message_subagent\` whenever a task is a follow-up or overlaps with its prior context, instead of consuming quota with \`fork_subagent\`.`
+    : '\n- You can also inspect your existing direct child subagents and remaining quota at any time with `list_subagents`, and resurrect/reuse any prior child with `message_subagent` (reusing prior context in a fresh subprocess without consuming a new subagent slot).';
 
   return `
 ## Subagents
-You can delegate focused work to child subagents using \`fork_subagent\`, follow up with direct children via \`message_subagent\`, and wait for parallel children via \`wait_subagent\`.
+You can delegate focused work to child subagents using \`fork_subagent\`, inspect existing direct children with \`list_subagents\`, resurrect or follow up with direct children via \`message_subagent\`, and wait for parallel children via \`wait_subagent\`.
 - ${approvalClause}
-- Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); maximum total subagents for this conversation is ${config.maxSubagents}.
+- Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
 - You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers before concluding your reply. Use \`wait: true\` (default) to wait inline for a single subagent.
-- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.
+- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}
 - Choose the most appropriate model for each subagent from the user's allowed subagent models:
 ${modelList}
 `;
@@ -44,8 +56,22 @@ export function buildSubagentSystemPrompt(params: {
   workspacePath: string;
   forkContext: SubagentForkContext;
   allowedModels: string[];
+  existingChildren?: readonly ExistingSubagentSummary[];
+  totalSubagentsUsed?: number;
 }): string {
-  const { id, summary, depth, maxDepth, maxSubagents, runtime, workspacePath, forkContext, allowedModels } = params;
+  const {
+    id,
+    summary,
+    depth,
+    maxDepth,
+    maxSubagents,
+    runtime,
+    workspacePath,
+    forkContext,
+    allowedModels,
+    existingChildren = [],
+    totalSubagentsUsed = existingChildren.length,
+  } = params;
   const canForkMore = runtime === 'local' && depth < maxDepth;
 
   const filesSection = forkContext.relevantFiles?.length
@@ -62,7 +88,7 @@ export function buildSubagentSystemPrompt(params: {
       maxSubagents,
       allowedModels,
       autoApproveAll: true,
-    }, depth)
+    }, depth, existingChildren, totalSubagentsUsed)
     : `\n- You are at depth ${depth}/${maxDepth}: you CANNOT fork further subagents.`;
 
   const runtimeCapabilitiesNote = runtime === 'ssh'

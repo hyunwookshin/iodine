@@ -7,7 +7,11 @@ import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { rootPath } from '../state';
 import { createStreamingRedactor, redactSecrets } from './redactSecrets';
-import { SUBAGENT_BLOCKED_TOOLS, type SubagentConfig } from './subagents/types';
+import {
+  SUBAGENT_BLOCKED_TOOLS,
+  type ExistingSubagentSummary,
+  type SubagentConfig,
+} from './subagents/types';
 
 export interface AgentLoopOptions {
   /** When provided, only tool names in this set are exposed to the model and permitted to execute. */
@@ -20,6 +24,10 @@ export interface AgentLoopOptions {
   onToolIntercept?: (name: string, input: Record<string, unknown>, toolCallId?: string) => Promise<ToolResult | undefined>;
   /** Subagent configuration surfaced to the parent agent's system prompt. */
   subagentConfig?: SubagentConfig;
+  /** Existing direct child subagents hydrated from disk so the parent can resurrect/reuse them. */
+  existingSubagents?: readonly ExistingSubagentSummary[];
+  /** Total subagents already used across this root conversation tree. */
+  totalSubagentsUsed?: number;
 }
 
 /**

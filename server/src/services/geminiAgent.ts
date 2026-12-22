@@ -111,7 +111,14 @@ export async function runGeminiAgentLoop(
       model,
       contents: history,
       config: {
-        systemInstruction: customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig),
+        systemInstruction: customSystemPrompt ?? buildSystemPrompt(
+          activeFile,
+          tutorMode,
+          undefined,
+          options?.subagentConfig,
+          options?.existingSubagents,
+          options?.totalSubagentsUsed,
+        ),
         tools: [{ functionDeclarations }],
         ...(supportsThinking ? { thinkingConfig: { thinkingBudget: 8000 } } : {}),
       },

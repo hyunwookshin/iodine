@@ -209,6 +209,8 @@ router.post('/agent/chat', async (req, res) => {
 
   const loopOptions: AgentLoopOptions = {
     subagentConfig,
+    existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
+    totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
     onToolIntercept: async (name, input) => {
       if (!SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return undefined;
       if (!subagentManager) {

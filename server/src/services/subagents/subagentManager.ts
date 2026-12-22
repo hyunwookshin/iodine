@@ -16,6 +16,7 @@ import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './
 import {
   computeAllowedSubagentTools,
   resolveSubagentModel,
+  type ExistingSubagentSummary,
   type SubagentConfig,
   type SubagentHandle,
   type SubagentTurnResult,
@@ -114,13 +115,27 @@ export class SubagentManager {
     this.hydrateExistingDescendants();
   }
 
-  /** Reloads previously persisted subagents of this root conversation so multi-turn follow-ups work. */
+  /** Reloads previously persisted subagents of this root conversation so multi-turn follow-ups and resurrection work. */
   private hydrateExistingDescendants() {
     if (!this.options.workspacePath) return;
     try {
       const all = readAllConversations(this.options.workspacePath, this.options.cacheRoot);
+      const byId = new Map(all.map(r => [r.id, r]));
+      const belongsToRoot = (rec: ConversationRecord): boolean => {
+        if (!rec.parentId) return false;
+        if (rec.rootId === this.options.rootConversationId) return true;
+        const seen = new Set<string>([rec.id]);
+        let cursor: string | undefined = rec.parentId;
+        while (cursor && !seen.has(cursor)) {
+          if (cursor === this.options.rootConversationId) return true;
+          seen.add(cursor);
+          cursor = byId.get(cursor)?.parentId;
+        }
+        return false;
+      };
+
       for (const rec of all) {
-        if (rec.parentId && rec.rootId === this.options.rootConversationId) {
+        if (belongsToRoot(rec)) {
           const lastAssistant = [...rec.history].reverse().find(m => m.role === 'assistant');
           this.sessions.set(rec.id, {
             record: rec,
@@ -137,6 +152,30 @@ export class SubagentManager {
 
   getSubagentCount(): number {
     return this.sessions.size;
+  }
+
+  getDirectChildrenSummaries(parentId: string): ExistingSubagentSummary[] {
+    const out: ExistingSubagentSummary[] = [];
+    for (const session of this.sessions.values()) {
+      if (session.record.parentId !== parentId) continue;
+      const userTurns = session.record.history.filter(m => m.role === 'user').length;
+      out.push({
+        id: session.record.id,
+        summary: session.record.summary ?? 'Subagent',
+        model: session.record.model ?? 'gemini-4-hydrogen',
+        provider: session.record.provider ?? 'google',
+        runtime: session.record.runtime ?? 'local',
+        status: session.record.status ?? 'idle',
+        depth: session.record.depth ?? 1,
+        turns: userTurns,
+        isLiveProcess: session.handle !== null,
+        ...(session.record.forkContext?.relevantFiles?.length
+          ? { relevantFiles: session.record.forkContext.relevantFiles }
+          : {}),
+        taskUpdatesCount: session.record.taskUpdates?.length ?? 0,
+      });
+    }
+    return out;
   }
 
   getRecord(id: string): ConversationRecord | undefined {
@@ -192,6 +231,8 @@ export class SubagentManager {
       workspacePath: this.options.workspacePath,
       forkContext: session.record.forkContext ?? { task: '' },
       allowedModels: this.options.config.allowedModels,
+      existingChildren: this.getDirectChildrenSummaries(session.record.id),
+      totalSubagentsUsed: this.sessions.size,
     });
 
     const handle = await runtime.spawn({
@@ -247,6 +288,9 @@ export class SubagentManager {
     }
     if (toolName === 'message_subagent') {
       return this.messageSubagent(callerId, input);
+    }
+    if (toolName === 'list_subagents') {
+      return this.listSubagents(callerId);
     }
     if (toolName === 'set_plan_step' || toolName === 'append_plan_note') {
       return this.handleSignedTaskUpdate(caller, toolName, input);
@@ -312,7 +356,28 @@ export class SubagentManager {
     if (toolName === 'message_subagent') {
       return this.messageSubagent(callerId, input);
     }
+    if (toolName === 'list_subagents') {
+      return this.listSubagents(callerId);
+    }
     return { content: `Unknown subagent tool: ${toolName}`, preview: 'Unknown tool', error: true };
+  }
+
+  listSubagents(callerId: string): ToolResult {
+    const children = this.getDirectChildrenSummaries(callerId);
+    const used = this.sessions.size;
+    const max = this.options.config.maxSubagents;
+    const payload = {
+      quota: { used, max, remaining: Math.max(0, max - used) },
+      subagents: children,
+      hint: children.length > 0
+        ? 'Use message_subagent(subagent_id, message) to resurrect/reuse an existing subagent in a fresh subprocess with its prior conversation context without consuming a new quota slot.'
+        : 'No direct child subagents yet. Use fork_subagent to spawn one.',
+    };
+    return {
+      content: JSON.stringify(payload, null, 2),
+      preview: `${children.length} direct subagent${children.length === 1 ? '' : 's'} (${used}/${max} quota used)`,
+      error: false,
+    };
   }
 
   async forkSubagent(
@@ -336,8 +401,8 @@ export class SubagentManager {
     }
 
     if (this.sessions.size >= this.options.config.maxSubagents) {
-      const msg = `Cannot fork subagent: maximum limit of ${this.options.config.maxSubagents} subagents for this conversation has been reached.`;
-      return { content: msg, preview: 'Max subagents reached', error: true };
+      const msg = `Cannot fork subagent: maximum limit of ${this.options.config.maxSubagents} subagents for this conversation has been reached. Reuse an existing direct child subagent via message_subagent (resurrects it in a fresh subprocess with its prior context without consuming a new slot) — call list_subagents to inspect available subagent IDs.`;
+      return { content: msg, preview: 'Max subagents reached (reuse via message_subagent)', error: true };
     }
 
     const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
@@ -480,7 +545,7 @@ export class SubagentManager {
     return promise;
   }
 
-  private formatSingleTurnToolResult(session: ManagedSubagent): ToolResult {
+  private formatSingleTurnToolResult(session: ManagedSubagent, resurrected = false): ToolResult {
     const payload = {
       subagentId: session.record.id,
       summary: session.record.summary,
@@ -489,14 +554,16 @@ export class SubagentManager {
       model: session.record.model,
       depth: session.record.depth,
       status: session.record.status,
+      ...(resurrected ? { resurrected: true } : {}),
       response: session.lastResponse,
       ...(session.lastError ? { error: session.lastError } : {}),
       ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
     };
     const isErr = session.record.status === 'error' || session.record.status === 'aborted';
+    const verb = resurrected ? 'Resurrected subagent' : 'Subagent';
     const previewBody = isErr
-      ? `Subagent "${session.record.summary}" failed: ${session.lastError ?? 'error'}`
-      : `Subagent "${session.record.summary}" completed (${session.record.model})`;
+      ? `${verb} "${session.record.summary}" failed: ${session.lastError ?? 'error'}`
+      : `${verb} "${session.record.summary}" completed (${session.record.model})`;
     return {
       content: JSON.stringify(payload, null, 2),
       preview: `${previewBody} [subagent:${session.record.id}]`,
@@ -526,8 +593,22 @@ export class SubagentManager {
       };
     }
 
+    const willResurrect = session.handle === null && session.record.history.length > 0;
+    if (session.handle === null && !this.options.config.autoApproveAll) {
+      const msg = 'Cannot resurrect subagent because terminal commands are not pre-approved. Ask the user to enable "Auto-approve terminal commands in all chats" in Settings → Assistant (or click "Approve All (this chat)") before retrying.';
+      return { content: msg, preview: 'Pre-approval required to resurrect subagent', error: true };
+    }
+
     if (session.activeTurn) {
       await session.activeTurn;
+    }
+
+    // Allow optionally overriding the model (or re-resolving against updated allowedModels) when resurrecting a stopped subprocess.
+    const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
+    if (session.handle === null && requestedModel) {
+      const resolved = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+      session.record.provider = resolved.provider;
+      session.record.model = resolved.model;
     }
 
     let handle: SubagentHandle;
@@ -546,14 +627,15 @@ export class SubagentManager {
           subagentId,
           summary: session.record.summary,
           status: 'running',
+          ...(willResurrect ? { resurrected: true } : {}),
         }, null, 2),
-        preview: `Messaged "${session.record.summary}" (running in parallel) [subagent:${subagentId}]`,
+        preview: `${willResurrect ? 'Resurrected' : 'Messaged'} "${session.record.summary}" (running in parallel) [subagent:${subagentId}]`,
         error: false,
       };
     }
 
     await turnPromise;
-    return this.formatSingleTurnToolResult(session);
+    return this.formatSingleTurnToolResult(session, willResurrect);
   }
 
   async waitSubagent(callerId: string, input: Record<string, unknown>): Promise<ToolResult> {

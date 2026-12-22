@@ -14,6 +14,8 @@ import {
 } from '../src/services/subagents/subagentManager';
 import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
 import { LocalProcessSubagentRuntime } from '../src/services/subagents/localProcessRuntime';
+import { buildParentSubagentGuidance } from '../src/services/subagents/subagentPrompt';
+import { appendUserTurnWithAlternation } from '../src/services/subagents/subagentWorker';
 import {
   FALLBACK_SUBAGENT_MODEL,
   RUNTIME_CAPABILITIES,
@@ -382,6 +384,145 @@ describe('SubagentManager orchestration rules', () => {
     resolveTurn({ text: 'late 2', history: [], uiMessages: [] });
     await new Promise(r => setTimeout(r, 20));
     expect(readConversation(tmpDir, subId2, tmpCacheRoot)).toBeNull();
+  });
+
+  it('resurrects an old subagent in a fresh subprocess across turns/restarts with prior context without consuming quota', async () => {
+    // Turn 1: fork 1 subagent with maxSubagents=1, then dispose manager (kills subprocess)
+    const runtime1 = new FakeLocalRuntime(async (params, message) => ({
+      text: `Turn 1 answer (${params.model})`,
+      history: [...(params.initialHistory ?? []), { role: 'user', content: message }, { role: 'assistant', content: `Turn 1 answer (${params.model})` }],
+      uiMessages: [
+        ...(params.initialUiMessages ?? []),
+        { id: 'u1', role: 'user', content: message, timestamp: 1 },
+        { id: 'a1', role: 'assistant', blocks: [{ type: 'text', content: 'Turn 1 answer' }], isStreaming: false, timestamp: 2 },
+      ],
+    }));
+    const reg1 = new SubagentRuntimeRegistry();
+    reg1.register(runtime1);
+
+    const manager1 = new SubagentManager({
+      rootConversationId: 'root-resurrect',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 1, allowedModels: ['gemini-4-hydrogen', 'gpt-6-luna'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: reg1,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const forked = await manager1.forkSubagent('root-resurrect', 0, {
+      summary: 'Auth reviewer',
+      task: 'Inspect auth.ts',
+      relevant_files: ['src/auth.ts'],
+      model: 'gemini-4-hydrogen',
+    });
+    expect(forked.error).toBe(false);
+    const subId = JSON.parse(forked.content).subagentId as string;
+    manager1.dispose();
+
+    // Turn 2: brand new SubagentManager hydrates from disk (old subprocess is dead)
+    const runtime2 = new FakeLocalRuntime(async (params, message) => ({
+      text: `Turn 2 answer with ${params.initialHistory?.length ?? 0} prior msgs (${params.model})`,
+      history: [
+        ...(params.initialHistory ?? []),
+        { role: 'user', content: message },
+        { role: 'assistant', content: 'Turn 2 answer' },
+      ],
+      uiMessages: [
+        ...(params.initialUiMessages ?? []),
+        { id: 'u2', role: 'user', content: message, timestamp: 3 },
+        { id: 'a2', role: 'assistant', blocks: [{ type: 'text', content: 'Turn 2 answer' }], isStreaming: false, timestamp: 4 },
+      ],
+    }));
+    const reg2 = new SubagentRuntimeRegistry();
+    reg2.register(runtime2);
+
+    const config2 = { maxDepth: 2, maxSubagents: 1, allowedModels: ['gemini-4-hydrogen', 'gpt-6-luna'], autoApproveAll: true };
+    const manager2 = new SubagentManager({
+      rootConversationId: 'root-resurrect',
+      workspacePath: tmpDir,
+      config: config2,
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: reg2,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    // Parent prompt guidance and list_subagents expose the hydrated subagent and quota
+    const existing = manager2.getDirectChildrenSummaries('root-resurrect');
+    expect(existing).toHaveLength(1);
+    expect(existing[0]).toMatchObject({ id: subId, summary: 'Auth reviewer', isLiveProcess: false, turns: 1 });
+    const prompt = buildParentSubagentGuidance(config2, 0, existing, manager2.getSubagentCount());
+    expect(prompt).toContain(subId);
+    expect(prompt).toContain('1/1');
+    expect(prompt).toContain('resurrect');
+
+    const listed = manager2.listSubagents('root-resurrect');
+    expect(listed.error).toBe(false);
+    const listedBody = JSON.parse(listed.content);
+    expect(listedBody.quota).toEqual({ used: 1, max: 1, remaining: 0 });
+    expect(listedBody.subagents[0].id).toBe(subId);
+
+    // Forking a NEW subagent is blocked at 1/1 quota, guiding parent to reuse via message_subagent
+    const blockedFork = await manager2.forkSubagent('root-resurrect', 0, { summary: 'Second one', task: 'New task' });
+    expect(blockedFork.error).toBe(true);
+    expect(blockedFork.content).toContain('message_subagent');
+
+    // Resurrecting the existing subagent succeeds even at 1/1 quota, reuses prior history, and accepts optional model switch
+    const resurrected = await manager2.messageSubagent('root-resurrect', {
+      subagent_id: subId,
+      message: 'Also check refresh tokens',
+      model: 'gpt-6-luna',
+    });
+    expect(resurrected.error).toBe(false);
+    const parsedRes = JSON.parse(resurrected.content);
+    expect(parsedRes.resurrected).toBe(true);
+    expect(parsedRes.model).toBe('gpt-6-luna');
+    expect(parsedRes.response).toContain('2 prior msgs');
+    expect(runtime2.spawned).toHaveLength(1);
+    expect(runtime2.spawned[0].initialHistory).toHaveLength(2);
+    expect(runtime2.spawned[0].initialUiMessages).toHaveLength(2);
+    expect(manager2.getSubagentCount()).toBe(1);
+
+    const persisted = readConversation(tmpDir, subId, tmpCacheRoot);
+    expect(persisted?.history).toHaveLength(4);
+    expect(persisted?.uiMessages).toHaveLength(4);
+    expect(persisted?.model).toBe('gpt-6-luna');
+    manager2.dispose();
+
+    // Resurrecting when autoApproveAll is turned off must be refused
+    const manager3 = new SubagentManager({
+      rootConversationId: 'root-resurrect',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 1, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: false },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: reg2,
+      cacheRoot: tmpCacheRoot,
+    });
+    const refused = await manager3.messageSubagent('root-resurrect', { subagent_id: subId, message: 'hi' });
+    expect(refused.error).toBe(true);
+    expect(refused.content).toMatch(/pre-approved|auto-approve/i);
+    manager3.dispose();
+  });
+
+  it('normalizes role alternation when resurrecting a subagent whose previous turn aborted before replying', () => {
+    const afterAborted = appendUserTurnWithAlternation(
+      [{ role: 'user', content: 'First task that aborted' }],
+      'Please retry',
+    );
+    expect(afterAborted).toHaveLength(3);
+    expect(afterAborted.map(m => m.role)).toEqual(['user', 'assistant', 'user']);
+
+    const normal = appendUserTurnWithAlternation(
+      [
+        { role: 'user', content: 'First task' },
+        { role: 'assistant', content: 'First answer' },
+      ],
+      'Follow-up',
+    );
+    expect(normal).toHaveLength(3);
+    expect(normal.map(m => m.role)).toEqual(['user', 'assistant', 'user']);
   });
 });
 

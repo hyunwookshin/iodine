@@ -56,7 +56,14 @@ export async function runAgentLoop(
   const apiKey = await loadApiKey();
   const client = new Anthropic({ apiKey });
 
-  const system = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig);
+  const system = customSystemPrompt ?? buildSystemPrompt(
+    activeFile,
+    tutorMode,
+    undefined,
+    options?.subagentConfig,
+    options?.existingSubagents,
+    options?.totalSubagentsUsed,
+  );
   const tools = options?.allowedTools ? TOOLS.filter(t => options.allowedTools!.has(t.name)) : TOOLS;
 
   const history = [...messages];

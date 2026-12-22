@@ -133,7 +133,14 @@ export async function runOpenAIAgentLoop(
 ) {
   const apiKey = await loadOpenAIKey();
   const client = new OpenAI({ apiKey });
-  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig);
+  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(
+    activeFile,
+    tutorMode,
+    undefined,
+    options?.subagentConfig,
+    options?.existingSubagents,
+    options?.totalSubagentsUsed,
+  );
 
   if (requiresResponsesAPI(model)) {
     return runResponsesAgentLoop(client, messages, model, res, abortSignal, systemPrompt, redact, options);
