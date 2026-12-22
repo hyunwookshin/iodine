@@ -15,7 +15,11 @@ import {
 import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
 import { LocalProcessSubagentRuntime } from '../src/services/subagents/localProcessRuntime';
 import { buildParentSubagentGuidance } from '../src/services/subagents/subagentPrompt';
-import { appendUserTurnWithAlternation } from '../src/services/subagents/subagentWorker';
+import {
+  appendUserTurnWithAlternation,
+  formatAssistantTurnWithTools,
+  hydrateHistoryWithUiTools,
+} from '../src/services/subagents/subagentWorker';
 import {
   FALLBACK_SUBAGENT_MODEL,
   RUNTIME_CAPABILITIES,
@@ -523,6 +527,161 @@ describe('SubagentManager orchestration rules', () => {
     );
     expect(normal).toHaveLength(3);
     expect(normal.map(m => m.role)).toEqual(['user', 'assistant', 'user']);
+  });
+
+  it('kills and never orphans a worker if conversation is deleted while spawn() is still in flight', async () => {
+    let resolveSpawn!: (handle: SubagentHandle) => void;
+    const aborted = vi.fn();
+    const disposed = vi.fn();
+    const registry = new SubagentRuntimeRegistry();
+    registry.register({
+      kind: 'local',
+      capabilities: RUNTIME_CAPABILITIES.local,
+      spawn: () => new Promise<SubagentHandle>(resolve => { resolveSpawn = resolve; }),
+    });
+
+    const manager = new SubagentManager({
+      rootConversationId: 'root-mid-spawn',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 10, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    // Start forking (blocks inside runtime.spawn)
+    const forkPromise = manager.forkSubagent('root-mid-spawn', 0, {
+      summary: 'Slow startup worker',
+      task: 'Work',
+      wait: false,
+    });
+
+    // Delete the root conversation BEFORE runtime.spawn finishes
+    cancelSubagentsForConversation(tmpDir, 'root-mid-spawn');
+
+    // Now runtime.spawn finally resolves — manager MUST immediately abort + dispose it
+    resolveSpawn({
+      id: 'sub-orphan-check',
+      kind: 'local',
+      sendTurn: vi.fn(),
+      abort: aborted,
+      dispose: disposed,
+      onEvent: () => () => {},
+    });
+
+    const res = await forkPromise;
+    expect(res.error).toBe(true);
+    expect(aborted).toHaveBeenCalled();
+    expect(disposed).toHaveBeenCalled();
+  });
+
+  it('caches in-flight spawn promise so concurrent resurrection of the same subagent spawns only one worker', async () => {
+    // Persist an existing stopped subagent first
+    const initRuntime = new FakeLocalRuntime(async (_p, msg) => ({
+      text: 'Initial reply',
+      history: [{ role: 'user', content: msg }, { role: 'assistant', content: 'Initial reply' }],
+      uiMessages: [],
+    }));
+    const regInit = new SubagentRuntimeRegistry();
+    regInit.register(initRuntime);
+    const mInit = new SubagentManager({
+      rootConversationId: 'root-concurrent',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 5, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: regInit,
+      cacheRoot: tmpCacheRoot,
+    });
+    const forked = await mInit.forkSubagent('root-concurrent', 0, { summary: 'Shared worker', task: 'Start' });
+    const subId = JSON.parse(forked.content).subagentId as string;
+    mInit.dispose();
+
+    // New manager with slow spawn: fire two concurrent message_subagent calls for the same subId
+    let spawnCount = 0;
+    const seenMessages: string[] = [];
+    const reg2 = new SubagentRuntimeRegistry();
+    reg2.register({
+      kind: 'local',
+      capabilities: RUNTIME_CAPABILITIES.local,
+      async spawn(params) {
+        spawnCount += 1;
+        await new Promise(r => setTimeout(r, 30));
+        return {
+          id: params.id,
+          kind: 'local',
+          async sendTurn(message) {
+            seenMessages.push(message);
+            await new Promise(r => setTimeout(r, 15));
+            return {
+              text: `Handled: ${message}`,
+              history: [...(params.initialHistory ?? []), { role: 'user', content: message }, { role: 'assistant', content: `Handled: ${message}` }],
+              uiMessages: [],
+            };
+          },
+          abort: () => {},
+          dispose: () => {},
+          onEvent: () => () => {},
+        };
+      },
+    });
+
+    const m2 = new SubagentManager({
+      rootConversationId: 'root-concurrent',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 5, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry: reg2,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const [r1, r2] = await Promise.all([
+      m2.messageSubagent('root-concurrent', { subagent_id: subId, message: 'First follow-up' }),
+      m2.messageSubagent('root-concurrent', { subagent_id: subId, message: 'Second follow-up' }),
+    ]);
+
+    expect(spawnCount).toBe(1);
+    expect(r1.error).toBe(false);
+    expect(r2.error).toBe(false);
+    expect(seenMessages).toEqual(['First follow-up', 'Second follow-up']);
+    m2.dispose();
+  });
+
+  it('preserves structured tool calls and results in history when resurrecting subagents', () => {
+    const blocks = [
+      {
+        type: 'tool' as const,
+        id: 't1',
+        name: 'read_file',
+        input: { path: 'src/auth.ts', start_line: 1, end_line: 20 },
+        result: 'export function verifyToken() {}',
+        error: false,
+        pending: false,
+      },
+      { type: 'text' as const, content: 'Verified auth.ts exports verifyToken.' },
+    ];
+    const formatted = formatAssistantTurnWithTools('Verified auth.ts exports verifyToken.', blocks);
+    expect(formatted).toContain('<tool_history>');
+    expect(formatted).toContain('read_file');
+    expect(formatted).toContain('src/auth.ts');
+    expect(formatted).toContain('verifyToken');
+    expect(formatted).toContain('Verified auth.ts exports verifyToken.');
+
+    // Legacy record whose history lacks <tool_history> gets enriched from uiMessages on hydration
+    const hydrated = hydrateHistoryWithUiTools(
+      [
+        { role: 'user', content: 'Check auth' },
+        { role: 'assistant', content: 'Verified auth.ts exports verifyToken.' },
+      ],
+      [
+        { id: 'u1', role: 'user', content: 'Check auth', timestamp: 1 },
+        { id: 'a1', role: 'assistant', blocks, isStreaming: false, timestamp: 2 },
+      ],
+    );
+    expect(hydrated[1].content).toContain('<tool_history>');
+    expect(hydrated[1].content).toContain('read_file');
   });
 });
 

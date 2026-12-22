@@ -380,6 +380,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const [showConversations, setShowConversations] = useState(false);
   const [viewingSubagentId, setViewingSubagentId] = useState<string | null>(null);
   const [fetchedSubagent, setFetchedSubagent] = useState<ConversationRecord | null>(null);
+  const subagentFetchTokenRef = useRef(0);
   const [iogramCollapsed, setIogramCollapsed] = useState(true);
   const [conversationLoadError, setConversationLoadError] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -523,17 +524,23 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
 
   // Clear subagent inspector when switching workspaces.
   useEffect(() => {
+    subagentFetchTokenRef.current += 1;
     setViewingSubagentId(null);
     setFetchedSubagent(null);
   }, [workspacePath]);
 
   const handleOpenSubagentById = useCallback((subagentId: string) => {
     if (meetingActive) return;
+    const token = ++subagentFetchTokenRef.current;
     setShowConversations(false);
     setViewingSubagentId(subagentId);
+    setFetchedSubagent(prev => (prev?.id === subagentId ? prev : null));
     if (!conversationTree.byId.has(subagentId) && workspacePath) {
       void fetchConversationById(workspacePath, subagentId)
-        .then(rec => setFetchedSubagent(rec))
+        .then(rec => {
+          if (subagentFetchTokenRef.current !== token) return;
+          setFetchedSubagent(rec);
+        })
         .catch(() => { /* ignore if not persisted yet */ });
     }
   }, [meetingActive, conversationTree.byId, workspacePath]);
@@ -570,8 +577,10 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   };
   const handleLoadConversation = (conv: ConversationRecord) => {
     if (meetingActive) return;
+    subagentFetchTokenRef.current += 1;
     if (conv.parentId) {
       setViewingSubagentId(conv.id);
+      setFetchedSubagent(prev => (prev?.id === conv.id ? prev : null));
       setShowConversations(false);
       return;
     }

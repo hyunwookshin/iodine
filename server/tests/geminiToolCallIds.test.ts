@@ -67,13 +67,41 @@ describe('Gemini tool-call ID collision prevention', () => {
       expect(seenIds).toHaveLength(4);
       // Every single tool call must have a unique ID (no Date.now() or duplicate-ID collisions)
       expect(new Set(seenIds).size).toBe(4);
-      expect(seenIds[2]).toBe('dup-id');
-      expect(seenIds[3]).not.toBe('dup-id');
 
       const toolCallEvents = events.filter(e => e.event === 'tool_call').map(e => e.data.id);
       const toolResultEvents = events.filter(e => e.event === 'tool_result').map(e => e.data.tool_use_id);
       expect(toolCallEvents).toEqual(seenIds);
       expect(toolResultEvents).toEqual(seenIds);
+
+      // Separate requests emitting the exact same provider ID ("call_1") must NEVER collide
+      const crossRequestIds: string[] = [];
+      for (let reqNum = 0; reqNum < 2; reqNum++) {
+        let reqTurn = 0;
+        mocks.generateContentStream.mockImplementation(async () => {
+          reqTurn += 1;
+          if (reqTurn === 1) {
+            return (async function* () {
+              yield {
+                candidates: [{
+                  content: {
+                    parts: [{ functionCall: { name: 'edit_file', args: { path: 'same.ts' }, id: 'call_1' } }],
+                  },
+                }],
+              };
+            })();
+          }
+          return (async function* () {
+            yield { candidates: [{ content: { parts: [{ text: 'done' }] } }] };
+          })();
+        });
+        mocks.executeAgentTool.mockImplementationOnce(async (_name, _args, _res, _sig, toolCallId) => {
+          crossRequestIds.push(toolCallId);
+          return { content: 'ok', preview: 'ok', error: false };
+        });
+        await runGeminiAgentLoop([{ role: 'user', content: `request ${reqNum}` }], 'gemini-4-helium', res, { aborted: false });
+      }
+      expect(crossRequestIds).toHaveLength(2);
+      expect(crossRequestIds[0]).not.toBe(crossRequestIds[1]);
     } finally {
       if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = prevKey;

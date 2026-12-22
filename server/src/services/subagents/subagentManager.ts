@@ -25,6 +25,7 @@ import {
 interface ManagedSubagent {
   record: ConversationRecord;
   handle: SubagentHandle | null;
+  pendingHandle: Promise<SubagentHandle> | null;
   activeTurn: Promise<SubagentTurnResult> | null;
   lastResponse: string;
   lastError?: string;
@@ -140,6 +141,7 @@ export class SubagentManager {
           this.sessions.set(rec.id, {
             record: rec,
             handle: null,
+            pendingHandle: null,
             activeTurn: null,
             lastResponse: lastAssistant?.content ?? '',
           });
@@ -206,7 +208,12 @@ export class SubagentManager {
   }
 
   private async ensureHandle(session: ManagedSubagent): Promise<SubagentHandle> {
+    if (this.disposed || this.isDeleted(session.record.id) || !this.sessions.has(session.record.id)) {
+      throw new Error('Subagent was cancelled.');
+    }
     if (session.handle) return session.handle;
+    if (session.pendingHandle) return session.pendingHandle;
+
     const runtimeKind: SubagentRuntimeKind = session.record.runtime ?? 'local';
     const runtime = this.registry.get(runtimeKind);
     if (!runtime) {
@@ -235,38 +242,57 @@ export class SubagentManager {
       totalSubagentsUsed: this.sessions.size,
     });
 
-    const handle = await runtime.spawn({
-      id: session.record.id,
-      parentId: session.record.parentId!,
-      rootId: this.options.rootConversationId,
-      depth,
-      summary: session.record.summary ?? 'Subagent',
-      workspacePath: this.options.workspacePath,
-      provider: (session.record.provider as 'anthropic' | 'openai' | 'google') ?? 'google',
-      model: session.record.model ?? 'gemini-4-hydrogen',
-      systemPrompt,
-      allowedTools,
-      redactSecrets: this.options.redactSecrets,
-      initialHistory: session.record.history,
-      initialUiMessages: session.record.uiMessages,
-      onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
-    });
+    const spawnPromise = (async () => {
+      const handle = await runtime.spawn({
+        id: session.record.id,
+        parentId: session.record.parentId!,
+        rootId: this.options.rootConversationId,
+        depth,
+        summary: session.record.summary ?? 'Subagent',
+        workspacePath: this.options.workspacePath,
+        provider: (session.record.provider as 'anthropic' | 'openai' | 'google') ?? 'google',
+        model: session.record.model ?? 'gemini-4-hydrogen',
+        systemPrompt,
+        allowedTools,
+        redactSecrets: this.options.redactSecrets,
+        initialHistory: session.record.history,
+        initialUiMessages: session.record.uiMessages,
+        onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
+      });
 
-    handle.onEvent(evt => {
-      if (this.isDeleted(session.record.id)) return;
-      if (evt.type === 'state_snapshot') {
-        if (Array.isArray(evt.data.history)) {
-          session.record.history = evt.data.history as ChatMessage[];
-        }
-        if (Array.isArray(evt.data.uiMessages)) {
-          session.record.uiMessages = evt.data.uiMessages;
-        }
-        this.options.onSubagentUpdate?.(session.record);
+      // Recheck cancellation immediately after async spawn so deleting a conversation
+      // or disposing the manager during worker startup never leaks an orphaned process.
+      if (this.disposed || this.isDeleted(session.record.id) || !this.sessions.has(session.record.id)) {
+        try { handle.abort(); } catch { /* ignore */ }
+        try { handle.dispose(); } catch { /* ignore */ }
+        throw new Error('Subagent was cancelled during startup.');
       }
-    });
 
-    session.handle = handle;
-    return handle;
+      handle.onEvent(evt => {
+        if (this.isDeleted(session.record.id)) return;
+        if (evt.type === 'state_snapshot') {
+          if (Array.isArray(evt.data.history)) {
+            session.record.history = evt.data.history as ChatMessage[];
+          }
+          if (Array.isArray(evt.data.uiMessages)) {
+            session.record.uiMessages = evt.data.uiMessages;
+          }
+          this.options.onSubagentUpdate?.(session.record);
+        }
+      });
+
+      session.handle = handle;
+      return handle;
+    })();
+
+    session.pendingHandle = spawnPromise;
+    try {
+      return await spawnPromise;
+    } finally {
+      if (session.pendingHandle === spawnPromise) {
+        session.pendingHandle = null;
+      }
+    }
   }
 
   private async handleSubagentRpc(
@@ -452,6 +478,7 @@ export class SubagentManager {
     const session: ManagedSubagent = {
       record,
       handle: null,
+      pendingHandle: null,
       activeTurn: null,
       lastResponse: '',
     };
@@ -593,19 +620,15 @@ export class SubagentManager {
       };
     }
 
-    const willResurrect = session.handle === null && session.record.history.length > 0;
-    if (session.handle === null && !this.options.config.autoApproveAll) {
+    const willResurrect = session.handle === null && session.pendingHandle === null && session.record.history.length > 0;
+    if (session.handle === null && session.pendingHandle === null && !this.options.config.autoApproveAll) {
       const msg = 'Cannot resurrect subagent because terminal commands are not pre-approved. Ask the user to enable "Auto-approve terminal commands in all chats" in Settings → Assistant (or click "Approve All (this chat)") before retrying.';
       return { content: msg, preview: 'Pre-approval required to resurrect subagent', error: true };
     }
 
-    if (session.activeTurn) {
-      await session.activeTurn;
-    }
-
-    // Allow optionally overriding the model (or re-resolving against updated allowedModels) when resurrecting a stopped subprocess.
+    // Allow optionally overriding the model when resurrecting a stopped subprocess (before spawning).
     const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
-    if (session.handle === null && requestedModel) {
+    if (session.handle === null && session.pendingHandle === null && requestedModel) {
       const resolved = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
       session.record.provider = resolved.provider;
       session.record.model = resolved.model;
@@ -617,6 +640,14 @@ export class SubagentManager {
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
       return { content: errMsg, preview: errMsg.slice(0, 200), error: true };
+    }
+
+    // Serialize turns on the same subagent if concurrent message_subagent calls arrive.
+    while (session.activeTurn) {
+      await session.activeTurn;
+      if (this.disposed || this.isDeleted(session.record.id)) {
+        return { content: 'Subagent was cancelled.', preview: 'Subagent cancelled', error: true };
+      }
     }
 
     const wait = input.wait !== false;
@@ -724,13 +755,27 @@ export class SubagentManager {
       }
     }
 
+    const stopSessionHandle = (session: ManagedSubagent) => {
+      if (session.handle) {
+        try { session.handle.abort(); } catch { /* ignore */ }
+        try { session.handle.dispose(); } catch { /* ignore */ }
+        session.handle = null;
+      }
+      if (session.pendingHandle) {
+        const pending = session.pendingHandle;
+        session.pendingHandle = null;
+        void pending.then(h => {
+          try { h.abort(); } catch { /* ignore */ }
+          try { h.dispose(); } catch { /* ignore */ }
+        }).catch(() => { /* startup error already handled */ });
+      }
+    };
+
     for (const id of toCancel) {
       this.deletedIds.add(id);
       const session = this.sessions.get(id);
       if (session) {
-        session.handle?.abort();
-        session.handle?.dispose();
-        session.handle = null;
+        stopSessionHandle(session);
         this.sessions.delete(id);
       }
     }
@@ -747,6 +792,11 @@ export class SubagentManager {
   abortAll() {
     for (const session of this.sessions.values()) {
       session.handle?.abort();
+      if (session.pendingHandle) {
+        void session.pendingHandle.then(h => {
+          try { h.abort(); } catch { /* ignore */ }
+        }).catch(() => {});
+      }
       if (session.record.status === 'running') {
         session.record.status = 'aborted';
         this.persist(session, false);
@@ -759,9 +809,19 @@ export class SubagentManager {
     this.disposed = true;
     activeManagers.delete(this);
     for (const session of this.sessions.values()) {
-      session.handle?.abort();
-      session.handle?.dispose();
-      session.handle = null;
+      if (session.handle) {
+        try { session.handle.abort(); } catch { /* ignore */ }
+        try { session.handle.dispose(); } catch { /* ignore */ }
+        session.handle = null;
+      }
+      if (session.pendingHandle) {
+        const pending = session.pendingHandle;
+        session.pendingHandle = null;
+        void pending.then(h => {
+          try { h.abort(); } catch { /* ignore */ }
+          try { h.dispose(); } catch { /* ignore */ }
+        }).catch(() => {});
+      }
       if (session.record.status === 'running') {
         session.record.status = 'aborted';
         this.persist(session, false);

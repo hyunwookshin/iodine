@@ -91,10 +91,6 @@ export async function runGeminiAgentLoop(
     ? FUNCTION_DECLARATIONS.filter(fn => options.allowedTools!.has(fn.name))
     : FUNCTION_DECLARATIONS;
 
-  // Track all tool call IDs emitted in this loop so collisions can never corrupt
-  // edit snapshots or mis-associate tool results even if the provider omits or repeats IDs.
-  const usedToolCallIds = new Set<string>();
-
   // Build Gemini contents array — 'assistant' → 'model'
   const history: GeminiContent[] = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -147,11 +143,10 @@ export async function runGeminiAgentLoop(
 
         if (part.functionCall) {
           const fc = part.functionCall as { name?: string; args?: Record<string, unknown>; id?: string };
-          const rawId = typeof fc.id === 'string' ? fc.id.trim() : '';
-          const id = rawId && !usedToolCallIds.has(rawId)
-            ? rawId
-            : `${fc.name || 'tool'}-${randomUUID()}`;
-          usedToolCallIds.add(id);
+          // Always generate a globally unique ID with randomUUID() so separate requests
+          // can never collide on edit snapshots or client tool_result matching even if
+          // Gemini emits predictable or repeated functionCall IDs (e.g. "call_1").
+          const id = `${fc.name || 'tool'}-${randomUUID()}`;
           functionCalls.push({
             name: fc.name ?? '',
             args: (fc.args ?? {}) as Record<string, unknown>,

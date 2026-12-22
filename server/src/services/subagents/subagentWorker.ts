@@ -66,6 +66,87 @@ const RPC_TOOLS = new Set<string>([
   'append_plan_note',
 ]);
 
+const TOOL_HISTORY_OPEN = '<tool_history>';
+const TOOL_HISTORY_CLOSE = '</tool_history>';
+const MAX_TOOL_INPUT_CHARS = 600;
+const MAX_TOOL_RESULT_CHARS = 1500;
+const MAX_TOTAL_TOOL_HISTORY_CHARS = 12_000;
+
+function truncate(text: string, maxChars: number): string {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…[truncated]`;
+}
+
+/**
+ * Formats an assistant turn's structured tool calls + results alongside its prose reply
+ * in a provider-agnostic representation so resurrected subagents retain prior tool context
+ * even when switching models/providers across turns.
+ */
+export function formatAssistantTurnWithTools(
+  capturedText: string,
+  blocks: readonly UIBlock[],
+): string {
+  const toolBlocks = blocks.filter(
+    (b): b is Extract<UIBlock, { type: 'tool' }> => b.type === 'tool',
+  );
+  if (toolBlocks.length === 0) return capturedText;
+
+  const entries: Array<Record<string, unknown>> = [];
+  let budget = MAX_TOTAL_TOOL_HISTORY_CHARS;
+
+  for (const tb of toolBlocks) {
+    let inputSerialized = '{}';
+    try {
+      inputSerialized = truncate(JSON.stringify(tb.input ?? {}), MAX_TOOL_INPUT_CHARS);
+    } catch {
+      inputSerialized = '{}';
+    }
+    const outputSerialized = tb.result !== undefined ? truncate(String(tb.result), MAX_TOOL_RESULT_CHARS) : undefined;
+    const entry = {
+      tool: tb.name,
+      input: inputSerialized,
+      status: tb.error ? 'error' : 'ok',
+      ...(outputSerialized !== undefined ? { output: outputSerialized } : {}),
+    };
+    const cost = JSON.stringify(entry).length;
+    if (budget - cost < 0 && entries.length > 0) {
+      entries.push({ omittedTools: toolBlocks.length - entries.length });
+      break;
+    }
+    budget -= cost;
+    entries.push(entry);
+  }
+
+  const toolSection = `${TOOL_HISTORY_OPEN}\n${JSON.stringify(entries, null, 2)}\n${TOOL_HISTORY_CLOSE}`;
+  const trimmed = capturedText.trim();
+  return trimmed ? `${toolSection}\n\n${capturedText}` : toolSection;
+}
+
+/**
+ * Enriches hydrated assistant history messages with structured tool history from
+ * persisted uiMessages when older records did not yet store tool calls in history.
+ */
+export function hydrateHistoryWithUiTools(
+  initialHistory: readonly ChatMessage[],
+  initialUiMessages: readonly unknown[],
+): ChatMessage[] {
+  const uiAssistants = initialUiMessages.filter(
+    (m): m is Extract<UIMessage, { role: 'assistant' }> =>
+      Boolean(m) && typeof m === 'object'
+      && (m as { role?: unknown }).role === 'assistant'
+      && Array.isArray((m as { blocks?: unknown }).blocks),
+  );
+  let assistantIdx = 0;
+  return initialHistory.map(msg => {
+    if (msg.role !== 'assistant') return msg;
+    const uiMsg = uiAssistants[assistantIdx++];
+    if (!uiMsg || msg.content.includes(TOOL_HISTORY_OPEN)) return msg;
+    return {
+      ...msg,
+      content: formatAssistantTurnWithTools(msg.content, uiMsg.blocks),
+    };
+  });
+}
+
 /**
  * Ensures valid user/assistant alternation before appending a new user turn.
  * When resurrecting a subagent whose previous turn failed or was aborted before
@@ -294,7 +375,8 @@ async function handleTurn(turnId: string, message: string) {
       return;
     }
 
-    history = [...history, { role: 'assistant', content: capturedText }];
+    const assistantHistoryContent = formatAssistantTurnWithTools(capturedText, assistantMsg.blocks);
+    history = [...history, { role: 'assistant', content: assistantHistoryContent }];
     sendToParent({ type: 'turn_complete', turnId, text: capturedText, history, uiMessages });
   } catch (err) {
     assistantMsg.isStreaming = false;
@@ -314,8 +396,10 @@ process.on('message', (raw: ParentToWorkerMessage) => {
   if (raw.type === 'init') {
     initialized = raw;
     setRootPathMemoryOnly(raw.workspacePath);
-    history = Array.isArray(raw.initialHistory) ? [...raw.initialHistory] : [];
-    uiMessages = Array.isArray(raw.initialUiMessages) ? [...(raw.initialUiMessages as UIMessage[])] : [];
+    const rawHistory = Array.isArray(raw.initialHistory) ? [...raw.initialHistory] : [];
+    const rawUi = Array.isArray(raw.initialUiMessages) ? [...(raw.initialUiMessages as UIMessage[])] : [];
+    history = hydrateHistoryWithUiTools(rawHistory, rawUi);
+    uiMessages = rawUi;
     sendToParent({ type: 'ready' });
   } else if (raw.type === 'turn') {
     void handleTurn(raw.turnId, raw.message);
