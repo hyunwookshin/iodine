@@ -1,0 +1,598 @@
+import { randomUUID } from 'crypto';
+import type { ChatMessage } from '../chatAttachments';
+import {
+  type ConversationRecord,
+  type SubagentForkContext,
+  type SubagentRuntimeKind,
+  type SubagentStatus,
+  type SubagentTaskUpdate,
+  readAllConversations,
+  saveConversationRecord,
+} from '../conversationStore';
+import { planningTool } from '../planning';
+import type { ToolResult } from '../fileTools';
+import { buildSubagentSystemPrompt } from './subagentPrompt';
+import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
+import {
+  computeAllowedSubagentTools,
+  resolveSubagentModel,
+  type SubagentConfig,
+  type SubagentHandle,
+  type SubagentTurnResult,
+} from './types';
+
+interface ManagedSubagent {
+  record: ConversationRecord;
+  handle: SubagentHandle | null;
+  activeTurn: Promise<SubagentTurnResult> | null;
+  lastResponse: string;
+  lastError?: string;
+}
+
+export interface SubagentManagerOptions {
+  rootConversationId: string;
+  workspacePath: string;
+  config: SubagentConfig;
+  allToolNames: readonly string[];
+  redactSecrets: boolean;
+  registry?: SubagentRuntimeRegistry;
+  cacheRoot?: string;
+  onSubagentUpdate?: (record: ConversationRecord) => void;
+  onPlanUpdated?: (plan: { body: string; revision: string; focus: boolean }) => void;
+}
+
+function normalizeUiMessagesForDisk(uiMessages: unknown[]): unknown[] {
+  return uiMessages.map(msg => {
+    if (!msg || typeof msg !== 'object') return msg;
+    const m = msg as Record<string, unknown>;
+    if (m.role !== 'assistant' || !Array.isArray(m.blocks)) return msg;
+    return {
+      ...m,
+      isStreaming: false,
+      blocks: m.blocks.map(b => {
+        if (b && typeof b === 'object' && (b as Record<string, unknown>).type === 'tool') {
+          return { ...(b as Record<string, unknown>), pending: false };
+        }
+        return b;
+      }),
+    };
+  });
+}
+
+function shortId(id: string): string {
+  return id.slice(0, 8);
+}
+
+/**
+ * Coordinates the entire subagent tree for a single root conversation:
+ * - Enforces pre-approval gate, maxDepth, maxSubagents, and parent↔immediate-child isolation.
+ * - Supports both inline blocking (`wait: true`) and parallel (`wait: false` + `wait_subagent`) execution.
+ * - Serializes every subagent conversation to disk and emits live UI snapshots.
+ * - Routes signed plan task updates from subagents through the single root coordinator.
+ */
+export class SubagentManager {
+  private readonly sessions = new Map<string, ManagedSubagent>();
+  private readonly registry: SubagentRuntimeRegistry;
+  private disposed = false;
+
+  constructor(private readonly options: SubagentManagerOptions) {
+    this.registry = options.registry ?? defaultSubagentRuntimeRegistry;
+    this.hydrateExistingDescendants();
+  }
+
+  /** Reloads previously persisted subagents of this root conversation so multi-turn follow-ups work. */
+  private hydrateExistingDescendants() {
+    if (!this.options.workspacePath) return;
+    try {
+      const all = readAllConversations(this.options.workspacePath, this.options.cacheRoot);
+      for (const rec of all) {
+        if (rec.parentId && rec.rootId === this.options.rootConversationId) {
+          const lastAssistant = [...rec.history].reverse().find(m => m.role === 'assistant');
+          this.sessions.set(rec.id, {
+            record: rec,
+            handle: null,
+            activeTurn: null,
+            lastResponse: lastAssistant?.content ?? '',
+          });
+        }
+      }
+    } catch {
+      // Best-effort hydration — never block a turn on disk read errors.
+    }
+  }
+
+  getSubagentCount(): number {
+    return this.sessions.size;
+  }
+
+  getRecord(id: string): ConversationRecord | undefined {
+    return this.sessions.get(id)?.record;
+  }
+
+  private persist(session: ManagedSubagent, live = false) {
+    session.record.timestamp = Date.now();
+    const recordToSave: ConversationRecord = {
+      ...session.record,
+      uiMessages: live ? session.record.uiMessages : normalizeUiMessagesForDisk(session.record.uiMessages),
+    };
+    if (this.options.workspacePath) {
+      try {
+        saveConversationRecord(this.options.workspacePath, recordToSave, this.options.cacheRoot);
+      } catch {
+        // Best-effort persistence during live streaming.
+      }
+    }
+    this.options.onSubagentUpdate?.(session.record);
+  }
+
+  private async ensureHandle(session: ManagedSubagent): Promise<SubagentHandle> {
+    if (session.handle) return session.handle;
+    const runtimeKind: SubagentRuntimeKind = session.record.runtime ?? 'local';
+    const runtime = this.registry.get(runtimeKind);
+    if (!runtime) {
+      throw new Error(`Unknown subagent runtime: ${runtimeKind}`);
+    }
+
+    const depth = session.record.depth ?? 1;
+    const allowedTools = computeAllowedSubagentTools(
+      this.options.allToolNames,
+      runtime.capabilities,
+      depth,
+      this.options.config.maxDepth,
+    );
+
+    const systemPrompt = buildSubagentSystemPrompt({
+      id: session.record.id,
+      summary: session.record.summary ?? 'Subagent',
+      depth,
+      maxDepth: this.options.config.maxDepth,
+      maxSubagents: this.options.config.maxSubagents,
+      runtime: runtimeKind,
+      workspacePath: this.options.workspacePath,
+      forkContext: session.record.forkContext ?? { task: '' },
+      allowedModels: this.options.config.allowedModels,
+    });
+
+    const handle = await runtime.spawn({
+      id: session.record.id,
+      parentId: session.record.parentId!,
+      rootId: this.options.rootConversationId,
+      depth,
+      summary: session.record.summary ?? 'Subagent',
+      workspacePath: this.options.workspacePath,
+      provider: (session.record.provider as 'anthropic' | 'openai' | 'google') ?? 'google',
+      model: session.record.model ?? 'gemini-4-hydrogen',
+      systemPrompt,
+      allowedTools,
+      redactSecrets: this.options.redactSecrets,
+      initialHistory: session.record.history,
+      initialUiMessages: session.record.uiMessages,
+      onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
+    });
+
+    handle.onEvent(evt => {
+      if (evt.type === 'state_snapshot') {
+        if (Array.isArray(evt.data.history)) {
+          session.record.history = evt.data.history as ChatMessage[];
+        }
+        if (Array.isArray(evt.data.uiMessages)) {
+          session.record.uiMessages = evt.data.uiMessages;
+        }
+        this.options.onSubagentUpdate?.(session.record);
+      }
+    });
+
+    session.handle = handle;
+    return handle;
+  }
+
+  private async handleSubagentRpc(
+    callerId: string,
+    toolName: string,
+    input: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    const caller = this.sessions.get(callerId);
+    if (!caller) {
+      return { content: 'Unknown subagent caller.', preview: 'Unknown subagent', error: true };
+    }
+    const callerDepth = caller.record.depth ?? 1;
+
+    if (toolName === 'fork_subagent') {
+      return this.forkSubagent(callerId, callerDepth, input);
+    }
+    if (toolName === 'wait_subagent') {
+      return this.waitSubagent(callerId, input);
+    }
+    if (toolName === 'message_subagent') {
+      return this.messageSubagent(callerId, input);
+    }
+    if (toolName === 'set_plan_step' || toolName === 'append_plan_note') {
+      return this.handleSignedTaskUpdate(caller, toolName, input);
+    }
+
+    return { content: `Unsupported subagent RPC tool: ${toolName}`, preview: 'Unsupported RPC', error: true };
+  }
+
+  private handleSignedTaskUpdate(
+    caller: ManagedSubagent,
+    toolName: 'set_plan_step' | 'append_plan_note',
+    input: Record<string, unknown>,
+  ): ToolResult {
+    const signature = `${caller.record.summary ?? 'Subagent'} (${shortId(caller.record.id)})`;
+    const effectiveInput: Record<string, unknown> = toolName === 'append_plan_note' && typeof input.note === 'string'
+      ? { ...input, note: `[subagent: ${signature}] ${input.note.trim()}` }
+      : input;
+
+    const result = planningTool(
+      this.options.workspacePath,
+      toolName,
+      effectiveInput,
+      plan => this.options.onPlanUpdated?.(plan),
+    );
+
+    if (!result) {
+      return { content: 'Plan update was not executed.', preview: 'Plan update failed', error: true };
+    }
+
+    if (!result.error) {
+      const update: SubagentTaskUpdate = {
+        tool: toolName,
+        ...(typeof input.step === 'number' ? { step: input.step } : {}),
+        ...(typeof input.checked === 'boolean' ? { checked: input.checked } : {}),
+        ...(typeof input.note === 'string' ? { note: input.note.trim() } : {}),
+        signature,
+        timestamp: Date.now(),
+      };
+      caller.record.taskUpdates = [...(caller.record.taskUpdates ?? []), update];
+      this.persist(caller, true);
+      return {
+        content: `${result.content} Recorded under signature "${signature}" (your parent agent will be informed).`,
+        preview: `Task updated by ${signature}`,
+        error: false,
+      };
+    }
+
+    return result;
+  }
+
+  async executeToolForAgent(
+    callerId: string,
+    callerDepth: number,
+    toolName: string,
+    input: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    if (toolName === 'fork_subagent') {
+      return this.forkSubagent(callerId, callerDepth, input);
+    }
+    if (toolName === 'wait_subagent') {
+      return this.waitSubagent(callerId, input);
+    }
+    if (toolName === 'message_subagent') {
+      return this.messageSubagent(callerId, input);
+    }
+    return { content: `Unknown subagent tool: ${toolName}`, preview: 'Unknown tool', error: true };
+  }
+
+  async forkSubagent(
+    parentId: string,
+    parentDepth: number,
+    input: Record<string, unknown>,
+  ): Promise<ToolResult> {
+    if (this.disposed) {
+      return { content: 'Session is closed.', preview: 'Session closed', error: true };
+    }
+
+    if (!this.options.config.autoApproveAll) {
+      const msg = 'Subagent forking is disabled because terminal commands are not pre-approved. Refuse to fork subagents and ask the user to enable "Auto-approve terminal commands in all chats" in Settings → Assistant (or click "Approve All (this chat)") before retrying.';
+      return { content: msg, preview: 'Pre-approval required for subagents', error: true };
+    }
+
+    const nextDepth = parentDepth + 1;
+    if (nextDepth > this.options.config.maxDepth) {
+      const msg = `Cannot fork subagent: maximum recursion depth (${this.options.config.maxDepth}) reached.`;
+      return { content: msg, preview: 'Max subagent depth reached', error: true };
+    }
+
+    if (this.sessions.size >= this.options.config.maxSubagents) {
+      const msg = `Cannot fork subagent: maximum limit of ${this.options.config.maxSubagents} subagents for this conversation has been reached.`;
+      return { content: msg, preview: 'Max subagents reached', error: true };
+    }
+
+    const summary = typeof input.summary === 'string' ? input.summary.trim() : '';
+    const task = typeof input.task === 'string' ? input.task.trim() : '';
+    if (!summary || !task) {
+      return { content: 'Both summary and task are required to fork a subagent.', preview: 'Missing summary or task', error: true };
+    }
+
+    const runtimeKind: SubagentRuntimeKind =
+      input.runtime === 'ssh' || input.runtime === 'docker' ? input.runtime : 'local';
+    const runtime = this.registry.get(runtimeKind);
+    if (!runtime) {
+      return { content: `Unsupported subagent runtime: ${String(input.runtime)}`, preview: 'Unsupported runtime', error: true };
+    }
+
+    const relevantFiles = Array.isArray(input.relevant_files)
+      ? input.relevant_files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map(f => f.trim())
+      : undefined;
+    const context = typeof input.context === 'string' && input.context.trim() ? input.context.trim() : undefined;
+    const wait = input.wait !== false; // default true (wait inline)
+    const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
+    const modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+
+    const id = `sub-${randomUUID()}`;
+    const forkContext: SubagentForkContext = {
+      task,
+      ...(relevantFiles?.length ? { relevantFiles } : {}),
+      ...(context ? { context } : {}),
+    };
+
+    const record: ConversationRecord = {
+      id,
+      timestamp: Date.now(),
+      history: [],
+      uiMessages: [],
+      summary,
+      parentId,
+      rootId: this.options.rootConversationId,
+      depth: nextDepth,
+      runtime: runtimeKind,
+      provider: modelSpec.provider,
+      model: modelSpec.model,
+      status: 'running',
+      forkContext,
+    };
+
+    const session: ManagedSubagent = {
+      record,
+      handle: null,
+      activeTurn: null,
+      lastResponse: '',
+    };
+
+    // Reserve slot before spawning so parallel calls respect maxSubagents strictly.
+    this.sessions.set(id, session);
+
+    let handle: SubagentHandle;
+    try {
+      handle = await this.ensureHandle(session);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      // Release slot if runtime itself is unavailable (e.g. unconfigured ssh/docker).
+      this.sessions.delete(id);
+      return { content: errMsg, preview: errMsg.slice(0, 200), error: true };
+    }
+
+    this.persist(session, true);
+
+    const initialPrompt = this.formatInitialTaskPrompt(forkContext);
+    const turnPromise = this.runTurn(session, handle, initialPrompt);
+
+    if (!wait) {
+      const payload = {
+        subagentId: id,
+        summary,
+        runtime: runtimeKind,
+        provider: modelSpec.provider,
+        model: modelSpec.model,
+        depth: nextDepth,
+        status: 'running',
+        note: 'Subagent started in parallel. Call wait_subagent before finishing your reply.',
+      };
+      return {
+        content: JSON.stringify(payload, null, 2),
+        preview: `Forked "${summary}" (${modelSpec.label}, running in parallel) [subagent:${id}]`,
+        error: false,
+      };
+    }
+
+    await turnPromise;
+    return this.formatSingleTurnToolResult(session);
+  }
+
+  private formatInitialTaskPrompt(forkContext: SubagentForkContext): string {
+    const parts: string[] = [forkContext.task];
+    if (forkContext.relevantFiles?.length) {
+      parts.push(`**Relevant files:**\n${forkContext.relevantFiles.map(f => `- \`${f}\``).join('\n')}`);
+    }
+    if (forkContext.context) {
+      parts.push(`**Additional context from parent:**\n${forkContext.context}`);
+    }
+    return parts.join('\n\n');
+  }
+
+  private runTurn(
+    session: ManagedSubagent,
+    handle: SubagentHandle,
+    message: string,
+  ): Promise<SubagentTurnResult> {
+    session.record.status = 'running';
+    this.persist(session, true);
+
+    const promise = handle.sendTurn(message).then(result => {
+      session.record.history = result.history;
+      session.record.uiMessages = normalizeUiMessagesForDisk(result.uiMessages);
+      session.lastResponse = result.text;
+      session.lastError = result.error;
+      const status: SubagentStatus = result.error
+        ? (result.error.toLowerCase().includes('abort') ? 'aborted' : 'error')
+        : 'completed';
+      session.record.status = status;
+      if (session.activeTurn === promise) session.activeTurn = null;
+      this.persist(session, false);
+      return result;
+    }).catch(err => {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      session.lastError = errMsg;
+      session.record.status = 'error';
+      if (session.activeTurn === promise) session.activeTurn = null;
+      this.persist(session, false);
+      return {
+        text: '',
+        error: errMsg,
+        history: session.record.history,
+        uiMessages: session.record.uiMessages,
+      };
+    });
+
+    session.activeTurn = promise;
+    return promise;
+  }
+
+  private formatSingleTurnToolResult(session: ManagedSubagent): ToolResult {
+    const payload = {
+      subagentId: session.record.id,
+      summary: session.record.summary,
+      runtime: session.record.runtime,
+      provider: session.record.provider,
+      model: session.record.model,
+      depth: session.record.depth,
+      status: session.record.status,
+      response: session.lastResponse,
+      ...(session.lastError ? { error: session.lastError } : {}),
+      ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
+    };
+    const isErr = session.record.status === 'error' || session.record.status === 'aborted';
+    const previewBody = isErr
+      ? `Subagent "${session.record.summary}" failed: ${session.lastError ?? 'error'}`
+      : `Subagent "${session.record.summary}" completed (${session.record.model})`;
+    return {
+      content: JSON.stringify(payload, null, 2),
+      preview: `${previewBody} [subagent:${session.record.id}]`,
+      error: isErr,
+    };
+  }
+
+  async messageSubagent(callerId: string, input: Record<string, unknown>): Promise<ToolResult> {
+    if (this.disposed) {
+      return { content: 'Session is closed.', preview: 'Session closed', error: true };
+    }
+    const subagentId = typeof input.subagent_id === 'string' ? input.subagent_id.trim() : '';
+    const message = typeof input.message === 'string' ? input.message.trim() : '';
+    if (!subagentId || !message) {
+      return { content: 'subagent_id and message are required.', preview: 'Missing arguments', error: true };
+    }
+
+    const session = this.sessions.get(subagentId);
+    if (!session) {
+      return { content: `Subagent not found: ${subagentId}`, preview: 'Subagent not found', error: true };
+    }
+    if (session.record.parentId !== callerId) {
+      return {
+        content: `Access denied: only the direct parent agent may communicate with subagent ${subagentId}.`,
+        preview: 'Access denied (not direct parent)',
+        error: true,
+      };
+    }
+
+    if (session.activeTurn) {
+      await session.activeTurn;
+    }
+
+    let handle: SubagentHandle;
+    try {
+      handle = await this.ensureHandle(session);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      return { content: errMsg, preview: errMsg.slice(0, 200), error: true };
+    }
+
+    const wait = input.wait !== false;
+    const turnPromise = this.runTurn(session, handle, message);
+    if (!wait) {
+      return {
+        content: JSON.stringify({
+          subagentId,
+          summary: session.record.summary,
+          status: 'running',
+        }, null, 2),
+        preview: `Messaged "${session.record.summary}" (running in parallel) [subagent:${subagentId}]`,
+        error: false,
+      };
+    }
+
+    await turnPromise;
+    return this.formatSingleTurnToolResult(session);
+  }
+
+  async waitSubagent(callerId: string, input: Record<string, unknown>): Promise<ToolResult> {
+    const requestedIds = Array.isArray(input.subagent_ids)
+      ? input.subagent_ids.filter((id): id is string => typeof id === 'string' && id.trim().length > 0).map(id => id.trim())
+      : null;
+
+    let targets: ManagedSubagent[];
+    if (requestedIds && requestedIds.length > 0) {
+      targets = [];
+      for (const id of requestedIds) {
+        const session = this.sessions.get(id);
+        if (!session) {
+          return { content: `Subagent not found: ${id}`, preview: 'Subagent not found', error: true };
+        }
+        if (session.record.parentId !== callerId) {
+          return {
+            content: `Access denied: only the direct parent agent may wait for subagent ${id}.`,
+            preview: 'Access denied (not direct parent)',
+            error: true,
+          };
+        }
+        targets.push(session);
+      }
+    } else {
+      targets = Array.from(this.sessions.values()).filter(
+        s => s.record.parentId === callerId && (s.activeTurn !== null || s.record.status === 'running'),
+      );
+      if (targets.length === 0) {
+        return {
+          content: JSON.stringify({ results: [], note: 'No running direct child subagents.' }),
+          preview: 'No running child subagents',
+          error: false,
+        };
+      }
+    }
+
+    await Promise.all(targets.map(t => t.activeTurn ?? Promise.resolve()));
+
+    const results = targets.map(session => ({
+      subagentId: session.record.id,
+      summary: session.record.summary,
+      runtime: session.record.runtime,
+      provider: session.record.provider,
+      model: session.record.model,
+      depth: session.record.depth,
+      status: session.record.status,
+      response: session.lastResponse,
+      ...(session.lastError ? { error: session.lastError } : {}),
+      ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
+    }));
+
+    const anyError = results.some(r => r.status === 'error' || r.status === 'aborted');
+    return {
+      content: JSON.stringify({ results }, null, 2),
+      preview: `Collected ${results.length} subagent result${results.length === 1 ? '' : 's'}`,
+      error: anyError,
+    };
+  }
+
+  abortAll() {
+    for (const session of this.sessions.values()) {
+      session.handle?.abort();
+      if (session.record.status === 'running') {
+        session.record.status = 'aborted';
+        this.persist(session, false);
+      }
+    }
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const session of this.sessions.values()) {
+      session.handle?.abort();
+      session.handle?.dispose();
+      session.handle = null;
+      if (session.record.status === 'running') {
+        session.record.status = 'aborted';
+        this.persist(session, false);
+      }
+    }
+  }
+}

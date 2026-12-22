@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
-import { executeAgentTool } from './agentTools';
+import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 
 export async function loadApiKey(): Promise<string> {
@@ -51,11 +51,13 @@ export async function runAgentLoop(
   customSystemPrompt?: string,
   tutorMode?: boolean,
   redact: boolean = true,
+  options?: AgentLoopOptions,
 ) {
   const apiKey = await loadApiKey();
   const client = new Anthropic({ apiKey });
 
-  const system = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode);
+  const system = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig);
+  const tools = options?.allowedTools ? TOOLS.filter(t => options.allowedTools!.has(t.name)) : TOOLS;
 
   const history = [...messages];
 
@@ -67,7 +69,7 @@ export async function runAgentLoop(
       max_tokens: 32000,
       thinking: getThinkingParam(model),
       system,
-      tools: TOOLS,
+      tools,
       messages: history,
     });
 
@@ -104,7 +106,7 @@ export async function runAgentLoop(
       if (abortSignal.aborted) return;
       writeSSE(res, 'tool_call', { id: toolUse.id, name: toolUse.name, input: toolUse.input, approval_id: toolUse.name === 'run_terminal_command' ? toolUse.id : undefined });
 
-      const result = await executeAgentTool(toolUse.name, toolUse.input as Record<string, unknown>, res, abortSignal, toolUse.id, redact);
+      const result = await executeAgentTool(toolUse.name, toolUse.input as Record<string, unknown>, res, abortSignal, toolUse.id, redact, options);
       writeSSE(res, 'tool_result', {
         tool_use_id: toolUse.id,
         name: toolUse.name,

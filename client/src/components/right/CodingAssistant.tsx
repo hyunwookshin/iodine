@@ -5,7 +5,8 @@ import { parseQuestions, PlanningQuestions } from './PlanningQuestions';
 import remarkGfm from 'remark-gfm';
 import { useCodingAssistant } from '../../hooks/useCodingAssistant';
 import { openWorkspace, fetchOverallDiff } from '../../api/files';
-import { fetchConversations, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
+import { fetchConversations, fetchConversationById, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
+import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, getConversationAncestry } from './ConversationTreeList';
 import { UIMessage, UIBlock, ChatAttachment, AttachmentMimeType } from '../../types';
 import { PROVIDERS } from '../../providers';
 import type { Provider } from '../../providers';
@@ -65,7 +66,19 @@ function EditDiff({ oldText, newText }: { oldText: string; newText: string }) {
   );
 }
 
-function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted }: { block: UIBlock & { type: 'tool' }; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void }) {
+function extractSubagentId(block: UIBlock & { type: 'tool' }): string | null {
+  if (block.name !== 'fork_subagent' && block.name !== 'message_subagent') return null;
+  if (typeof block.input?.subagent_id === 'string' && block.input.subagent_id.trim()) {
+    return block.input.subagent_id.trim();
+  }
+  if (typeof block.result === 'string') {
+    const match = block.result.match(/\[subagent:([A-Za-z0-9_-]+)\]/);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted, onOpenSubagent }: { block: UIBlock & { type: 'tool' }; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void }) {
   const [expanded, setExpanded] = useState(false);
   const inputStr = JSON.stringify(block.input, null, 2);
   const editInput = block.name === 'edit_file' && block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : null;
@@ -75,19 +88,34 @@ function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted }: { blo
   const openTarget = fullPath && workspacePath && onNavigateToLine && parseFilePath(fullPath) ? fullPath : null;
   const labelStyle: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--color-text-primary)' };
   const canRevert = !!onReverted && !block.pending && !block.error && (block.name === 'write_file' || block.name === 'edit_file');
+  const subagentId = extractSubagentId(block);
+  const subagentLabel = (block.name === 'fork_subagent' && typeof block.input?.summary === 'string') ? block.input.summary : null;
   return (
     <div style={{ background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 6, marginBottom: 6, overflow: 'hidden' }}>
-      <button onClick={() => setExpanded(e => !e)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 12px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 11, textAlign: 'left' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-          <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: block.pending ? '#e7c54720' : block.error ? '#f4877120' : '#4ec9b020', color: block.pending ? '#e7c547' : block.error ? '#f48771' : '#4ec9b0', fontSize: 10, fontWeight: 700 }}>{block.pending ? '…' : block.error ? '✕' : '✓'}</span>
-          <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{block.name}</span>
-          {pathLabel && (openTarget
-            ? <FilePathLink path={openTarget} style={{ ...labelStyle, fontFamily: 'inherit' }} onOpen={() => onNavigateToLine!(resolveFromRoot(openTarget, workspacePath!), lineArgument(block.input) ?? 1)}>· {pathLabel}</FilePathLink>
-            : <span style={labelStyle}>· {pathLabel}</span>)}
-          {block.pending && <span style={{ fontSize: 10, fontStyle: 'italic' }}>running…</span>}
-        </span>
-        <span style={{ fontSize: 10, flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center' }}>
+        <button onClick={() => setExpanded(e => !e)} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 12px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 11, textAlign: 'left' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: block.pending ? '#e7c54720' : block.error ? '#f4877120' : '#4ec9b020', color: block.pending ? '#e7c547' : block.error ? '#f48771' : '#4ec9b0', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{block.pending ? '…' : block.error ? '✕' : '✓'}</span>
+            <span style={{ fontFamily: 'monospace', fontWeight: 600, flexShrink: 0 }}>{block.name}</span>
+            {subagentLabel && <span style={labelStyle}>· {subagentLabel}</span>}
+            {!subagentLabel && pathLabel && (openTarget
+              ? <FilePathLink path={openTarget} style={{ ...labelStyle, fontFamily: 'inherit' }} onOpen={() => onNavigateToLine!(resolveFromRoot(openTarget, workspacePath!), lineArgument(block.input) ?? 1)}>· {pathLabel}</FilePathLink>
+              : <span style={labelStyle}>· {pathLabel}</span>)}
+            {block.pending && <span style={{ fontSize: 10, fontStyle: 'italic', flexShrink: 0 }}>running…</span>}
+          </span>
+          <span style={{ fontSize: 10, flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
+        </button>
+        {subagentId && onOpenSubagent && (
+          <button
+            type="button"
+            onClick={e => { e.stopPropagation(); onOpenSubagent(subagentId); }}
+            title="Inspect subagent conversation (read-only)"
+            style={{ marginRight: 8, padding: '2px 8px', fontSize: 10, fontWeight: 600, background: 'rgba(78,201,176,0.12)', border: '1px solid rgba(78,201,176,0.4)', borderRadius: 999, color: '#4ec9b0', cursor: 'pointer', flexShrink: 0 }}
+          >
+            View →
+          </button>
+        )}
+      </div>
       {expanded && <div style={{ padding: '0 12px 10px', fontSize: 11, fontFamily: 'monospace' }}>{editDiff ? <EditDiff oldText={editDiff.oldText} newText={editDiff.newText} /> : <><div style={{ color: 'var(--color-text-secondary)', marginBottom: 4 }}>Arguments:</div><pre style={{ margin: 0, padding: '7px 8px', background: 'var(--color-bg-editor)', border: '1px solid var(--color-border)', borderRadius: 5, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: 'var(--color-text-primary)', fontSize: 10 }}>{inputStr}</pre></>}{block.result !== undefined && <><div style={{ color: 'var(--color-text-secondary)', marginTop: 8, marginBottom: 4 }}>{block.error ? 'Error:' : 'Output:'}</div><pre style={{ margin: 0, padding: '7px 8px', background: 'var(--color-bg-code)', border: '1px solid var(--color-border)', borderRadius: 5, whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: block.error ? '#f48771' : 'var(--color-text-primary)', fontSize: 10, maxHeight: 220, overflowY: 'auto' }}>{block.result}</pre></>}{canRevert && <div style={{ marginTop: 8 }}><RevertButton toolCallId={block.id} onReverted={onReverted!} /></div>}</div>}
     </div>
   );
@@ -247,11 +275,11 @@ function AttachmentChip({ attachment, onRemove }: { attachment: ChatAttachment; 
   );
 }
 
-function UserMessageBubble({ msg }: { msg: UIMessage & { role: 'user' } }) {
+function UserMessageBubble({ msg, label = 'You' }: { msg: UIMessage & { role: 'user' }; label?: string }) {
   return (
     <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'flex-end' }}>
       <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '100%' }}>
-        <div style={{ alignSelf: 'stretch', fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>You</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div>
+        <div style={{ alignSelf: 'stretch', fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>{label}</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div>
         {msg.attachments && msg.attachments.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginBottom: msg.content ? 4 : 0 }}>{msg.attachments.map(att => <AttachmentChip key={att.id} attachment={att} />)}</div>}
         {msg.content && <div style={{ background: 'var(--color-bg-user-bubble)', borderRadius: 16, padding: '8px 10px', fontSize: 13, color: 'var(--color-text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', textAlign: 'left' }}>{msg.content}</div>}
       </div>
@@ -269,11 +297,11 @@ function SpeakingWave() {
   );
 }
 
-function MessageBubble({ msg, isLast, sendApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void }) {
-  if (msg.role === 'user') return <UserMessageBubble msg={msg} />;
+function MessageBubble({ msg, isLast, sendApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled, readOnly, onOpenSubagent }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; readOnly?: boolean; onOpenSubagent?: (subagentId: string) => void }) {
+  if (msg.role === 'user') return <UserMessageBubble msg={msg} label={readOnly ? 'Parent Agent' : 'You'} />;
   const isStreaming = msg.isStreaming;
-  const hasFileTool = msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
-  const verballyText = !isStreaming ? msg.blocks.filter((b): b is UIBlock & { type: 'text' } => b.type === 'text').map(b => b.content).join('\n\n').trim() : '';
+  const hasFileTool = !readOnly && msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
+  const verballyText = !readOnly && !isStreaming ? msg.blocks.filter((b): b is UIBlock & { type: 'text' } => b.type === 'text').map(b => b.content).join('\n\n').trim() : '';
   const chipStyle = (active: boolean): React.CSSProperties => ({ background: active ? '#4ec9b020' : 'var(--color-bg-subtle)', border: `1px solid ${active ? '#4ec9b060' : 'var(--color-border)'}`, borderRadius: 999, color: active ? '#4ec9b0' : 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 11, padding: active ? '5px 22px' : '5px 10px', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 5, transition: 'padding 0.4s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease' });
   // Paths only become links once the message is complete — a half-streamed path can match too.
   const codeComponent = ({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) => {
@@ -285,7 +313,7 @@ function MessageBubble({ msg, isLast, sendApproval, onAnswers, onSuggestion, onV
     }
     return <code className="md-code-inline" {...props}>{children}</code>;
   };
-  return <div style={{ marginBottom: 12 }}><div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><span>Assistant</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div><div>{msg.blocks.map((block, i) => { if (block.type === 'text') {
+  return <div style={{ marginBottom: 12 }}><div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><span>{readOnly ? 'Subagent' : 'Assistant'}</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div><div>{msg.blocks.map((block, i) => { if (block.type === 'text') {
     const lastBlock = i === msg.blocks.length - 1;
     const marker = block.content.indexOf('```planning-questions');
     if (marker >= 0) {
@@ -297,11 +325,11 @@ function MessageBubble({ msg, isLast, sendApproval, onAnswers, onSuggestion, onV
       const quiz = parseQuestions(block.content);
       if (quiz) return <div key={i}>
         {markdown(quiz.before)}
-        <PlanningQuestions questions={quiz.questions} active={isLast && lastBlock && !isStreaming} onSend={onAnswers} />
+        <PlanningQuestions questions={quiz.questions} active={!readOnly && isLast && lastBlock && !isStreaming} onSend={readOnly ? undefined : onAnswers} />
         {markdown(quiz.after)}
       </div>;
     }
-    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { borderColor: '#e7c547', color: '#e7c547', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; return <ToolBlock key={i} block={block} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={onReverted} />; })}{!isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
+    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { borderColor: '#e7c547', color: '#e7c547', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; return <ToolBlock key={i} block={block} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
 }
 
 export interface CodingAssistantHandle {
@@ -322,7 +350,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
   const [redactSecretsEnabled] = useSetting('privacy.redactSecrets');
-  const { uiMessages, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
+  const { uiMessages, history, activeConversationId, activeSummary, liveSubagents, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
   // Keep a ref to sendMessage so callbacks (like transcribeAndSend) never capture a stale closure.
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -350,6 +378,8 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pastConversations, setPastConversations] = useState<ConversationRecord[]>([]);
   const [showConversations, setShowConversations] = useState(false);
+  const [viewingSubagentId, setViewingSubagentId] = useState<string | null>(null);
+  const [fetchedSubagent, setFetchedSubagent] = useState<ConversationRecord | null>(null);
   const [iogramCollapsed, setIogramCollapsed] = useState(true);
   const [conversationLoadError, setConversationLoadError] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
@@ -453,9 +483,68 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     onClearCommitDiffContext?.();
     onMessageSent?.();
   };
+  // Merge persisted conversations, live streaming subagents, and the active root conversation
+  // so both the folded chat menu and ancestry breadcrumbs stay live and consistent.
+  const mergedConversations = useMemo(() => {
+    const map = new Map<string, ConversationRecord>();
+    for (const c of pastConversations) map.set(c.id, c);
+    if (uiMessages.length > 0 && !map.has(activeConversationId)) {
+      map.set(activeConversationId, {
+        id: activeConversationId,
+        timestamp: uiMessages[0]?.timestamp ?? Date.now(),
+        history,
+        uiMessages,
+        summary: activeSummary ?? 'Current chat',
+      });
+    }
+    for (const sub of Object.values(liveSubagents)) {
+      map.set(sub.id, sub);
+    }
+    if (fetchedSubagent && !map.has(fetchedSubagent.id)) {
+      map.set(fetchedSubagent.id, fetchedSubagent);
+    }
+    return Array.from(map.values());
+  }, [pastConversations, liveSubagents, uiMessages, history, activeConversationId, activeSummary, fetchedSubagent]);
+
+  const conversationTree = useMemo(
+    () => buildConversationTreeIndex(mergedConversations),
+    [mergedConversations],
+  );
+  const hasLiveSubagents = Object.keys(liveSubagents).length > 0;
+  const rootConversationCount = useMemo(
+    () => (hasLiveSubagents ? conversationTree.roots.length : pastConversations.filter(c => !c.parentId).length),
+    [hasLiveSubagents, conversationTree.roots.length, pastConversations],
+  );
+  const viewingSubagent = viewingSubagentId ? (conversationTree.byId.get(viewingSubagentId) ?? null) : null;
+  const viewingAncestry = useMemo(
+    () => (viewingSubagent ? getConversationAncestry(viewingSubagent.id, conversationTree.byId) : []),
+    [viewingSubagent, conversationTree.byId],
+  );
+
+  // Clear subagent inspector when switching workspaces.
+  useEffect(() => {
+    setViewingSubagentId(null);
+    setFetchedSubagent(null);
+  }, [workspacePath]);
+
+  const handleOpenSubagentById = useCallback((subagentId: string) => {
+    if (meetingActive) return;
+    setShowConversations(false);
+    setViewingSubagentId(subagentId);
+    if (!conversationTree.byId.has(subagentId) && workspacePath) {
+      void fetchConversationById(workspacePath, subagentId)
+        .then(rec => setFetchedSubagent(rec))
+        .catch(() => { /* ignore if not persisted yet */ });
+    }
+  }, [meetingActive, conversationTree.byId, workspacePath]);
+
   const handleDeleteConversation = async (id: string) => {
     if (!workspacePath) return;
     await apiDeleteConversation(workspacePath, id);
+    if (viewingSubagentId === id) {
+      setViewingSubagentId(null);
+      setFetchedSubagent(null);
+    }
     const updated = await fetchConversations(workspacePath);
     setPastConversations(updated);
     pastConversationsRef.current = updated;
@@ -468,6 +557,8 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       pastConversationsRef.current = [];
       setPastConversations([]);
       setShowConversations(false);
+      setViewingSubagentId(null);
+      setFetchedSubagent(null);
       onConversationsRefresh?.();
     } catch {
       // The hook exposes the persistence error without discarding the list.
@@ -475,7 +566,16 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   };
   const handleLoadConversation = (conv: ConversationRecord) => {
     if (meetingActive) return;
-    loadConversation(conv);
+    if (conv.parentId) {
+      setViewingSubagentId(conv.id);
+      setShowConversations(false);
+      return;
+    }
+    setViewingSubagentId(null);
+    setFetchedSubagent(null);
+    if (conv.id !== activeConversationId) {
+      loadConversation(conv);
+    }
     setShowConversations(false);
   };
   const handleSuggestion = (text: string) => { setInput(text); onUserTyping?.(); };
@@ -634,8 +734,8 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         {PROVIDERS.length === 1 ? <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', flexShrink: 0 }}>{provider.label}</span> : <select value={provider.id} onChange={e => setProvider(e.target.value)} style={{ background: 'var(--color-bg-sidebar)', border: '1px solid var(--color-border)', borderRadius: 6, color: 'var(--color-text-primary)', fontSize: 11, padding: '2px 6px', cursor: 'pointer' }}>{PROVIDERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}</select>}
         <select value={model} onChange={e => setModel(e.target.value)} style={{ flex: 1, minWidth: 0, background: 'var(--color-bg-sidebar)', border: '1px solid var(--color-border)', borderRadius: 6, color: 'var(--color-text-primary)', fontSize: 11, padding: '2px 6px', cursor: 'pointer' }}>{provider.id === 'openai' && <option value="dynamic">✦ Dynamic</option>}{provider.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
         <button onClick={() => setShowHelp(v => !v)} title="API key setup" style={{ width: 18, height: 18, borderRadius: '50%', border: '1px solid var(--color-border)', background: showHelp ? 'var(--color-bg-hover)' : 'none', color: 'var(--color-text-secondary)', fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontWeight: 600, lineHeight: 1 }}>?</button>
-        {pastConversations.length > 0 && !meetingActive && <button onClick={() => setShowConversations(v => !v)} title="Browse past conversations" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: showConversations ? 'var(--color-bg-hover)' : 'none', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 7px', fontSize: 10, color: showConversations ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', cursor: 'pointer', flexShrink: 0 }}>Conversations <span style={{ background: 'var(--color-bg-subtle)', borderRadius: 999, padding: '0 4px', fontSize: 10 }}>{pastConversations.length}</span></button>}
-        {uiMessages.length > 0 && !meetingActive && <button onClick={() => { clearMessages(); setShowConversations(false); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 10, padding: '2px 4px', flexShrink: 0 }} title="Clear chat">✕</button>}
+        {rootConversationCount > 0 && !meetingActive && <button onClick={() => setShowConversations(v => !v)} title="Browse past conversations" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: showConversations ? 'var(--color-bg-hover)' : 'none', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 7px', fontSize: 10, color: showConversations ? 'var(--color-text-primary)' : 'var(--color-text-secondary)', cursor: 'pointer', flexShrink: 0 }}>Conversations <span style={{ background: 'var(--color-bg-subtle)', borderRadius: 999, padding: '0 4px', fontSize: 10 }}>{rootConversationCount}</span></button>}
+        {(uiMessages.length > 0 || viewingSubagent) && !meetingActive && <button onClick={() => { setViewingSubagentId(null); setFetchedSubagent(null); clearMessages(); setShowConversations(false); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 10, padding: '2px 4px', flexShrink: 0 }} title="Clear chat">✕</button>}
       </div>
       {showHelp && <div style={{ margin: 0, padding: '10px 12px', background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', fontSize: 12, flexShrink: 0 }}><div style={{ fontWeight: 600, color: 'var(--color-text-primary)', marginBottom: 6 }}>{provider.setupTitle}</div><pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.6 }}>{provider.setupInstructions}</pre></div>}
       {apiConfigured === false && <div style={{ margin: '8px 8px 0', padding: '8px 10px', background: '#f487710a', border: '1px solid #f4877140', borderRadius: 4, fontSize: 12, color: '#f48771', flexShrink: 0 }}>No {provider.label} API key configured. Click <strong>?</strong> above for setup instructions.</div>}
@@ -643,49 +743,108 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       {workspacePath && <div style={{ margin: '6px 8px 0', padding: '4px 8px', background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 6, fontSize: 11, color: 'var(--color-text-secondary)', flexShrink: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={workspacePath}>{workspacePath}</div>}
       {conversationLoadError && <div role="alert" style={{ margin: '6px 8px 0', padding: '6px 8px', background: '#f4877112', border: '1px solid #f4877160', borderRadius: 6, color: '#f48771', fontSize: 11, flexShrink: 0 }}>Conversation history could not be loaded.</div>}
       {conversationPersistenceError && <div role="alert" style={{ margin: '6px 8px 0', padding: '6px 8px', display: 'flex', alignItems: 'center', gap: 8, background: '#f4877112', border: '1px solid #f4877160', borderRadius: 6, color: '#f48771', fontSize: 11, flexShrink: 0 }}><span style={{ flex: 1 }}>Conversation history could not be saved or cleared.</span>{canRetryConversationSave && <button onClick={retryConversationSave} style={{ background: 'none', border: '1px solid #f4877180', borderRadius: 999, color: '#f48771', cursor: 'pointer', fontSize: 10, padding: '2px 7px' }}>Retry</button>}</div>}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: showConversations || uiMessages.length === 0 ? '0' : '12px 10px' }}>
-        {showConversations || (uiMessages.length === 0 && pastConversations.length > 0) ? (
+      {!showConversations && viewingSubagent && (
+        <div style={{ flexShrink: 0 }}>
+          <AncestryBreadcrumb
+            chain={viewingAncestry}
+            formatDate={formatConversationDate}
+            onSelect={handleLoadConversation}
+          />
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '5px 10px', background: 'var(--color-bg-subtler)', borderBottom: '1px solid var(--color-border)', fontSize: 10, color: 'var(--color-text-secondary)' }}>
+            <span style={{ padding: '1px 6px', borderRadius: 999, background: 'rgba(78,201,176,0.12)', border: '1px solid rgba(78,201,176,0.35)', color: '#4ec9b0', fontWeight: 600 }}>Read-only subagent</span>
+            {viewingSubagent.runtime && <span style={{ padding: '1px 6px', borderRadius: 999, border: '1px solid var(--color-border)' }}>{viewingSubagent.runtime}</span>}
+            {viewingSubagent.model && <span style={{ fontFamily: 'monospace' }}>{viewingSubagent.model}</span>}
+            {viewingSubagent.status && (
+              <span style={{ color: viewingSubagent.status === 'running' ? '#e7c547' : viewingSubagent.status === 'error' || viewingSubagent.status === 'aborted' ? '#f48771' : '#4ec9b0', fontWeight: 600 }}>
+                {viewingSubagent.status}
+              </span>
+            )}
+            {viewingSubagent.taskUpdates && viewingSubagent.taskUpdates.length > 0 && (
+              <span>· {viewingSubagent.taskUpdates.length} task update{viewingSubagent.taskUpdates.length === 1 ? '' : 's'}</span>
+            )}
+          </div>
+          {viewingSubagent.forkContext && (
+            <details style={{ padding: '5px 10px', background: 'var(--color-bg-subtle)', borderBottom: '1px solid var(--color-border)', fontSize: 11, color: 'var(--color-text-secondary)' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Pass-down context</summary>
+              <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div><strong>Task:</strong> {viewingSubagent.forkContext.task}</div>
+                {viewingSubagent.forkContext.relevantFiles && viewingSubagent.forkContext.relevantFiles.length > 0 && (
+                  <div><strong>Relevant files:</strong> {viewingSubagent.forkContext.relevantFiles.join(', ')}</div>
+                )}
+                {viewingSubagent.forkContext.context && (
+                  <div style={{ whiteSpace: 'pre-wrap' }}><strong>Context:</strong> {viewingSubagent.forkContext.context}</div>
+                )}
+              </div>
+            </details>
+          )}
+        </div>
+      )}
+      <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: showConversations || (!viewingSubagent && uiMessages.length === 0) ? '0' : '12px 10px' }}>
+        {showConversations || (!viewingSubagent && uiMessages.length === 0 && rootConversationCount > 0) ? (
           <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px 8px', flexShrink: 0 }}>
               <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Recent</span>
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <button onClick={() => { if (window.confirm('Clear all conversations?')) handleClearAll(); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 11, padding: '2px 4px' }}>Clear all</button>
-                {showConversations && uiMessages.length > 0 && <button onClick={() => setShowConversations(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 13, padding: '2px 4px', lineHeight: 1 }} title="Close">✕</button>}
+                {showConversations && (uiMessages.length > 0 || viewingSubagent) && <button onClick={() => setShowConversations(false)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 13, padding: '2px 4px', lineHeight: 1 }} title="Close">✕</button>}
               </div>
             </div>
-            <div style={{ flex: 1, overflowY: 'auto' }}>
-              {pastConversations.map(conv => (
-                <div key={conv.id} style={{ position: 'relative', borderTop: '1px solid var(--color-border)' }}
-                  onMouseEnter={e => { (e.currentTarget.querySelector('.conv-delete') as HTMLElement | null)?.style.setProperty('opacity', '1'); }}
-                  onMouseLeave={e => { (e.currentTarget.querySelector('.conv-delete') as HTMLElement | null)?.style.setProperty('opacity', '0'); }}>
-                  <button onClick={() => handleLoadConversation(conv)}
-                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 36px 10px 12px', background: 'none', border: 'none', cursor: 'pointer' }}
-                    onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
-                    onMouseLeave={e => (e.currentTarget.style.background = 'none')}>
-                    <div style={{ fontSize: 12, color: 'var(--color-text-primary)', fontWeight: 500 }}>{conv.summary ?? formatConversationDate(conv.timestamp)}</div>
-                    <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2 }}>{conv.summary ? `${formatConversationDate(conv.timestamp)} · ` : ''}{`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}</div>
-                  </button>
-                  <button className="conv-delete" onClick={e => { e.stopPropagation(); if (window.confirm('Delete this conversation?')) handleDeleteConversation(conv.id); }}
-                    title="Delete conversation"
-                    style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', padding: 4, opacity: 0, transition: 'opacity 0.15s' }}>
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
-                  </button>
-                </div>
-              ))}
-            </div>
+            <ConversationTreeList
+              conversations={mergedConversations}
+              activeConversationId={viewingSubagent ? viewingSubagent.id : activeConversationId}
+              formatDate={formatConversationDate}
+              onSelectConversation={handleLoadConversation}
+              onDeleteConversation={handleDeleteConversation}
+            />
           </div>
+        ) : viewingSubagent ? (
+          viewingSubagent.uiMessages.length === 0 ? (
+            <div style={{ padding: '16px 8px', fontSize: 12, color: 'var(--color-text-secondary)', textAlign: 'center' }}>
+              {viewingSubagent.status === 'running' ? 'Subagent is starting…' : 'No messages recorded yet.'}
+            </div>
+          ) : (
+            viewingSubagent.uiMessages.map((msg, i) => (
+              <MessageBubble
+                key={msg.id}
+                msg={msg}
+                isLast={i === viewingSubagent.uiMessages.length - 1}
+                sendApproval={sendApproval}
+                onSuggestion={handleSuggestion}
+                workspacePath={workspacePath}
+                onNavigateToLine={onNavigateToLine}
+                readOnly
+                onOpenSubagent={handleOpenSubagentById}
+              />
+            ))
+          )
         ) : uiMessages.length === 0 ? (
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 8, color: 'var(--color-text-secondary)', textAlign: 'center', padding: '12px 10px' }}>
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ opacity: .4 }}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2 2z" /></svg>
             <p style={{ fontSize: 12, margin: 0 }}>Ask about your code</p>
           </div>
         ) : null}
-        {!showConversations && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
+        {!showConversations && !viewingSubagent && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
           sendMessage(text, activeFilePath, getEditorContext?.() ?? null, undefined, isTutorMode, false);
           onMessageSent?.();
-        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} />)}
+        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} />)}
       </div>
-      {!showConversations && <InlineSystemGraph graph={graph} workspacePath={workspacePath} onOpenIogram={onOpenIogram} onNavigateToLine={onNavigateToLine} activeSystemNode={activeSystemNode} collapsed={iogramCollapsed} onCollapsedChange={setIogramCollapsed} />}
+      {!showConversations && !viewingSubagent && <InlineSystemGraph graph={graph} workspacePath={workspacePath} onOpenIogram={onOpenIogram} onNavigateToLine={onNavigateToLine} activeSystemNode={activeSystemNode} collapsed={iogramCollapsed} onCollapsedChange={setIogramCollapsed} />}
+      {!showConversations && viewingSubagent ? (
+        <div style={{ borderTop: '1px solid var(--color-border)', padding: '10px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, background: 'var(--color-bg-subtle)', flexShrink: 0 }}>
+          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
+            Read-only — only the parent agent can communicate with this subagent.
+          </span>
+          {viewingAncestry.length >= 2 && (
+            <button
+              type="button"
+              onClick={() => handleLoadConversation(viewingAncestry[viewingAncestry.length - 2])}
+              style={{ background: 'none', border: '1px solid var(--color-border)', borderRadius: 999, color: 'var(--color-text-primary)', fontSize: 11, padding: '4px 10px', cursor: 'pointer', flexShrink: 0 }}
+            >
+              ← Parent
+            </button>
+          )}
+        </div>
+      ) : (
       <div style={{ borderTop: '1px solid var(--color-border)', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
         {activeSystemNode && onOpenNode && <button onClick={() => onOpenNode(activeSystemNode)} title="Navigate to this node in System View" style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 5, background: 'transparent', border: '1px solid var(--color-accent, #0e639c)', borderRadius: 999, padding: '2px 8px', fontSize: 11, color: 'var(--color-accent, #0e639c)', cursor: 'pointer', flexShrink: 0 }}>◎ {activeSystemNode}</button>}
         {commitDiffContext && <div style={{ display: 'flex', alignItems: 'center', gap: 3, background: 'rgba(78,201,176,0.08)', border: '1px solid rgba(78,201,176,0.3)', borderRadius: 999, padding: '2px 6px 2px 7px', fontSize: 11, color: '#4ec9b0', alignSelf: 'flex-start', maxWidth: '100%' }}><span style={{ fontSize: 10, flexShrink: 0 }}>⎇</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>commit {commitDiffContext.shortHash}</span><button onClick={onClearCommitDiffContext} title="Remove diff context" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4ec9b0', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button></div>}
@@ -752,6 +911,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><button role="switch" aria-checked={isTutorMode} onClick={() => setIsTutorMode(v => !v)} title={isTutorMode ? 'Mentor Mode on — AI will guide you step by step' : 'Enable Mentor Mode'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: '5px 4px', color: isTutorMode ? '#4ec9b0' : 'var(--color-text-secondary)', fontSize: 11, fontWeight: isTutorMode ? 600 : 400 }}><span style={{ position: 'relative', width: 26, height: 15, borderRadius: 999, background: isTutorMode ? '#4ec9b0' : 'var(--color-border)', transition: 'background .15s ease', flexShrink: 0 }}><span style={{ position: 'absolute', top: 2, left: isTutorMode ? 13 : 2, width: 11, height: 11, borderRadius: '50%', background: '#fff', transition: 'left .15s ease' }} /></span>Mentor</button>{isLoading && <button onClick={() => stopExecution()} style={{ background: '#f4877118', border: '1px solid #f4877160', borderRadius: 999, color: '#f48771', cursor: 'pointer', fontSize: 12, padding: '5px 14px', fontWeight: 600 }}>Stop</button>}<button onClick={isRecording ? stopRecording : startRecording} disabled={isTranscribing || !!meetingActive} title={isRecording ? 'Stop recording' : isTranscribing ? 'Transcribing…' : 'Voice input'} style={{ background: isRecording ? '#f4877118' : 'none', border: `1px solid ${isRecording ? '#f48771' : 'var(--color-border)'}`, borderRadius: 999, color: isRecording ? '#f48771' : isTranscribing ? 'var(--color-text-secondary)' : 'var(--color-text-secondary)', cursor: isTranscribing || meetingActive ? 'default' : 'pointer', padding: '5px 8px', display: 'inline-flex', alignItems: 'center', transition: 'background 0.15s ease, border-color 0.15s ease', opacity: meetingActive ? 0.4 : 1 }}>{isTranscribing ? <span style={{ fontSize: 11 }}>…</span> : <MicIcon />}</button><button onClick={handleSend} disabled={sendDisabled} style={{ background: sendDisabled ? '#ffffff18' : '#0e639c', border: 'none', borderRadius: 999, color: sendDisabled ? 'var(--color-text-secondary)' : '#fff', cursor: sendDisabled ? 'default' : 'pointer', fontSize: 12, padding: '5px 15px', fontWeight: 600 }}>{queueing ? 'Queue' : 'Send'}</button></div>
         </div>
       </div>
+      )}
     </div>;
 });
 CodingAssistant.displayName = 'CodingAssistant';

@@ -45,6 +45,54 @@ function SettingControl({ id, def, value, onChange }: ControlProps) {
           {def.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
+    case 'multiselect': {
+      const selected = Array.isArray(value) ? (value as string[]) : [];
+      const selectedSet = new Set(selected);
+      const groups = new Map<string, Array<{ value: string; label: string }>>();
+      for (const opt of def.options) {
+        const g = opt.group ?? '';
+        const list = groups.get(g) ?? [];
+        list.push({ value: opt.value, label: opt.label });
+        groups.set(g, list);
+      }
+      const toggle = (optValue: string, checked: boolean) => {
+        const nextSet = new Set(selectedSet);
+        if (checked) nextSet.add(optValue);
+        else nextSet.delete(optValue);
+        // Keep canonical option order so equality checks are deterministic.
+        const next = def.options.map(o => o.value).filter(v => nextSet.has(v));
+        onChange(next);
+      };
+      return (
+        <div id={id} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
+          {Array.from(groups.entries()).map(([groupName, items]) => (
+            <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {groupName && (
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  {groupName}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: groupName ? 6 : 0 }}>
+                {items.map(item => (
+                  <label key={item.value} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer', color: 'var(--color-text-primary)' }}>
+                    <input
+                      type="checkbox"
+                      checked={selectedSet.has(item.value)}
+                      onChange={e => toggle(item.value, e.currentTarget.checked)}
+                    />
+                    <span>{item.label}</span>
+                    <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ))}
+          {selected.length === 0 && def.emptyNote && (
+            <div style={{ fontSize: 11, color: '#e7c547', fontStyle: 'italic' }}>{def.emptyNote}</div>
+          )}
+        </div>
+      );
+    }
   }
 }
 

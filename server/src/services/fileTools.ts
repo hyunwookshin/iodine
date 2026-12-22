@@ -374,5 +374,55 @@ export const TOOL_SCHEMAS = {
         },
         required: ['summary', 'steps'],
     }
-  }
+  },
+  fork_subagent: {
+    description:
+      'Fork an isolated child subagent to investigate, edit, or run commands on a focused subtask. ' +
+      'Requires terminal command auto-approval to be enabled. ' +
+      'Set wait=true (default) to wait inline for the child\'s answer, or wait=false to run multiple subagents in parallel and later collect results with wait_subagent.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        summary: { type: 'string', description: 'Short 3-8 word summary used as the subagent chat label and signature' },
+        task: { type: 'string', description: 'Clear task instructions for the subagent' },
+        relevant_files: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of workspace-relative file paths the subagent should inspect first',
+        },
+        context: { type: 'string', description: 'Optional background context or pass-down notes from the parent' },
+        model: { type: 'string', description: 'Optional model ID chosen from the user\'s allowed subagent models list' },
+        runtime: { type: 'string', description: 'Execution runtime: "local" (default), "ssh", or "docker"' },
+        wait: { type: 'boolean', description: 'If true (default), wait inline for the subagent to finish. If false, run in parallel and collect via wait_subagent.' },
+      },
+      required: ['summary', 'task'],
+    },
+  },
+  wait_subagent: {
+    description:
+      'Wait for one or more direct child subagents that were started in parallel (wait=false) and collect their responses and any signed task updates.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        subagent_ids: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Optional list of direct child subagent IDs to wait for. Omit to wait for all currently running direct children.',
+        },
+      },
+    },
+  },
+  message_subagent: {
+    description:
+      'Send a follow-up message to an existing direct child subagent. Only the parent that forked a subagent can communicate with it.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        subagent_id: { type: 'string', description: 'ID of the direct child subagent to message' },
+        message: { type: 'string', description: 'Follow-up instruction or question for the subagent' },
+        wait: { type: 'boolean', description: 'If true (default), wait inline for the reply. If false, run in parallel.' },
+      },
+      required: ['subagent_id', 'message'],
+    },
+  },
 } as const;

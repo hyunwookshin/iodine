@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomUUID } from 'crypto';
 import { readdirSync, statSync, writeFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -22,6 +23,15 @@ import { rootPath } from '../state';
 import { planningTool } from '../services/planning';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
+import { TOOL_SCHEMAS } from '../services/fileTools';
+import type { AgentLoopOptions } from '../services/agentTools';
+import { SubagentManager } from '../services/subagents/subagentManager';
+import {
+  DEFAULT_SUBAGENT_CONFIG,
+  SUBAGENT_ORCHESTRATION_TOOLS,
+  type SubagentConfig,
+} from '../services/subagents/types';
+import { isValidId } from '../services/conversationStore';
 
 const GRAPH_FILE_LIMIT = 160;
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.venv', 'venv']);
@@ -103,13 +113,30 @@ router.post('/agent/chat', async (req, res) => {
   res.locals.recentProjects = Array.isArray(projects)
     ? projects.slice(0, 5).map((name: unknown) => typeof name === 'string' ? name : null)
     : [];
-  const { messages, model, provider, activeFile, tutorMode, redactSecrets } = req.body as {
+  const {
+    messages,
+    model,
+    provider,
+    activeFile,
+    tutorMode,
+    redactSecrets,
+    conversationId,
+    autoApproveAll,
+    subagentConfig: rawSubagentConfig,
+  } = req.body as {
     messages?: ChatMessage[];
     model?: string;
     provider?: string;
     activeFile?: string | null;
     tutorMode?: boolean;
     redactSecrets?: boolean;
+    conversationId?: string;
+    autoApproveAll?: boolean;
+    subagentConfig?: {
+      maxDepth?: unknown;
+      maxSubagents?: unknown;
+      allowedModels?: unknown;
+    };
   };
   // Firewall defaults on; only an explicit `false` from the client disables it.
   const redact = redactSecrets !== false;
@@ -124,13 +151,48 @@ router.post('/agent/chat', async (req, res) => {
   const selectedModel = model || 'claude-sonnet-4-6';
   const selectedProvider = provider || 'anthropic';
 
+  const rootConversationId = isValidId(conversationId) ? conversationId : randomUUID();
+  const clampInt = (v: unknown, min: number, max: number, fallback: number): number => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return fallback;
+    return Math.min(max, Math.max(min, Math.floor(v)));
+  };
+  const subagentConfig: SubagentConfig = {
+    maxDepth: clampInt(rawSubagentConfig?.maxDepth, 1, 5, DEFAULT_SUBAGENT_CONFIG.maxDepth),
+    maxSubagents: clampInt(rawSubagentConfig?.maxSubagents, 1, 50, DEFAULT_SUBAGENT_CONFIG.maxSubagents),
+    allowedModels: Array.isArray(rawSubagentConfig?.allowedModels)
+      ? rawSubagentConfig.allowedModels.filter((m): m is string => typeof m === 'string')
+      : [...DEFAULT_SUBAGENT_CONFIG.allowedModels],
+    autoApproveAll: autoApproveAll === true,
+  };
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
   const abortSignal = { aborted: false };
-  res.on('close', () => { abortSignal.aborted = true; });
+  const subagentManager = rootPath ? new SubagentManager({
+    rootConversationId,
+    workspacePath: rootPath,
+    config: subagentConfig,
+    allToolNames: Object.keys(TOOL_SCHEMAS),
+    redactSecrets: redact,
+    onSubagentUpdate: record => {
+      if (!abortSignal.aborted) {
+        res.write(`event: subagent_update\ndata: ${JSON.stringify(record)}\n\n`);
+      }
+    },
+    onPlanUpdated: plan => {
+      if (!abortSignal.aborted) {
+        res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
+      }
+    },
+  }) : null;
+
+  res.on('close', () => {
+    abortSignal.aborted = true;
+    subagentManager?.abortAll();
+  });
 
   // Send an SSE comment every 15 s so the TCP connection stays alive during
   // silent periods (e.g. while the agent is executing a file-write tool call).
@@ -143,14 +205,25 @@ router.post('/agent/chat', async (req, res) => {
   // mid-turn and kill the SSE stream.
   acquireLock();
 
+  const loopOptions: AgentLoopOptions = {
+    subagentConfig,
+    onToolIntercept: async (name, input) => {
+      if (!SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return undefined;
+      if (!subagentManager) {
+        return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };
+      }
+      return subagentManager.executeToolForAgent(rootConversationId, 0, name, input);
+    },
+  };
+
   try {
     if (selectedProvider === 'openai') {
-      await runOpenAIAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact);
+      await runOpenAIAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
     } else if (selectedProvider === 'google') {
-      await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact);
+      await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
     } else {
       const history: Anthropic.MessageParam[] = messages.map(toAnthropicMessage);
-      await runAgentLoop(history, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact);
+      await runAgentLoop(history, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
     }
   } catch (err: unknown) {
     if (!abortSignal.aborted) {
@@ -159,6 +232,7 @@ router.post('/agent/chat', async (req, res) => {
     }
   } finally {
     clearInterval(heartbeat);
+    subagentManager?.dispose();
     releaseLock();
     if (!abortSignal.aborted) res.end();
   }

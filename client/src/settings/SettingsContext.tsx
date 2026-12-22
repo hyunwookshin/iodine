@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   SETTINGS,
   SETTING_KEYS,
+  areSettingValuesEqual,
   getDefaultSettings,
   isValidSettingValue,
   type SettingKey,
@@ -23,7 +24,10 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 function hydrate(raw: Record<string, unknown>): SettingsValues {
   const values = getDefaultSettings() as Record<SettingKey, unknown>;
   for (const key of SETTING_KEYS) {
-    if (key in raw && isValidSettingValue(SETTINGS[key], raw[key])) values[key] = raw[key];
+    if (key in raw && isValidSettingValue(SETTINGS[key], raw[key])) {
+      const val = raw[key];
+      values[key] = Array.isArray(val) ? [...val] : val;
+    }
   }
   return values as SettingsValues;
 }
@@ -31,7 +35,7 @@ function hydrate(raw: Record<string, unknown>): SettingsValues {
 function toOverrides(values: SettingsValues): Record<string, unknown> {
   const overrides: Record<string, unknown> = {};
   for (const key of SETTING_KEYS) {
-    if (values[key] !== SETTINGS[key].default) overrides[key] = values[key];
+    if (!areSettingValuesEqual(values[key], SETTINGS[key].default)) overrides[key] = values[key];
   }
   return overrides;
 }
@@ -50,14 +54,15 @@ export function SettingsProvider({ children, storage = localStorageSettingsStora
   }, [values, storage]);
 
   const setSetting = useCallback(<K extends SettingKey>(key: K, value: SettingValue<K>) => {
-    setValues(prev => (prev[key] === value ? prev : { ...prev, [key]: value }));
+    setValues(prev => (areSettingValuesEqual(prev[key], value) ? prev : { ...prev, [key]: value }));
   }, []);
 
   const resetSetting = useCallback((key: SettingKey) => {
-    setValues(prev => ({ ...prev, [key]: SETTINGS[key].default }));
+    const def = SETTINGS[key].default;
+    setValues(prev => ({ ...prev, [key]: Array.isArray(def) ? [...def] : def }));
   }, []);
 
-  const isModified = useCallback((key: SettingKey) => values[key] !== SETTINGS[key].default, [values]);
+  const isModified = useCallback((key: SettingKey) => !areSettingValuesEqual(values[key], SETTINGS[key].default), [values]);
 
   const ctx = useMemo(() => ({ values, setSetting, resetSetting, isModified }), [values, setSetting, resetSetting, isModified]);
 

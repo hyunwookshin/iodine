@@ -1,7 +1,7 @@
 import OpenAI from 'openai';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
-import { executeAgentTool } from './agentTools';
+import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toOpenAIChatMessage, toOpenAIResponsesInput } from './chatAttachments';
 
@@ -56,8 +56,10 @@ async function runResponsesAgentLoop(
   abortSignal: { aborted: boolean },
   systemPrompt: string,
   redact: boolean = true,
+  options?: AgentLoopOptions,
 ) {
   const input: OpenAI.Responses.ResponseInputItem[] = messages.map(toOpenAIResponsesInput);
+  const tools = options?.allowedTools ? RESPONSES_TOOLS.filter(t => options.allowedTools!.has(t.name)) : RESPONSES_TOOLS;
 
   while (true) {
     if (abortSignal.aborted) return;
@@ -66,7 +68,7 @@ async function runResponsesAgentLoop(
       model,
       instructions: systemPrompt,
       input,
-      tools: RESPONSES_TOOLS,
+      tools,
       stream: true,
     });
 
@@ -110,7 +112,7 @@ async function runResponsesAgentLoop(
       let parsed: Record<string, unknown> = {};
       try { parsed = JSON.parse(tc.args); } catch { /* malformed args */ }
       writeSSE(res, 'tool_call', { id: tc.callId, name: tc.name, input: parsed, approval_id: tc.name === 'run_terminal_command' ? tc.callId : undefined });
-      const result = await executeAgentTool(tc.name, parsed, res, abortSignal, tc.callId, redact);
+      const result = await executeAgentTool(tc.name, parsed, res, abortSignal, tc.callId, redact, options);
       writeSSE(res, 'tool_result', { tool_use_id: tc.callId, name: tc.name, preview: result.preview, error: result.error });
 
       input.push({ type: 'function_call_output', call_id: tc.callId, output: result.content });
@@ -127,14 +129,19 @@ export async function runOpenAIAgentLoop(
   customSystemPrompt?: string,
   tutorMode?: boolean,
   redact: boolean = true,
+  options?: AgentLoopOptions,
 ) {
   const apiKey = await loadOpenAIKey();
   const client = new OpenAI({ apiKey });
-  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode);
+  const systemPrompt = customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig);
 
   if (requiresResponsesAPI(model)) {
-    return runResponsesAgentLoop(client, messages, model, res, abortSignal, systemPrompt, redact);
+    return runResponsesAgentLoop(client, messages, model, res, abortSignal, systemPrompt, redact, options);
   }
+
+  const tools = options?.allowedTools
+    ? TOOLS.filter(t => t.type === 'function' && options.allowedTools!.has(t.function.name))
+    : TOOLS;
 
   const history: OpenAI.ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
@@ -146,7 +153,7 @@ export async function runOpenAIAgentLoop(
 
     const stream = await client.chat.completions.create({
       model,
-      tools: TOOLS,
+      tools,
       messages: history,
       stream: true,
       ...(isReasoningModel(model) ? { reasoning_effort: 'none' as const } : {}),
@@ -193,7 +200,7 @@ export async function runOpenAIAgentLoop(
       let input: Record<string, unknown> = {};
       try { input = JSON.parse(tc.args); } catch { /* malformed args */ }
       writeSSE(res, 'tool_call', { id: tc.id, name: tc.name, input, approval_id: tc.name === 'run_terminal_command' ? tc.id : undefined });
-      const result = await executeAgentTool(tc.name, input, res, abortSignal, tc.id, redact);
+      const result = await executeAgentTool(tc.name, input, res, abortSignal, tc.id, redact, options);
       writeSSE(res, 'tool_result', { tool_use_id: tc.id, name: tc.name, preview: result.preview, error: result.error });
       history.push({ role: 'tool', tool_call_id: tc.id, content: result.content });
     }

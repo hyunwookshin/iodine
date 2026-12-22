@@ -108,14 +108,21 @@ export function useCodingAssistant(
 
   // Stable conversation ID for the current session. Reset on clearMessages / set on loadConversation.
   const conversationIdRef = useRef<string>(uid());
+  const [activeConversationId, setActiveConversationId] = useState<string>(() => conversationIdRef.current);
+  const [liveSubagents, setLiveSubagents] = useState<Record<string, ConversationRecord>>({});
   // Session-only: never create a project-wide rule for Approve All.
   const approvedChats = useRef(new Set<string>());
   const [autoApproveCommands] = useSetting('assistant.autoApproveCommands');
+  const [subagentMaxDepth] = useSetting('assistant.subagentMaxDepth');
+  const [subagentMaxCount] = useSetting('assistant.subagentMaxCount');
+  const [subagentModels] = useSetting('assistant.subagentModels');
   // An existing stream must respect permission changes before the next command.
   const globalApproval = useRef(autoApproveCommands);
   useLayoutEffect(() => {
     globalApproval.current = autoApproveCommands;
   }, [autoApproveCommands]);
+  const subagentConfigRef = useRef({ maxDepth: subagentMaxDepth, maxSubagents: subagentMaxCount, allowedModels: subagentModels });
+  subagentConfigRef.current = { maxDepth: subagentMaxDepth, maxSubagents: subagentMaxCount, allowedModels: subagentModels };
   const sessionGenerationRef = useRef(0);
   const previousWorkspacePathRef = useRef(workspacePath);
 
@@ -163,6 +170,8 @@ export function useCodingAssistant(
     pendingSaveRef.current = null;
     failedSaveRef.current = null;
     conversationIdRef.current = uid();
+    setActiveConversationId(conversationIdRef.current);
+    setLiveSubagents({});
     setIsLoading(false);
     setIsWatching(false);
     setConversationPersistenceError(null);
@@ -611,10 +620,22 @@ export function useCodingAssistant(
         return redact ? redactSecrets(name) : name;
       });
       let pendingProject: string | undefined;
+      const autoApproveAll = globalApproval.current === true || approvedChats.current.has(sendConversationId);
       const response = await fetch(`${API_BASE}/api/agent/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recentProjects, messages: newHistory, model: modelToUse, provider: provider.id, activeFile: activeFilePath ?? null, tutorMode: tutorMode ?? false, redactSecrets: redact }),
+        body: JSON.stringify({
+          recentProjects,
+          messages: newHistory,
+          model: modelToUse,
+          provider: provider.id,
+          activeFile: activeFilePath ?? null,
+          tutorMode: tutorMode ?? false,
+          redactSecrets: redact,
+          conversationId: sendConversationId,
+          autoApproveAll,
+          subagentConfig: subagentConfigRef.current,
+        }),
         signal: controller.signal,
       });
 
@@ -712,6 +733,11 @@ export function useCodingAssistant(
             }
           } else if (eventName === 'plan_updated') {
             window.dispatchEvent(new CustomEvent('iodine:plan', { detail: payload }));
+          } else if (eventName === 'subagent_update') {
+            const subRecord = payload as unknown as ConversationRecord;
+            if (subRecord && typeof subRecord.id === 'string') {
+              setLiveSubagents(prev => ({ ...prev, [subRecord.id]: subRecord }));
+            }
           } else if (eventName === 'switch_project') {
             const index = payload.index;
             if (typeof index === 'number' && Number.isInteger(index)) pendingProject = projectPaths[index - 1];
@@ -960,6 +986,8 @@ export function useCodingAssistant(
     setIsLoading(false);
     setIsWatching(false);
     conversationIdRef.current = uid(); // fresh ID for the next conversation
+    setActiveConversationId(conversationIdRef.current);
+    setLiveSubagents({});
     // Drop the previous conversation's label so it isn't stamped onto the new one.
     hasSummaryRef.current = false;
     summaryRef.current = undefined;
@@ -983,6 +1011,8 @@ export function useCodingAssistant(
     setIsLoading(false);
     setIsWatching(false);
     conversationIdRef.current = record.id;
+    setActiveConversationId(record.id);
+    setLiveSubagents({});
     hasSummaryRef.current = !!record.summary;
     summaryRef.current = record.summary;
     setUiMessages(record.uiMessages);
@@ -1016,6 +1046,10 @@ export function useCodingAssistant(
 
   return {
     uiMessages,
+    history,
+    activeConversationId,
+    activeSummary: summaryRef.current,
+    liveSubagents,
     isLoading,
     isWatching,
     conversationPersistenceError,

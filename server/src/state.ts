@@ -26,6 +26,11 @@ export function setRootPath(p: string) {
   }
 }
 
+/** Sets rootPath in memory only without modifying ~/.iodine/workspace (used by subagent worker processes). */
+export function setRootPathMemoryOnly(p: string | null) {
+  rootPath = p;
+}
+
 export function clearRootPath() {
   rootPath = null;
   try {

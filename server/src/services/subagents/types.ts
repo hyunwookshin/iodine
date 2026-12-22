@@ -1,0 +1,225 @@
+import type { ChatMessage } from '../chatAttachments';
+import type {
+  SubagentForkContext,
+  SubagentRuntimeKind,
+  SubagentStatus,
+  SubagentTaskUpdate,
+} from '../conversationStore';
+import type { ToolResult } from '../fileTools';
+
+export type { SubagentForkContext, SubagentRuntimeKind, SubagentStatus, SubagentTaskUpdate };
+
+export interface SubagentCapabilities {
+  canEditFiles: boolean;
+  canWriteFiles: boolean;
+  canReadFiles: boolean;
+  canRunCommands: boolean;
+  canFork: boolean;
+  canUpdatePlanTask: boolean;
+}
+
+export const RUNTIME_CAPABILITIES: Record<SubagentRuntimeKind, SubagentCapabilities> = {
+  local: {
+    canEditFiles: true,
+    canWriteFiles: true,
+    canReadFiles: true,
+    canRunCommands: true,
+    canFork: true,
+    canUpdatePlanTask: true,
+  },
+  // Future remote SSH terminal runtime: read files and run remote terminal commands only (no file edits/writes).
+  ssh: {
+    canEditFiles: false,
+    canWriteFiles: false,
+    canReadFiles: true,
+    canRunCommands: true,
+    canFork: false,
+    canUpdatePlanTask: false,
+  },
+  // Future Docker container runtime: isolated container workspace.
+  docker: {
+    canEditFiles: true,
+    canWriteFiles: true,
+    canReadFiles: true,
+    canRunCommands: true,
+    canFork: false,
+    canUpdatePlanTask: false,
+  },
+};
+
+export interface SubagentModelSpec {
+  provider: 'anthropic' | 'openai' | 'google';
+  model: string;
+  label: string;
+}
+
+export const FALLBACK_SUBAGENT_MODEL: SubagentModelSpec = {
+  provider: 'google',
+  model: 'gemini-4-hydrogen',
+  label: 'Gemini 4 Hydrogen',
+};
+
+/** Full catalog of root-level models matching client/src/providers.ts. */
+export const SUBAGENT_MODEL_CATALOG: readonly SubagentModelSpec[] = [
+  { provider: 'anthropic', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { provider: 'anthropic', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+  { provider: 'anthropic', model: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
+  { provider: 'openai', model: 'gpt-6-luna', label: 'GPT-6 Luna' },
+  { provider: 'openai', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+  { provider: 'openai', model: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
+  { provider: 'openai', model: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+  { provider: 'google', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
+  { provider: 'google', model: 'gemini-4-helium', label: 'Gemini 4 Helium' },
+  { provider: 'google', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+];
+
+const MODEL_BY_ID = new Map<string, SubagentModelSpec>(
+  SUBAGENT_MODEL_CATALOG.map(spec => [spec.model, spec]),
+);
+
+export function inferModelSpec(modelId: string): SubagentModelSpec | null {
+  const known = MODEL_BY_ID.get(modelId);
+  if (known) return known;
+  if (modelId.startsWith('claude-')) return { provider: 'anthropic', model: modelId, label: modelId };
+  if (modelId.startsWith('gemini-')) return { provider: 'google', model: modelId, label: modelId };
+  if (modelId.startsWith('gpt-') || /^o[134]/.test(modelId)) return { provider: 'openai', model: modelId, label: modelId };
+  return null;
+}
+
+/**
+ * Resolves the model/provider for a forked subagent:
+ * - If the user enabled no models in Settings, always falls back to Gemini 4 Hydrogen.
+ * - If the parent requested a model that is in the allowed list, uses it.
+ * - Otherwise picks the first valid model in the allowed list (or fallback).
+ */
+export function resolveSubagentModel(
+  requestedModel: string | undefined,
+  allowedModelIds: readonly string[],
+): SubagentModelSpec {
+  const validAllowed = allowedModelIds
+    .map(inferModelSpec)
+    .filter((s): s is SubagentModelSpec => s !== null);
+
+  if (validAllowed.length === 0) {
+    return FALLBACK_SUBAGENT_MODEL;
+  }
+
+  if (requestedModel) {
+    const trimmed = requestedModel.trim();
+    const exact = validAllowed.find(s => s.model === trimmed);
+    if (exact) return exact;
+  }
+
+  return validAllowed[0];
+}
+
+export interface SubagentConfig {
+  /** Maximum recursion depth: 1 = child only, 2 = child + grandchild (default 2). */
+  maxDepth: number;
+  /** Maximum total subagents per root conversation tree (default 10). */
+  maxSubagents: number;
+  /** Model IDs checked in Settings; empty falls back to gemini-4-hydrogen. */
+  allowedModels: string[];
+  /** True only when all terminal commands are pre-approved (required to fork subagents). */
+  autoApproveAll: boolean;
+}
+
+export const DEFAULT_SUBAGENT_CONFIG: SubagentConfig = {
+  maxDepth: 2,
+  maxSubagents: 10,
+  allowedModels: [
+    'claude-fable-5-2',
+    'gpt-6-luna',
+    'gpt-6.2-sol',
+    'gemini-4-hydrogen',
+    'gemini-4-helium',
+  ],
+  autoApproveAll: false,
+};
+
+/** Tools that are ALWAYS forbidden for subagents (distracting UI actions & planning mode control). */
+export const SUBAGENT_BLOCKED_TOOLS = new Set<string>([
+  'open_file',
+  'invoke_summary',
+  'switch_project',
+  'git_commit_compose',
+  'enter_planning_mode',
+  'exit_planning_mode',
+  'draft_plan',
+]);
+
+export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([
+  'fork_subagent',
+  'wait_subagent',
+  'message_subagent',
+]);
+
+export const SUBAGENT_PLAN_PROGRESS_TOOLS = new Set<string>([
+  'set_plan_step',
+  'append_plan_note',
+]);
+
+export function computeAllowedSubagentTools(
+  allToolNames: readonly string[],
+  capabilities: SubagentCapabilities,
+  depth: number,
+  maxDepth: number,
+): string[] {
+  return allToolNames.filter(name => {
+    if (SUBAGENT_BLOCKED_TOOLS.has(name)) return false;
+    if (!capabilities.canEditFiles && name === 'edit_file') return false;
+    if (!capabilities.canWriteFiles && name === 'write_file') return false;
+    if (!capabilities.canReadFiles && (name === 'read_file' || name === 'list_directory' || name === 'search_files')) return false;
+    if (!capabilities.canRunCommands && (name === 'run_terminal_command' || name === 'git_commit' || name === 'git_sync')) return false;
+    if (!capabilities.canUpdatePlanTask && SUBAGENT_PLAN_PROGRESS_TOOLS.has(name)) return false;
+    if ((!capabilities.canFork || depth >= maxDepth) && SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return false;
+    return true;
+  });
+}
+
+export interface SubagentRuntimeEvent {
+  type: 'state_snapshot' | 'text_delta' | 'thought_delta' | 'tool_call' | 'tool_result' | 'command_output';
+  data: Record<string, unknown>;
+}
+
+export interface SubagentTurnResult {
+  text: string;
+  error?: string;
+  history: ChatMessage[];
+  uiMessages: unknown[];
+}
+
+export type SubagentRpcHandler = (toolName: string, input: Record<string, unknown>) => Promise<ToolResult>;
+
+export interface SubagentSpawnParams {
+  id: string;
+  parentId: string;
+  rootId: string;
+  depth: number;
+  summary: string;
+  workspacePath: string;
+  provider: 'anthropic' | 'openai' | 'google';
+  model: string;
+  systemPrompt: string;
+  allowedTools: string[];
+  redactSecrets: boolean;
+  initialHistory?: ChatMessage[];
+  initialUiMessages?: unknown[];
+  onRpc: SubagentRpcHandler;
+}
+
+export interface SubagentHandle {
+  readonly id: string;
+  readonly kind: SubagentRuntimeKind;
+  sendTurn(message: string): Promise<SubagentTurnResult>;
+  abort(): void;
+  dispose(): void;
+  onEvent(listener: (event: SubagentRuntimeEvent) => void): () => void;
+}
+
+export interface SubagentRuntime {
+  readonly kind: SubagentRuntimeKind;
+  readonly capabilities: SubagentCapabilities;
+  spawn(params: SubagentSpawnParams): Promise<SubagentHandle>;
+}
+

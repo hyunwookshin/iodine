@@ -45,4 +45,22 @@ describe('SettingsPage', () => {
     fireEvent.change(search, { target: { value: 'zzz-nothing' } });
     expect(screen.getByText('No settings found.')).toBeTruthy();
   });
+
+  it('renders subagent settings with all root models and shows fallback note when none checked', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+    expect(screen.getByText('assistant.subagentMaxDepth')).toBeTruthy();
+    expect(screen.getByText('assistant.subagentMaxCount')).toBeTruthy();
+    expect(screen.getByText('assistant.subagentModels')).toBeTruthy();
+
+    // Uncheck every checked model inside assistant.subagentModels
+    const modelsRow = document.querySelector('[data-setting-key="assistant.subagentModels"]')!;
+    const checkboxes = Array.from(modelsRow.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
+    expect(checkboxes.length).toBeGreaterThanOrEqual(10);
+    for (const cb of checkboxes) {
+      if (cb.checked) fireEvent.click(cb);
+    }
+    expect(screen.getByText(/fall back to Gemini 4 Hydrogen/i)).toBeTruthy();
+    expect(saved['assistant.subagentModels']).toEqual([]);
+  });
 });

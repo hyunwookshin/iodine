@@ -36,17 +36,26 @@ afterEach(() => localStorage.clear());
 describe('settings schema', () => {
   it('derives defaults from every registered setting', () => {
     const defaults = getDefaultSettings();
-    for (const key of SETTING_KEYS) expect(defaults[key]).toBe(SETTINGS[key].default);
+    for (const key of SETTING_KEYS) expect(defaults[key]).toEqual(SETTINGS[key].default);
     expect(defaults['editor.vimMode']).toBe(false);
+    expect(defaults['assistant.subagentMaxDepth']).toBe(2);
+    expect(defaults['assistant.subagentMaxCount']).toBe(10);
+    expect(Array.isArray(defaults['assistant.subagentModels'])).toBe(true);
   });
 
   it('validates values by setting type', () => {
     expect(isValidSettingValue({ type: 'boolean', section: 'editor', label: 'b', default: false }, true)).toBe(true);
     expect(isValidSettingValue({ type: 'boolean', section: 'editor', label: 'b', default: false }, 'true')).toBe(false);
-    expect(isValidSettingValue({ type: 'number', section: 'editor', label: 'n', default: 1 }, NaN)).toBe(false);
+    expect(isValidSettingValue({ type: 'number', section: 'editor', label: 'n', default: 1, min: 1, max: 5 }, NaN)).toBe(false);
+    expect(isValidSettingValue({ type: 'number', section: 'editor', label: 'n', default: 1, min: 1, max: 5 }, 0)).toBe(false);
+    expect(isValidSettingValue({ type: 'number', section: 'editor', label: 'n', default: 1, min: 1, max: 5 }, 3)).toBe(true);
     const select = { type: 'select' as const, section: 'editor' as const, label: 's', default: 'a', options: [{ value: 'a', label: 'A' }] };
     expect(isValidSettingValue(select, 'a')).toBe(true);
     expect(isValidSettingValue(select, 'z')).toBe(false);
+    const multi = { type: 'multiselect' as const, section: 'assistant' as const, label: 'm', default: ['a'], options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }] };
+    expect(isValidSettingValue(multi, [])).toBe(true);
+    expect(isValidSettingValue(multi, ['a', 'b'])).toBe(true);
+    expect(isValidSettingValue(multi, ['a', 'unknown'])).toBe(false);
   });
 });
 

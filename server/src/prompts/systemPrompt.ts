@@ -2,8 +2,15 @@ import { rootPath } from '../state';
 import { isPlanning, planPath, savedPlanContext } from '../services/planning';
 import { TUTOR_SYSTEM_ADDENDUM } from '../prompts/tutorSystem';
 import { PLANNING_AVAILABLE_ADDENDUM, PLANNING_ACTIVE_ADDENDUM } from "../prompts/planningSystem";
+import { buildParentSubagentGuidance } from '../services/subagents/subagentPrompt';
+import type { SubagentConfig } from '../services/subagents/types';
 
-export function buildSystemPrompt(activeFile: string | null, tutorMode?: boolean, planningMode = isPlanning(rootPath)): string {
+export function buildSystemPrompt(
+  activeFile: string | null,
+  tutorMode?: boolean,
+  planningMode = isPlanning(rootPath),
+  subagentConfig?: SubagentConfig,
+): string {
   const workspaceInfo = rootPath ? `Workspace: ${rootPath}` : 'No workspace is currently open.';
   const activeFileInfo = activeFile ? `The user currently has this file open in the editor: ${activeFile}` : '';
   const base = `You are a coding assistant with access to the user's project files.
@@ -33,6 +40,7 @@ If you feel that the user is progressively struggling or not making progress, be
 `;
   if (tutorMode) {
     return base + TUTOR_SYSTEM_ADDENDUM;
-  } 
-  return base + (planningMode && rootPath ? `${PLANNING_ACTIVE_ADDENDUM}\nDesignated plan: ${planPath(rootPath)}` : PLANNING_AVAILABLE_ADDENDUM);
+  }
+  const subagentSection = subagentConfig && rootPath ? buildParentSubagentGuidance(subagentConfig, 0) : '';
+  return base + (planningMode && rootPath ? `${PLANNING_ACTIVE_ADDENDUM}\nDesignated plan: ${planPath(rootPath)}` : PLANNING_AVAILABLE_ADDENDUM) + subagentSection;
 }

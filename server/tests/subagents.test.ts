@@ -1,0 +1,287 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TOOL_SCHEMAS } from '../src/services/fileTools';
+import { executeAgentTool } from '../src/services/agentTools';
+import { planningTool } from '../src/services/planning';
+import { readConversation } from '../src/services/conversationStore';
+import { setRootPathMemoryOnly } from '../src/state';
+import { SubagentManager } from '../src/services/subagents/subagentManager';
+import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
+import { LocalProcessSubagentRuntime } from '../src/services/subagents/localProcessRuntime';
+import {
+  FALLBACK_SUBAGENT_MODEL,
+  RUNTIME_CAPABILITIES,
+  computeAllowedSubagentTools,
+  resolveSubagentModel,
+  type SubagentHandle,
+  type SubagentRuntime,
+  type SubagentSpawnParams,
+  type SubagentTurnResult,
+} from '../src/services/subagents/types';
+
+class FakeLocalRuntime implements SubagentRuntime {
+  readonly kind = 'local' as const;
+  readonly capabilities = RUNTIME_CAPABILITIES.local;
+  readonly spawned: SubagentSpawnParams[] = [];
+
+  constructor(
+    private readonly turnImpl: (params: SubagentSpawnParams, message: string) => Promise<SubagentTurnResult>,
+  ) {}
+
+  async spawn(params: SubagentSpawnParams): Promise<SubagentHandle> {
+    this.spawned.push(params);
+    return {
+      id: params.id,
+      kind: 'local',
+      sendTurn: message => this.turnImpl(params, message),
+      abort: () => {},
+      dispose: () => {},
+      onEvent: () => () => {},
+    };
+  }
+}
+
+let tmpDir: string;
+let tmpCacheRoot: string;
+
+beforeEach(() => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'iodine-subagent-ws-'));
+  tmpCacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'iodine-subagent-cache-'));
+  setRootPathMemoryOnly(tmpDir);
+});
+
+afterEach(() => {
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+  fs.rmSync(tmpCacheRoot, { recursive: true, force: true });
+});
+
+describe('subagent model resolution & tool capability filtering', () => {
+  it('falls back to gemini-4-hydrogen when user checks no models', () => {
+    expect(resolveSubagentModel(undefined, [])).toEqual(FALLBACK_SUBAGENT_MODEL);
+    expect(resolveSubagentModel('gpt-6-luna', [])).toEqual(FALLBACK_SUBAGENT_MODEL);
+  });
+
+  it('picks parent-chosen model when allowed and falls back to first allowed otherwise', () => {
+    const allowed = ['claude-fable-5-2', 'gpt-6-luna', 'gemini-4-helium'];
+    expect(resolveSubagentModel('gpt-6-luna', allowed)).toMatchObject({ provider: 'openai', model: 'gpt-6-luna' });
+    expect(resolveSubagentModel('claude-opus-5-5', allowed)).toMatchObject({ provider: 'anthropic', model: 'claude-fable-5-2' });
+  });
+
+  it('blocks UI & planning-mode tools for all subagents and blocks forking at maxDepth', () => {
+    const allTools = Object.keys(TOOL_SCHEMAS);
+    const childTools = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.local, 1, 2);
+    const grandTools = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.local, 2, 2);
+    const sshTools = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.ssh, 1, 2);
+
+    for (const blocked of ['open_file', 'invoke_summary', 'switch_project', 'git_commit_compose', 'enter_planning_mode', 'exit_planning_mode', 'draft_plan']) {
+      expect(childTools).not.toContain(blocked);
+      expect(grandTools).not.toContain(blocked);
+    }
+
+    // Local depth-1 child can fork and update tasks; depth-2 grandchild cannot fork.
+    expect(childTools).toContain('fork_subagent');
+    expect(childTools).toContain('set_plan_step');
+    expect(childTools).toContain('append_plan_note');
+    expect(grandTools).not.toContain('fork_subagent');
+    expect(grandTools).not.toContain('message_subagent');
+    expect(grandTools).not.toContain('wait_subagent');
+    expect(grandTools).toContain('set_plan_step');
+
+    // Planned SSH runtime: read + terminal only, no edit/write/fork.
+    expect(sshTools).toContain('read_file');
+    expect(sshTools).toContain('run_terminal_command');
+    expect(sshTools).not.toContain('edit_file');
+    expect(sshTools).not.toContain('write_file');
+    expect(sshTools).not.toContain('fork_subagent');
+  });
+
+  it('enforces subagent tool blocks in executeAgentTool defense-in-depth', async () => {
+    const fakeRes = { write: vi.fn(), locals: {} } as any;
+    const r1 = await executeAgentTool('open_file', { path: 'a.ts', line: 1 }, fakeRes, { aborted: false }, 'c1', true, { isSubagent: true });
+    expect(r1.error).toBe(true);
+    const r2 = await executeAgentTool('enter_planning_mode', {}, fakeRes, { aborted: false }, 'c2', true, { isSubagent: true });
+    expect(r2.error).toBe(true);
+  });
+});
+
+describe('SubagentManager orchestration rules', () => {
+  it('refuses forking when autoApproveAll is false', async () => {
+    const registry = new SubagentRuntimeRegistry();
+    registry.register(new FakeLocalRuntime(async () => ({ text: 'ok', history: [], uiMessages: [] })));
+    const manager = new SubagentManager({
+      rootConversationId: 'root-1',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 10, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: false },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const res = await manager.forkSubagent('root-1', 0, { summary: 'Audit tests', task: 'Inspect test suite' });
+    expect(res.error).toBe(true);
+    expect(res.content).toMatch(/pre-approved|auto-approve/i);
+    expect(manager.getSubagentCount()).toBe(0);
+    manager.dispose();
+  });
+
+  it('supports parallel forking, wait_subagent, recursive grandchild, depth guard, max count, and parent-only messaging', async () => {
+    const registry = new SubagentRuntimeRegistry();
+    const fakeRuntime = new FakeLocalRuntime(async (params, message) => {
+      if (params.summary === 'Child A' && message.includes('spawn grandchild')) {
+        const g1 = await params.onRpc('fork_subagent', { summary: 'Grandchild 1', task: 'Check leaf', wait: true });
+        return {
+          text: `Child A done. Grandchild result: ${g1.preview}`,
+          history: [{ role: 'user', content: message }, { role: 'assistant', content: 'Child A done' }],
+          uiMessages: [{ id: 'u1', role: 'user', content: message, timestamp: 1 }],
+        };
+      }
+      if (params.summary === 'Grandchild 1') {
+        // Attempting depth 3 must fail
+        const tooDeep = await params.onRpc('fork_subagent', { summary: 'Great-grandchild', task: 'Too deep' });
+        return {
+          text: `Grandchild saw depth guard error=${tooDeep.error}`,
+          history: [{ role: 'user', content: message }, { role: 'assistant', content: 'Grandchild done' }],
+          uiMessages: [],
+        };
+      }
+      await new Promise(r => setTimeout(r, 15));
+      return {
+        text: `Reply from ${params.summary} (${params.model}): ${message}`,
+        history: [{ role: 'user', content: message }, { role: 'assistant', content: `Reply from ${params.summary}` }],
+        uiMessages: [{ id: 'u1', role: 'user', content: message, timestamp: 1 }],
+      };
+    });
+    registry.register(fakeRuntime);
+
+    const manager = new SubagentManager({
+      rootConversationId: 'root-tree',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 3, allowedModels: ['gpt-6-luna', 'gemini-4-helium'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    // Fork two in parallel (wait: false)
+    const f1 = await manager.forkSubagent('root-tree', 0, { summary: 'Child A', task: 'Please spawn grandchild', model: 'gpt-6-luna', wait: false });
+    const f2 = await manager.forkSubagent('root-tree', 0, { summary: 'Child B', task: 'Inspect utils', model: 'gemini-4-helium', wait: false });
+    expect(f1.error).toBe(false);
+    expect(f2.error).toBe(false);
+    const idA = JSON.parse(f1.content).subagentId as string;
+    const idB = JSON.parse(f2.content).subagentId as string;
+
+    // Wait for all direct children of root
+    const waited = await manager.waitSubagent('root-tree', {});
+    expect(waited.error).toBe(false);
+    const results = JSON.parse(waited.content).results as Array<{ subagentId: string; response: string }>;
+    expect(results).toHaveLength(2);
+
+    // Grandchild was spawned (total 3 = maxSubagents), and depth-3 attempt inside grandchild failed
+    expect(manager.getSubagentCount()).toBe(3);
+    const grandchildSpawn = fakeRuntime.spawned.find(s => s.summary === 'Grandchild 1')!;
+    expect(grandchildSpawn).toBeTruthy();
+    expect(grandchildSpawn.depth).toBe(2);
+    expect(grandchildSpawn.allowedTools).not.toContain('fork_subagent');
+
+    const persistedGrand = readConversation(tmpDir, grandchildSpawn.id, tmpCacheRoot);
+    expect(persistedGrand?.parentId).toBe(idA);
+    expect(persistedGrand?.rootId).toBe('root-tree');
+    expect(persistedGrand?.depth).toBe(2);
+
+    // Max subagents cap (3) blocks 4th subagent
+    const capped = await manager.forkSubagent('root-tree', 0, { summary: 'Child C', task: 'Over limit' });
+    expect(capped.error).toBe(true);
+    expect(capped.content).toMatch(/maximum limit of 3/i);
+
+    // Communication boundary: root CANNOT directly message grandchild (only Child A can)
+    const denied = await manager.messageSubagent('root-tree', { subagent_id: grandchildSpawn.id, message: 'hi' });
+    expect(denied.error).toBe(true);
+    expect(denied.content).toMatch(/only the direct parent/i);
+
+    // Root CAN message its direct child B
+    const followUp = await manager.messageSubagent('root-tree', { subagent_id: idB, message: 'One more check' });
+    expect(followUp.error).toBe(false);
+    expect(JSON.parse(followUp.content).response).toContain('One more check');
+
+    // Planned SSH runtime returns clean error without consuming a slot or writing files
+    const sshAttempt = await manager.forkSubagent('root-tree', 0, { summary: 'SSH box', task: 'Check nginx', runtime: 'ssh' });
+    expect(sshAttempt.error).toBe(true);
+
+    manager.dispose();
+  });
+
+  it('records signed task updates when a subagent calls set_plan_step and reports them to parent', async () => {
+    const prevHome = process.env.HOME;
+    const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), 'iodine-home-'));
+    process.env.HOME = tempHome;
+    try {
+      // Create an approved plan in tmpDir first
+      planningTool(tmpDir, 'enter_planning_mode', {});
+      planningTool(tmpDir, 'draft_plan', { summary: 'Test plan', steps: [{ description: 'Step one' }] });
+      planningTool(tmpDir, 'exit_planning_mode', {});
+
+      const planUpdates: unknown[] = [];
+      const registry = new SubagentRuntimeRegistry();
+      registry.register(new FakeLocalRuntime(async params => {
+        const stepRes = await params.onRpc('set_plan_step', { step: 1, checked: true });
+        expect(stepRes.error).toBe(false);
+        return {
+          text: `Completed step 1 (signed by ${params.summary})`,
+          history: [{ role: 'user', content: 'do step 1' }, { role: 'assistant', content: 'done' }],
+          uiMessages: [],
+        };
+      }));
+
+      const manager = new SubagentManager({
+        rootConversationId: 'root-plan',
+        workspacePath: tmpDir,
+        config: { maxDepth: 2, maxSubagents: 10, allowedModels: [], autoApproveAll: true },
+        allToolNames: Object.keys(TOOL_SCHEMAS),
+        redactSecrets: true,
+        registry,
+        cacheRoot: tmpCacheRoot,
+        onPlanUpdated: plan => planUpdates.push(plan),
+      });
+
+      const res = await manager.forkSubagent('root-plan', 0, { summary: 'Implement step one', task: 'Complete step 1' });
+      expect(res.error).toBe(false);
+      const parsed = JSON.parse(res.content);
+      expect(parsed.model).toBe('gemini-4-hydrogen');
+      expect(parsed.taskUpdates).toHaveLength(1);
+      expect(parsed.taskUpdates[0].tool).toBe('set_plan_step');
+      expect(parsed.taskUpdates[0].step).toBe(1);
+      expect(parsed.taskUpdates[0].signature).toContain('Implement step one');
+      expect(planUpdates).toHaveLength(1);
+      manager.dispose();
+    } finally {
+      process.env.HOME = prevHome;
+      fs.rmSync(tempHome, { recursive: true, force: true });
+    }
+  });
+
+  it('spawns a real OS child process via LocalProcessSubagentRuntime and cleans up', async () => {
+    const runtime = new LocalProcessSubagentRuntime();
+    const handle = await runtime.spawn({
+      id: 'sub-proc-smoke',
+      parentId: 'root-1',
+      rootId: 'root-1',
+      depth: 1,
+      summary: 'Process smoke test',
+      workspacePath: tmpDir,
+      provider: 'google',
+      model: 'gemini-4-hydrogen',
+      systemPrompt: 'Test',
+      allowedTools: ['read_file'],
+      redactSecrets: true,
+      onRpc: async () => ({ content: 'ok', preview: 'ok', error: false }),
+    });
+    expect(handle.id).toBe('sub-proc-smoke');
+    expect(handle.kind).toBe('local');
+    handle.dispose();
+  }, 15_000);
+});
+

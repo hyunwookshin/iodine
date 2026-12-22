@@ -1,12 +1,26 @@
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { Response } from 'express';
-import { executeTool } from './fileTools';
-import { isPlanning, planningTool } from './planning';
+import { executeTool, type ToolResult } from './fileTools';
+import { isPlanning, planPath, planningTool } from './planning';
 import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { rootPath } from '../state';
 import { redactSecrets } from './redactSecrets';
+import { SUBAGENT_BLOCKED_TOOLS, type SubagentConfig } from './subagents/types';
+
+export interface AgentLoopOptions {
+  /** When provided, only tool names in this set are exposed to the model and permitted to execute. */
+  allowedTools?: ReadonlySet<string>;
+  /** When true, terminal commands execute directly without interactive user approval prompts. */
+  autoApproveTerminal?: boolean;
+  /** Marks execution as a subagent (blocks UI/planning-mode tools and direct plan.md writes). */
+  isSubagent?: boolean;
+  /** Optional interceptor for orchestration / IPC-routed tools (e.g., fork_subagent, plan progress RPC). */
+  onToolIntercept?: (name: string, input: Record<string, unknown>, toolCallId?: string) => Promise<ToolResult | undefined>;
+  /** Subagent configuration surfaced to the parent agent's system prompt. */
+  subagentConfig?: SubagentConfig;
+}
 
 /**
  * Runs an agent tool and, when `redact` is on, masks secrets in the result
@@ -19,10 +33,36 @@ export async function executeAgentTool(
   abortSignal: { aborted: boolean },
   toolCallId?: string,
   redact: boolean = true,
+  options?: AgentLoopOptions,
 ) {
-  const result = planningTool(rootPath, name, input, plan => {
-    res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
-  }) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId);
+  if (options?.allowedTools && !options.allowedTools.has(name)) {
+    return { content: `Tool "${name}" is not available for this agent.`, preview: 'Tool not permitted', error: true };
+  }
+  if (options?.isSubagent) {
+    if (SUBAGENT_BLOCKED_TOOLS.has(name)) {
+      return { content: `Tool "${name}" is disabled in subagents.`, preview: 'Tool disabled in subagent', error: true };
+    }
+    if (rootPath && typeof input.path === 'string') {
+      const target = path.resolve(rootPath, input.path);
+      if (target === planPath(rootPath)) {
+        return {
+          content: 'Subagents cannot directly read or edit the plan file. Use set_plan_step or append_plan_note instead.',
+          preview: 'Direct plan access blocked in subagent',
+          error: true,
+        };
+      }
+    }
+  }
+
+  let result: ToolResult | undefined;
+  if (options?.onToolIntercept) {
+    result = await options.onToolIntercept(name, input, toolCallId);
+  }
+  if (!result) {
+    result = planningTool(rootPath, name, input, plan => {
+      res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
+    }) ?? await executeAgentToolRaw(name, input, res, abortSignal, toolCallId, options);
+  }
   if (!redact) return result;
   return {
     ...result,
@@ -37,6 +77,7 @@ async function executeAgentToolRaw(
   res: Response,
   abortSignal: { aborted: boolean },
   toolCallId?: string,
+  options?: AgentLoopOptions,
 ) {
   if (name === 'switch_project') {
     const projects: (string | null)[] = res.locals?.recentProjects ?? [];
@@ -130,14 +171,16 @@ async function executeAgentToolRaw(
   }
 
   const id = toolCallId ?? randomUUID();
-  const planning = isPlanning(rootPath);
-  const approved = await requestTerminalApproval({ id, command, reason, longRunning }, res, abortSignal);
-  if (!approved) {
-    return {
-      content: 'The user rejected or did not respond to the terminal command request. Do not run it. Explain what could not be completed or propose a safe alternative.',
-      preview: 'Command rejected by user',
-      error: true,
-    };
+  const planning = options?.isSubagent ? false : isPlanning(rootPath);
+  if (!options?.autoApproveTerminal) {
+    const approved = await requestTerminalApproval({ id, command, reason, longRunning }, res, abortSignal);
+    if (!approved) {
+      return {
+        content: 'The user rejected or did not respond to the terminal command request. Do not run it. Explain what could not be completed or propose a safe alternative.',
+        preview: 'Command rejected by user',
+        error: true,
+      };
+    }
   }
 
   return runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {

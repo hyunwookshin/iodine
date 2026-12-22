@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
-import { executeAgentTool } from './agentTools';
+import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toGeminiParts } from './chatAttachments';
 
@@ -82,9 +82,13 @@ export async function runGeminiAgentLoop(
   customSystemPrompt?: string,
   tutorMode?: boolean,
   redact: boolean = true,
+  options?: AgentLoopOptions,
 ) {
   const apiKey = await loadGeminiKey();
   const ai = new GoogleGenAI({ apiKey });
+  const functionDeclarations = options?.allowedTools
+    ? FUNCTION_DECLARATIONS.filter(fn => options.allowedTools!.has(fn.name))
+    : FUNCTION_DECLARATIONS;
 
   // Build Gemini contents array — 'assistant' → 'model'
   const history: GeminiContent[] = messages.map(m => ({
@@ -102,8 +106,8 @@ export async function runGeminiAgentLoop(
       model,
       contents: history,
       config: {
-        systemInstruction: customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode),
-        tools: [{ functionDeclarations: FUNCTION_DECLARATIONS }],
+        systemInstruction: customSystemPrompt ?? buildSystemPrompt(activeFile, tutorMode, undefined, options?.subagentConfig),
+        tools: [{ functionDeclarations }],
         ...(supportsThinking ? { thinkingConfig: { thinkingBudget: 8000 } } : {}),
       },
     });
@@ -158,7 +162,7 @@ export async function runGeminiAgentLoop(
 
       writeSSE(res, 'tool_call', { id: fc.id, name: fc.name, input: fc.args, approval_id: fc.name === 'run_terminal_command' ? fc.id : undefined });
 
-      const result = await executeAgentTool(fc.name, fc.args, res, abortSignal, fc.id, redact);
+      const result = await executeAgentTool(fc.name, fc.args, res, abortSignal, fc.id, redact, options);
       writeSSE(res, 'tool_result', {
         tool_use_id: fc.id,
         name: fc.name,
