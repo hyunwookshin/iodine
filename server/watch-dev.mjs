@@ -42,7 +42,18 @@ let changeTimer = null;
 let pollTimer = null;
 let pollStart = 0;
 
+// Crash recovery: restart after an unexpected exit, but give up after repeated
+// crashes shortly after startup (e.g. a syntax error) until the next file change.
+const CRASH_RESTART_DELAY_MS = 1000;
+const QUICK_CRASH_WINDOW_MS = 5000;
+const MAX_QUICK_CRASHES = 3;
+let startedAt = 0;
+let quickCrashes = 0;
+let crashTimer = null;
+
 function startServer() {
+  clearTimeout(crashTimer);
+  startedAt = Date.now();
   proc = spawn('tsx', ['src/index.ts'], {
     stdio: 'inherit',
     shell: true,
@@ -51,12 +62,22 @@ function startServer() {
     cwd: __dirname,
     env: { ...process.env },
   });
-  proc.on('exit', () => {
+  proc.on('exit', (code, signal) => {
     proc = null;
     if (pendingRestart) {
       pendingRestart = false;
+      quickCrashes = 0;
       startServer();
+      return;
     }
+    console.log(`\n[watch] server exited unexpectedly (code=${code}, signal=${signal}) — see ~/.iodine/server-crash.log`);
+    quickCrashes = Date.now() - startedAt < QUICK_CRASH_WINDOW_MS ? quickCrashes + 1 : 0;
+    if (quickCrashes >= MAX_QUICK_CRASHES) {
+      console.log('[watch] server keeps crashing on startup — waiting for a file change');
+      quickCrashes = 0;
+      return;
+    }
+    crashTimer = setTimeout(startServer, CRASH_RESTART_DELAY_MS);
   });
 }
 
