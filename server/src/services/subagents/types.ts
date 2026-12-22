@@ -61,7 +61,7 @@ export const FALLBACK_SUBAGENT_MODEL: SubagentModelSpec = {
 
 /** Full catalog of root-level models matching client/src/providers.ts. */
 export const SUBAGENT_MODEL_CATALOG: readonly SubagentModelSpec[] = [
-  { provider: 'anthropic', model: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+  { provider: 'anthropic', model: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
   { provider: 'anthropic', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
   { provider: 'anthropic', model: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
   { provider: 'openai', model: 'gpt-6-luna', label: 'GPT-6 Luna' },

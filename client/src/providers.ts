@@ -20,6 +20,8 @@ export const PROVIDERS: Provider[] = [
     models: [
       { id: 'claude-sonnet-5-5',        label: 'Claude Sonnet 5.5'},
       { id: 'claude-opus-5-5',          label: 'Claude Opus 5.5'},
+      { id: 'claude-sonnet-5-6',        label: 'Claude Sonnet 5.6'},
+      { id: 'claude-opus-5-6',          label: 'Claude Opus 5.6'},
       { id: 'claude-fable-5-2',         label: 'Claude Fable 5.2' },
     ],
     setupTitle: 'Anthropic API key',
