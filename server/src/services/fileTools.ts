@@ -434,4 +434,16 @@ export const TOOL_SCHEMAS = {
       properties: {},
     },
   },
+  web_fetch: {
+    description:
+      'Fetch a known public HTTPS URL (such as documentation, API references, or README pages) and return its readable content (HTML converted to Markdown; plain text and Markdown preserved). ' +
+      'Requires explicit one-time user approval for the full URL (and fresh approval for any redirect) before accessing the network. Only public HTTPS URLs without credentials are allowed.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        url: { type: 'string', description: 'The full public HTTPS URL to fetch (must begin with https://)' },
+      },
+      required: ['url'],
+    },
+  },
 } as const;

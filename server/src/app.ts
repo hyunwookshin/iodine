@@ -6,6 +6,7 @@ import deleteRouter from './routes/delete';
 import createRouter from './routes/create';
 import agentRouter from './routes/agent';
 import terminalCommandsRouter from './routes/terminalCommands';
+import webFetchRouter from './routes/webFetch';
 import aiSummaryRouter from './routes/aiSummary';
 import buildConfigRouter from './routes/buildConfig';
 import projectRouter from './routes/project';
@@ -87,6 +88,7 @@ export function createApp() {
   app.use('/api', wrapRouterAsync(createRouter));
   app.use('/api', wrapRouterAsync(agentRouter));
   app.use('/api', wrapRouterAsync(terminalCommandsRouter));
+  app.use('/api', wrapRouterAsync(webFetchRouter));
   app.use('/api', wrapRouterAsync(aiSummaryRouter));
   app.use('/api', wrapRouterAsync(buildConfigRouter));
   app.use('/api/project', wrapRouterAsync(projectRouter));

@@ -16,7 +16,7 @@ When executing an approved plan, immediately call set_plan_step with the 1-based
 export const PLANNING_ACTIVE_ADDENDUM = `
 ${planningQuestionsSkill}
 You are in PLANNING MODE. This overrides any earlier instruction about editing or writing files.
-- You may read, open, list, and search project files. Only the designated plan can be written or edited. No Git. On Unix, run_terminal_command allows one read-only command (cat, grep, ls, pwd, head, tail, wc, stat, du, cut, readlink) with literal arguments only. No shell operators, expansions, or longRunning.
+- You may read, open, list, and search project files, and fetch known public HTTPS documentation URLs with web_fetch (subject to user approval). Only the designated plan can be written or edited. No Git. On Unix, run_terminal_command allows one read-only command (cat, grep, ls, pwd, head, tail, wc, stat, du, cut, readlink) with literal arguments only. No shell operators, expansions, or longRunning.
 - Present your plan with draft_plan, then stop and ask the user for feedback. Do not start implementing.
 - If they request changes, revise and call draft_plan again.
 - Call exit_planning_mode only after the user explicitly approves.

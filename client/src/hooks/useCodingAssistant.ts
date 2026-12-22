@@ -23,7 +23,7 @@ function normalizeForSave(msgs: UIMessage[]): UIMessage[] {
       isStreaming: false,
       blocks: msg.blocks.map(block => {
         if (block.type === 'tool') return { ...block, pending: false };
-        if (block.type === 'command-approval' && block.status === 'pending') {
+        if ((block.type === 'command-approval' || block.type === 'web-approval') && block.status === 'pending') {
           return { ...block, status: 'rejected' as const };
         }
         // Proactive context lives in memory only, so an ack after reload would be empty.
@@ -300,6 +300,30 @@ export function useCodingAssistant(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id, approved, remember: scope !== undefined, scope }),
+      });
+    } catch {
+      // timeout on server will reject automatically
+    }
+  }, []);
+
+  /** One-time approval for web_fetch requests (strictly separate from terminal approvals). */
+  const sendWebApproval = useCallback(async (id: string, approved: boolean) => {
+    setUiMessages(prev => prev.map(msg => {
+      if (msg.role !== 'assistant') return msg;
+      return {
+        ...msg,
+        blocks: msg.blocks.map(b =>
+          b.type === 'web-approval' && b.id === id
+            ? { ...b, status: (approved ? 'approved' : 'rejected') as 'approved' | 'rejected' }
+            : b
+        ),
+      };
+    }));
+    try {
+      await fetch(`${API_BASE}/api/agent/web-fetch/approval`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, approved }),
       });
     } catch {
       // timeout on server will reject automatically
@@ -799,6 +823,32 @@ export function useCodingAssistant(
             }
             updateAssistant(msg => ({ ...msg, blocks: [...msg.blocks, approvalBlock] }));
             if (approveForChat) void sendApproval(approvalBlock.id, true);
+          } else if (eventName === 'web_approval') {
+            flushNow();
+            // Never auto-approved by terminal approval settings — always requires explicit one-time click.
+            const webApprovalBlock: UIBlock = {
+              type: 'web-approval',
+              id: payload.id as string,
+              url: payload.url as string,
+              status: 'pending',
+            };
+            updateAssistant(msg => ({ ...msg, blocks: [...msg.blocks, webApprovalBlock] }));
+          } else if (eventName === 'web_source') {
+            flushNow();
+            const sourceUrl = payload.url as string;
+            const sourceToolCallId = (payload.toolCallId as string) ?? '';
+            if (sourceUrl) {
+              updateAssistant(msg => {
+                const alreadyExists = msg.blocks.some(
+                  b => b.type === 'web-source' && b.url === sourceUrl && b.toolCallId === sourceToolCallId,
+                );
+                if (alreadyExists) return msg;
+                return {
+                  ...msg,
+                  blocks: [...msg.blocks, { type: 'web-source', url: sourceUrl, toolCallId: sourceToolCallId }],
+                };
+              });
+            }
           } else if (eventName === 'command_output') {
             const { id, data } = payload as { id: string; stream: string; data: string };
             updateAssistant(msg => ({
@@ -1061,6 +1111,7 @@ export function useCodingAssistant(
     stopExecution,
     clearMessages,
     sendApproval,
+    sendWebApproval,
     injectProactiveMessage,
     showPendingProactive,
     markAcknowledged,

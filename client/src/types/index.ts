@@ -44,7 +44,9 @@ export type UIBlock =
   | { type: 'command-approval'; id: string; command: string; reason: string; cwd: string | null;
       longRunning: boolean; status: 'pending' | 'approved' | 'rejected'; output: string;
       /** What a saved rule would cover, or null when this command can never be remembered. */
-      rememberLabel?: string | null; directoryLabel?: string | null; similarLabel?: string | null; similarRuleLabel?: string | null; autoApproved?: boolean; autoApprovalReason?: string | null };
+      rememberLabel?: string | null; directoryLabel?: string | null; similarLabel?: string | null; similarRuleLabel?: string | null; autoApproved?: boolean; autoApprovalReason?: string | null }
+  | { type: 'web-approval'; id: string; url: string; status: 'pending' | 'approved' | 'rejected' }
+  | { type: 'web-source'; url: string; toolCallId: string };
 
 export type AttachmentMimeType =
   | 'image/png'

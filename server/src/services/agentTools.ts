@@ -5,6 +5,7 @@ import { executeTool, type ToolResult } from './fileTools';
 import { isPlanning, planPath, planningTool } from './planning';
 import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
+import { executeWebFetch } from './webFetch';
 import { rootPath } from '../state';
 import { createStreamingRedactor, redactSecrets } from './redactSecrets';
 import {
@@ -163,6 +164,10 @@ async function executeAgentToolRaw(
 
   if (name === 'git_sync') {
     return gitSync(input, res, abortSignal, toolCallId, redact);
+  }
+
+  if (name === 'web_fetch') {
+    return executeWebFetch(input, res, abortSignal, toolCallId);
   }
 
   if (name !== 'run_terminal_command') return executeTool(name, input, toolCallId);

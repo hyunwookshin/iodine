@@ -27,7 +27,7 @@ export function planningCommand(command: unknown) {
   const executable = ['/usr/bin', '/bin'].map(dir => path.join(dir, name)).find(p => fs.existsSync(p));
   if (executable) return { executable, args };
 }
-const readOnly = new Set(['read_file', 'open_file', 'search_files', 'list_directory']);
+const readOnly = new Set(['read_file', 'open_file', 'search_files', 'list_directory', 'web_fetch']);
 const controls = new Set(['enter_planning_mode', 'exit_planning_mode', 'draft_plan', 'set_plan_step', 'append_plan_note']);
 export const isPlanning = (root?: string | null) => !!root && active.has(root);
 

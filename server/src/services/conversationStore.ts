@@ -98,6 +98,15 @@ function isValidUiBlock(value: unknown): boolean {
       && typeof value.output === 'string'
       && value.output.length <= MAX_CONTENT_LENGTH;
   }
+  if (value.type === 'web-approval') {
+    return typeof value.id === 'string'
+      && typeof value.url === 'string'
+      && (value.status === 'pending' || value.status === 'approved' || value.status === 'rejected');
+  }
+  if (value.type === 'web-source') {
+    return typeof value.url === 'string'
+      && typeof value.toolCallId === 'string';
+  }
   return false;
 }
 

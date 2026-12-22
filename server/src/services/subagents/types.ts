@@ -146,6 +146,7 @@ export const SUBAGENT_BLOCKED_TOOLS = new Set<string>([
   'enter_planning_mode',
   'exit_planning_mode',
   'draft_plan',
+  'web_fetch',
 ]);
 
 export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([
