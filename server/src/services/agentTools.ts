@@ -6,6 +6,7 @@ import { isPlanning, planPath, planningTool } from './planning';
 import { gitSync } from './gitTools';
 import { requestTerminalApproval, runTerminalCommand } from './terminalCommands';
 import { executeWebFetch } from './webFetch';
+import { MAX_BLOCKING_SLEEP_SECONDS, blockingSleepSeconds, formatDuration, parseTimerRequest } from './timers';
 import { rootPath } from '../state';
 import { createStreamingRedactor, redactSecrets } from './redactSecrets';
 import {
@@ -107,6 +108,21 @@ async function executeAgentToolRaw(
     return { content, preview: content, error: false };
   }
 
+  if (name === 'set_timer') {
+    const request = parseTimerRequest(input);
+    if ('error' in request) {
+      return { content: request.error, preview: request.error, error: true };
+    }
+    const id = toolCallId ?? randomUUID();
+    res.write(`event: timer_set\ndata: ${JSON.stringify({ id, seconds: request.seconds, note: request.note })}\n\n`);
+    const duration = formatDuration(request.seconds);
+    return {
+      content: `Timer set for ${duration}. End your turn now: briefly tell the user what you are waiting for. When it fires you will receive a message starting with "⏰ Timer fired" and can continue from there. The user can cancel it.`,
+      preview: `Timer set for ${duration}: ${request.note}`,
+      error: false,
+    };
+  }
+
   if (name === 'open_file') {
     let filePath = typeof input.path === 'string' ? input.path.trim() : '';
     if (!filePath) {
@@ -182,6 +198,15 @@ async function executeAgentToolRaw(
       preview: 'command and reason are required',
       error: true,
     };
+  }
+
+  // A long sleep blocks the whole conversation; the root agent should set a timer and end its turn.
+  if (!options?.isSubagent) {
+    const sleepSeconds = blockingSleepSeconds(command);
+    if (sleepSeconds > MAX_BLOCKING_SLEEP_SECONDS) {
+      const content = `Not run: \`sleep\` for ${formatDuration(Math.round(sleepSeconds))} would block the conversation. Call set_timer with the wait in seconds and a note saying what to check, then end your turn; you will be woken up when it fires. Sleeps up to ${MAX_BLOCKING_SLEEP_SECONDS}s are fine.`;
+      return { content, preview: 'Long sleep refused: use set_timer', error: true };
+    }
   }
 
   const id = toolCallId ?? randomUUID();

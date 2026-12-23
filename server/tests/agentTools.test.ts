@@ -294,3 +294,51 @@ describe('secret redaction', () => {
     expect(r.content).toBe(FILE);
   });
 });
+
+describe('wake-up timers instead of blocking sleeps', () => {
+  beforeEach(() => {
+    mocks.runTerminalCommand.mockReset();
+    mocks.requestTerminalApproval.mockReset();
+  });
+
+  it('announces a timer to the client and tells the agent to end its turn', async () => {
+    const { res, writes } = makeRes();
+    const r = await executeAgentTool('set_timer', { seconds: '300', note: ' Check the deploy ' }, res, live(), 'toolu_t1');
+    expect(r.error).toBe(false);
+    expect(r.content).toMatch(/Timer set for 5m\. End your turn now/);
+    expect(parseEvent(writes[0])).toEqual({ event: 'timer_set', data: { id: 'toolu_t1', seconds: 300, note: 'Check the deploy' } });
+  });
+
+  it('rejects bad timer arguments without announcing anything', async () => {
+    for (const input of [{ seconds: 2, note: 'x' }, { seconds: 999999, note: 'x' }, { seconds: 60, note: '  ' }, { note: 'x' }]) {
+      const { res } = makeRes();
+      const r = await executeAgentTool('set_timer', input, res, live(), 'toolu_bad');
+      expect(r.error).toBe(true);
+      expect(res.write).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses a long sleep from the root agent without running it, but allows short ones', async () => {
+    mocks.runTerminalCommand.mockResolvedValue({ content: 'ok', preview: 'ok', error: false });
+    const opts = { autoApproveTerminal: true };
+    const { res } = makeRes();
+    const blocked = await executeAgentTool('run_terminal_command', { command: 'sleep 300 && curl -s https://example.com', reason: 'wait for deploy' }, res, live(), 'c1', true, opts);
+    expect(blocked.error).toBe(true);
+    expect(blocked.content).toMatch(/would block the conversation\. Call set_timer/);
+    expect(mocks.runTerminalCommand).not.toHaveBeenCalled();
+
+    const short = await executeAgentTool('run_terminal_command', { command: 'sleep 3 && curl -s localhost:3000', reason: 'server start' }, res, live(), 'c2', true, opts);
+    expect(short.error).toBe(false);
+    expect(mocks.runTerminalCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves subagents free to sleep, and does not give them set_timer', async () => {
+    mocks.runTerminalCommand.mockResolvedValue({ content: 'ok', preview: 'ok', error: false });
+    const opts = { autoApproveTerminal: true, isSubagent: true };
+    const { res } = makeRes();
+    const slept = await executeAgentTool('run_terminal_command', { command: 'sleep 60', reason: 'wait' }, res, live(), 'c3', true, opts);
+    expect(slept.error).toBe(false);
+    const timer = await executeAgentTool('set_timer', { seconds: 60, note: 'x' }, res, live(), 'c4', true, opts);
+    expect(timer.content).toMatch(/disabled in subagents/);
+  });
+});

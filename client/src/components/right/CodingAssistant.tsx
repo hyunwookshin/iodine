@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef, KeyboardEvent } from 'react';
 import { diffRows } from '../../utils/editDiff';
 import { useViewScrollMemory } from '../../hooks/useViewScrollMemory';
+import { formatCountdown, formatTimerDuration, useConversationTimers } from '../../hooks/useConversationTimers';
 import ReactMarkdown from 'react-markdown';
 import { parseQuestions, PlanningQuestions } from './PlanningQuestions';
 import remarkGfm from 'remark-gfm';
@@ -518,6 +519,16 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     if (added.length > 0) setAttachments(prev => [...prev, ...added]);
   };
   const queueing = isLoading || queue.items.length > 0;
+  // Wake-up timers from the agent's set_timer tool fire as a message into their own conversation.
+  const { timers: activeTimers, now: timerNow, cancelTimer } = useConversationTimers({
+    activeConversationId,
+    workspacePath,
+    paused: !!meetingActive,
+    onFire: timer => {
+      enqueueMessage(`⏰ Timer fired (${formatTimerDuration(timer.seconds)}): ${timer.note}`, activeFilePath, null, undefined, isTutorMode);
+    },
+  });
+
   const handleSend = () => {
     const text = input.trim();
     if ((!text && !attachments.length) || conversationsLoading || meetingActive) return;
@@ -1075,6 +1086,31 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         </div>
       ) : (
       <div style={{ borderTop: '1px solid var(--color-border)', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+        {activeTimers.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {activeTimers.map(timer => (
+              <span
+                key={timer.id}
+                data-testid={`timer-chip-${timer.id}`}
+                title={`Fires at ${new Date(timer.firesAt).toLocaleTimeString()}: ${timer.note}`}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 4px 2px 8px', fontSize: 11, color: 'var(--color-text-secondary)' }}
+              >
+                <span aria-hidden="true">⏰</span>
+                <span style={{ fontFamily: 'var(--font-mono, monospace)', color: 'var(--color-text-primary)' }}>{formatCountdown(timer.firesAt - timerNow)}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{timer.note}</span>
+                <button
+                  type="button"
+                  onClick={() => cancelTimer(timer.id)}
+                  title="Cancel timer"
+                  aria-label="Cancel timer"
+                  style={{ border: 'none', background: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 11, padding: '0 4px', flexShrink: 0 }}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         {activeSystemNode && onOpenNode && <button onClick={() => onOpenNode(activeSystemNode)} title="Navigate to this node in System View" style={{ alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 5, background: 'transparent', border: '1px solid var(--color-accent, #0e639c)', borderRadius: 999, padding: '2px 8px', fontSize: 11, color: 'var(--color-accent, #0e639c)', cursor: 'pointer', flexShrink: 0 }}>◎ {activeSystemNode}</button>}
         {commitDiffContext && <div style={{ display: 'flex', alignItems: 'center', gap: 3, background: 'rgba(78,201,176,0.08)', border: '1px solid rgba(78,201,176,0.3)', borderRadius: 999, padding: '2px 6px 2px 7px', fontSize: 11, color: '#4ec9b0', alignSelf: 'flex-start', maxWidth: '100%' }}><span style={{ fontSize: 10, flexShrink: 0 }}>⎇</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>commit {commitDiffContext.shortHash}</span><button onClick={onClearCommitDiffContext} title="Remove diff context" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4ec9b0', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button></div>}
         {contextNodes.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>{contextNodes.map(node => <div key={node.path} style={{ display: 'flex', alignItems: 'center', gap: 3, background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 6px 2px 7px', fontSize: 11, color: 'var(--color-text-secondary)', maxWidth: '100%' }}><span style={{ fontSize: 10, flexShrink: 0 }}>{node.type === 'directory' ? '📁' : '📄'}</span><span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{node.name}</span><button onClick={() => onRemoveContextNode(node.path)} title="Remove from context" style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1, padding: '0 1px', flexShrink: 0 }}>×</button></div>)}</div>}

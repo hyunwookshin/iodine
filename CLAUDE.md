@@ -347,6 +347,19 @@ The coding assistant can delegate subtasks to isolated child subagents via `fork
 
 The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
 
+#### Wake-up Timers
+
+The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `⏰ Timer fired (<duration>): <note>` message.
+
+| File | Role |
+|------|------|
+| `server/src/services/timers.ts` | `parseTimerRequest` (5 s to 24 h, note required) and `blockingSleepSeconds`, which finds standalone `sleep N` segments, including `do sleep N` in polling loops. |
+| `server/src/services/agentTools.ts` | `set_timer` emits a `timer_set` SSE event. Root-agent `run_terminal_command` with a `sleep` over 10 s is refused with a pointer to `set_timer`. Subagents can still sleep but cannot set timers (`SUBAGENT_BLOCKED_TOOLS`), since their turn can't outlive the parent's. |
+| `client/src/hooks/useConversationTimers.ts` | Stores timers per conversation and workspace (localStorage `iodine-timers`, survives reloads), counts down, and fires only while its conversation is active and no live meeting is running. Timers for other chats wait until that chat is reopened. |
+| `client/src/components/right/CodingAssistant.tsx` | Countdown chips with ✕ cancel above the composer. A fired timer is sent through `enqueueMessage`, so it waits for a running turn to finish. |
+
+The server only validates and announces timers. The client owns them, because the client starts turns.
+
 #### Agent File Editing Tools
 
 The coding assistant has two tools for writing files, each suited to a different use case:

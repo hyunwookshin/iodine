@@ -324,6 +324,8 @@ export const SUBAGENT_BLOCKED_TOOLS = new Set<string>([
   'exit_planning_mode',
   'draft_plan',
   'web_fetch',
+  // Only the root agent can end its turn and be woken up later.
+  'set_timer',
 ]);
 
 export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([

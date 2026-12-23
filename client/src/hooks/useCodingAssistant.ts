@@ -7,6 +7,7 @@ import { fetchOverallDiff } from '../api/files';
 import { saveConversation, clearConversations, type ConversationRecord } from '../api/conversations';
 import { createEventContextQueue, formatEventContext, type EventContext } from '../utils/eventContextQueue';
 import { redactSecrets } from '../utils/redactSecrets';
+import { TIMER_SET_EVENT, type TimerSetDetail } from './useConversationTimers';
 
 function uid() {
   return typeof crypto.randomUUID === 'function'
@@ -776,6 +777,17 @@ export function useCodingAssistant(
             const endCol = payload.endCol as number | undefined;
             if (filePath) {
               onNavigateToLineRef.current?.(filePath, line, endLine, startCol, endCol);
+            }
+          } else if (eventName === 'timer_set') {
+            if (typeof payload.id === 'string' && typeof payload.seconds === 'number' && typeof payload.note === 'string') {
+              const detail: TimerSetDetail = {
+                id: payload.id,
+                seconds: payload.seconds,
+                note: payload.note,
+                conversationId: sendConversationId,
+                workspacePath: sendWorkspacePath,
+              };
+              window.dispatchEvent(new CustomEvent(TIMER_SET_EVENT, { detail }));
             }
           } else if (eventName === 'plan_updated') {
             window.dispatchEvent(new CustomEvent('iodine:plan', { detail: payload }));
