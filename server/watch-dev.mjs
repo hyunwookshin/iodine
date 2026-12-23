@@ -96,9 +96,11 @@ function doRestart() {
   }
   pendingRestart = true;
   if (proc) {
-    killTree(proc, 'SIGTERM');
-    // Force-kill if the process doesn't exit cleanly within 5 s.
-    setTimeout(() => { if (proc) killTree(proc, 'SIGKILL'); }, 5000);
+    const stopping = proc;
+    killTree(stopping, 'SIGTERM');
+    // Force-kill if the process doesn't exit cleanly within 5 s. Only target the
+    // process being stopped: by then `proc` is usually the replacement server.
+    setTimeout(() => { if (proc === stopping) killTree(stopping, 'SIGKILL'); }, 5000);
   } else {
     startServer();
   }
