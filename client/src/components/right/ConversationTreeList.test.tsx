@@ -84,7 +84,7 @@ describe('ConversationTreeList', () => {
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'root-2' }));
   });
 
-  it('expands grandchildren recursively, shifts scope, hides chevron on grandchildren, and renders ancestry bar', () => {
+  it('expands grandchildren recursively, shifts scope, hides chevron on grandchildren, and keeps rows in place', () => {
     const { container } = render(
       <ConversationTreeList
         conversations={sampleTree}
@@ -111,10 +111,8 @@ describe('ConversationTreeList', () => {
     expect(container.querySelector('[data-conversation-id="child-2"]')?.getAttribute('data-dimmed')).toBe('true');
     expect(container.querySelector('[data-conversation-id="root-2"]')?.getAttribute('data-dimmed')).toBe('true');
 
-    // Ancestry bar shows grandparent -> parent -> subagent count
-    const ancestry = screen.getByLabelText('Conversation ancestry');
-    expect(ancestry.textContent).toContain('Refactor auth flow');
-    expect(ancestry.textContent).toContain('Audit token helper');
+    // No header row is inserted above the list, so the chevron just clicked stays under the cursor
+    expect(screen.queryByLabelText('Conversation ancestry')).toBeNull();
   });
 
   it('marks Claude Code subagents in orange, shows clear error badges on failure, and opens GET ID without selecting the row', () => {

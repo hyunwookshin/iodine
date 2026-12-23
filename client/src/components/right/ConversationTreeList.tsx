@@ -57,7 +57,7 @@ export function isClaudeCodeConversation(conv: Pick<ConversationRecord, 'runtime
 }
 
 /**
- * Displays the ancestry trail: "∨ grandparent  ∨ parent  • child"
+ * Displays the ancestry trail: "⌄ grandparent  ⌄ parent  • child" (chevrons are CaretIcon)
  * Ancestors are clickable to navigate back up the hierarchy.
  */
 export function AncestryBreadcrumb({
@@ -144,7 +144,7 @@ export function AncestryBreadcrumb({
             onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-bg-hover)'; e.currentTarget.style.color = 'var(--color-text-primary)'; }}
             onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--color-text-secondary)'; }}
           >
-            <span aria-hidden="true" style={{ fontSize: 10 }}>∨</span>
+            <CaretIcon expanded />
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
           </button>
         );
@@ -159,6 +159,21 @@ export function AncestryBreadcrumb({
   );
 }
 
+/** Same stroked chevron as the file explorer; rotates instead of swapping glyphs so the toggle animates. */
+function CaretIcon({ expanded }: { expanded: boolean }) {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      style={{ flexShrink: 0, transform: expanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s ease' }}
+    >
+      <path d="M4.5 2L8.5 6L4.5 10" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 interface ConversationTreeListProps {
   conversations: ConversationRecord[];
   activeConversationId?: string | null;
@@ -170,11 +185,12 @@ interface ConversationTreeListProps {
 
 /**
  * Renders root conversations folded by default.
- * - Clicking ONLY the chevron (`>` / `∨`) expands or collapses immediate children recursively.
+ * - Clicking ONLY the chevron expands or collapses immediate children recursively.
  * - Chats without children (including grandchildren) do not show a chevron.
  * - Expanded children are rendered flat (NOT indented).
  * - When a parent is expanded, everything outside `(focusedParent + immediateChildren)` is grayed out
- *   yet remains fully clickable/accessible, and an ancestry strip (`∨ grandparent ∨ parent`) is shown.
+ *   yet remains fully clickable/accessible. No header row is inserted above the list, so rows
+ *   (and the chevron just clicked) never shift under the cursor when toggling.
  */
 export function ConversationTreeList({
   conversations,
@@ -240,26 +256,8 @@ export function ConversationTreeList({
     return rows;
   }, [roots, expandedIds, childrenByParent]);
 
-  const focusedAncestry = useMemo(
-    () => (effectiveFocusId ? getConversationAncestry(effectiveFocusId, byId) : []),
-    [effectiveFocusId, byId],
-  );
-
-  const focusedChildrenCount = effectiveFocusId ? (childrenByParent.get(effectiveFocusId)?.length ?? 0) : 0;
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-      {effectiveFocusId && focusedAncestry.length > 0 && (
-        <AncestryBreadcrumb
-          chain={focusedAncestry}
-          formatDate={formatDate}
-          onSelect={ancestor => {
-            setExpandedIds(prev => new Set(prev).add(ancestor.id));
-            setFocusedScopeParentId(ancestor.id);
-          }}
-          suffix={`${focusedChildrenCount} subagent${focusedChildrenCount === 1 ? '' : 's'}`}
-        />
-      )}
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {visibleRows.map(conv => {
           const children = childrenByParent.get(conv.id) ?? [];
@@ -323,6 +321,9 @@ export function ConversationTreeList({
                   }}
                   style={{
                     width: 26,
+                    height: 26,
+                    alignSelf: 'center',
+                    borderRadius: '50%',
                     flexShrink: 0,
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -337,7 +338,7 @@ export function ConversationTreeList({
                   onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
                   onMouseLeave={e => (e.currentTarget.style.background = 'none')}
                 >
-                  {isExpanded ? '∨' : '>'}
+                  <CaretIcon expanded={isExpanded} />
                 </button>
               )}
               <button
