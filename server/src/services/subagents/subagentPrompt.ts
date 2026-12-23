@@ -271,6 +271,7 @@ Strict operating rules:
 - You CANNOT enter or modify planning mode and CANNOT open files in the user's editor (\`open_file\`, \`invoke_summary\`, \`switch_project\`, \`git_commit_compose\`, \`enter_planning_mode\`, \`exit_planning_mode\`, \`draft_plan\` are disabled).
 - ${planProgressRule}
 - Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files (when editing is permitted). Never use placeholder comments like "// rest of file unchanged".
+- If a \`read_file\`, \`edit_file\`, or \`write_file\` call is blocked because another active agent modified that file mid-turn, review the reported agent's instruction carefully — either avoid colliding or retry with \`acknowledge_modified_by\` set to the exact last-modifying agent name reported in the error.
 - Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}${roleSection}`;
 }
 

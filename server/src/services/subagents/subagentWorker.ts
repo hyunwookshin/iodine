@@ -66,6 +66,9 @@ export const RPC_TOOLS = new Set<string>([
   'check_cli_quota',
   'set_plan_step',
   'append_plan_note',
+  'read_file',
+  'write_file',
+  'edit_file',
 ]);
 
 const TOOL_HISTORY_OPEN = '<tool_history>';

@@ -20,12 +20,13 @@ import { architectureGraphInitMessage, architectureGraphSystemPrompt } from '../
 import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
-import { planningTool } from '../services/planning';
+import { isPlanning, planningTool } from '../services/planning';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 import { TOOL_SCHEMAS } from '../services/fileTools';
 import type { AgentLoopOptions } from '../services/agentTools';
 import { SubagentManager } from '../services/subagents/subagentManager';
+import { FILE_CONFLICT_GUARDED_TOOLS, type GuardedFileToolName } from '../services/subagents/fileConflictGuard';
 import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
@@ -217,39 +218,47 @@ router.post('/agent/chat', async (req, res) => {
   // mid-turn and kill the SSE stream.
   acquireLock();
 
+  const latestUserInstruction = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
+  subagentManager?.beginRootTurn(latestUserInstruction);
+
   const loopOptions: AgentLoopOptions = {
     subagentConfig,
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
     onToolIntercept: async (name, input, toolCallId) => {
-      if (!SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return undefined;
-      if (!subagentManager) {
-        return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };
-      }
-      return subagentManager.executeToolForAgent(rootConversationId, 0, name, input, toolCallId);
-    },
-  };
+        if (SUBAGENT_ORCHESTRATION_TOOLS.has(name)) {
+          if (!subagentManager) {
+            return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };
+          }
+          return subagentManager.executeToolForAgent(rootConversationId, 0, name, input, toolCallId);
+        }
+        if (FILE_CONFLICT_GUARDED_TOOLS.has(name) && subagentManager && rootPath && !isPlanning(rootPath)) {
+          return subagentManager.executeFileToolForAgent(rootConversationId, name as GuardedFileToolName, input, toolCallId);
+        }
+        return undefined;
+      },
+    };
 
-  try {
-    if (selectedProvider === 'openai') {
-      await runOpenAIAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
-    } else if (selectedProvider === 'google') {
-      await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
-    } else {
-      const history: Anthropic.MessageParam[] = messages.map(toAnthropicMessage);
-      await runAgentLoop(history, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
-    }
+    try {
+      if(selectedProvider === 'openai') {
+  await runOpenAIAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
+} else if (selectedProvider === 'google') {
+  await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
+} else {
+  const history: Anthropic.MessageParam[] = messages.map(toAnthropicMessage);
+  await runAgentLoop(history, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
+}
   } catch (err: unknown) {
-    if (!abortSignal.aborted) {
-      const msg = err instanceof Error ? err.message : 'Internal error';
-      res.write(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`);
-    }
-  } finally {
-    clearInterval(heartbeat);
-    subagentManager?.dispose();
-    releaseLock();
-    if (!abortSignal.aborted) res.end();
+  if (!abortSignal.aborted) {
+    const msg = err instanceof Error ? err.message : 'Internal error';
+    res.write(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`);
   }
+} finally {
+  clearInterval(heartbeat);
+  subagentManager?.dispose();
+  releaseLock();
+  if (!abortSignal.aborted) res.end();
+}
 });
 
 // ── System graph generation (agentic — reads the actual workspace) ────────────
@@ -267,7 +276,7 @@ router.post('/system-graph/generate', async (req, res) => {
   }
 
   const selectedProvider = providerId || 'anthropic';
-  const selectedModel    = model      || lowestRankedModel(selectedProvider);
+  const selectedModel = model || lowestRankedModel(selectedProvider);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

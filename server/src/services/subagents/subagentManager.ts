@@ -11,7 +11,13 @@ import {
   saveConversationRecord,
 } from '../conversationStore';
 import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
-import type { ToolResult } from '../fileTools';
+import { executeTool, type ToolResult } from '../fileTools';
+import {
+  FILE_CONFLICT_GUARDED_TOOLS,
+  FileConflictGuard,
+  canonicalizeWorkspaceFilePath,
+  type GuardedFileToolName,
+} from './fileConflictGuard';
 import { syncClaudeCodeSessionRecord } from './claudeCode';
 import { syncAntigravitySessionRecord } from './antigravity';
 import {
@@ -152,10 +158,33 @@ export function isSubagentActivelyRunning(workspacePath: string, subagentId: str
   return false;
 }
 
+const EXTERNAL_CLI_WRITE_TOOL_NAMES = new Set<string>([
+  'write_file',
+  'edit_file',
+  'Edit',
+  'Write',
+  'MultiEdit',
+  'NotebookEdit',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'write_to_file',
+]);
+
+function extractExternalCliFilePath(input: unknown): string | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const obj = input as Record<string, unknown>;
+  for (const key of ['file_path', 'path', 'Path', 'TargetFile', 'target_file', 'notebook_path']) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return null;
+}
+
 export class SubagentManager {
   private readonly sessions = new Map<string, ManagedSubagent>();
   private readonly deletedIds = new Set<string>();
   private readonly registry: SubagentRuntimeRegistry;
+  private readonly fileConflictGuard = new FileConflictGuard();
   private disposed = false;
   private suppressAllPersistence = false;
 
@@ -167,6 +196,41 @@ export class SubagentManager {
     this.registry = options.registry ?? defaultSubagentRuntimeRegistry;
     activeManagers.add(this);
     this.hydrateExistingDescendants();
+  }
+
+  private agentDisplayName(record: ConversationRecord): string {
+    return `${record.summary ?? 'Subagent'} (${shortId(record.id)})`;
+  }
+
+  /** Marks the root/parent agent as actively executing a turn for concurrent file coordination. */
+  beginRootTurn(instruction: string): void {
+    this.fileConflictGuard.beginAgentTurn({
+      agentId: this.options.rootConversationId,
+      agentName: 'Parent agent',
+      instruction,
+      isSubagent: false,
+    });
+  }
+
+  /** Clears the root/parent agent's ephemeral file modification markers once its turn completes. */
+  endRootTurn(): void {
+    this.fileConflictGuard.endAgentTurn(this.options.rootConversationId);
+  }
+
+  /** Executes a read_file / write_file / edit_file tool guarded by ephemeral concurrent-edit markers. */
+  async executeFileToolForAgent(
+    callerId: string,
+    toolName: GuardedFileToolName,
+    input: Record<string, unknown>,
+    toolCallId?: string,
+  ): Promise<ToolResult> {
+    return this.fileConflictGuard.runGuardedFileTool({
+      workspacePath: this.options.workspacePath,
+      callerId,
+      toolName,
+      input,
+      execute: () => executeTool(toolName, input, toolCallId, this.options.workspacePath),
+    });
   }
 
   /** Reloads previously persisted subagents of this root conversation so multi-turn follow-ups and resurrection work. */
@@ -381,6 +445,16 @@ export class SubagentManager {
 
       handle.onEvent(evt => {
         if (this.isDeleted(session.record.id)) return;
+        if (evt.type === 'tool_call' && (runtimeKind === 'claude-code' || runtimeKind === 'antigravity')) {
+          const toolName = typeof evt.data.name === 'string' ? evt.data.name : '';
+          if (EXTERNAL_CLI_WRITE_TOOL_NAMES.has(toolName)) {
+            const rawPath = extractExternalCliFilePath(evt.data.input);
+            if (rawPath && this.options.workspacePath) {
+              const absPath = canonicalizeWorkspaceFilePath(this.options.workspacePath, rawPath);
+              this.fileConflictGuard.recordModification(absPath, session.record.id, toolName);
+            }
+          }
+        }
         if (evt.type === 'state_snapshot') {
           let sessionIdUpdated = false;
           if (Array.isArray(evt.data.history)) {
@@ -449,6 +523,9 @@ export class SubagentManager {
     if (toolName === 'set_plan_step' || toolName === 'append_plan_note') {
       return this.handleSignedTaskUpdate(caller, toolName, input);
     }
+    if (FILE_CONFLICT_GUARDED_TOOLS.has(toolName)) {
+      return this.executeFileToolForAgent(callerId, toolName as GuardedFileToolName, input, toolCallId);
+    }
 
     return { content: `Unsupported subagent RPC tool: ${toolName}`, preview: 'Unsupported RPC', error: true };
   }
@@ -516,6 +593,9 @@ export class SubagentManager {
     }
     if (toolName === 'check_cli_quota') {
       return this.checkCliQuota(input);
+    }
+    if (FILE_CONFLICT_GUARDED_TOOLS.has(toolName)) {
+      return this.executeFileToolForAgent(callerId, toolName as GuardedFileToolName, input, toolCallId);
     }
     return { content: `Unknown subagent tool: ${toolName}`, preview: 'Unknown tool', error: true };
   }
@@ -829,6 +909,12 @@ export class SubagentManager {
     message: string,
   ): Promise<SubagentTurnResult> {
     session.record.status = 'running';
+    this.fileConflictGuard.beginAgentTurn({
+      agentId: session.record.id,
+      agentName: this.agentDisplayName(session.record),
+      instruction: message,
+      isSubagent: true,
+    });
     this.persist(session, true);
 
     const promise = handle.sendTurn(message).then(result => {
@@ -846,14 +932,20 @@ export class SubagentManager {
         ? (result.error.toLowerCase().includes('abort') ? 'aborted' : 'error')
         : 'completed';
       session.record.status = status;
-      if (session.activeTurn === promise) session.activeTurn = null;
+      if (session.activeTurn === promise) {
+        session.activeTurn = null;
+        this.fileConflictGuard.endAgentTurn(session.record.id);
+      }
       this.persist(session, false);
       return result;
     }).catch(err => {
       const errMsg = err instanceof Error ? err.message : String(err);
       session.lastError = errMsg;
       session.record.status = 'error';
-      if (session.activeTurn === promise) session.activeTurn = null;
+      if (session.activeTurn === promise) {
+        session.activeTurn = null;
+        this.fileConflictGuard.endAgentTurn(session.record.id);
+      }
       this.persist(session, false);
       return {
         text: '',
@@ -1088,6 +1180,7 @@ export class SubagentManager {
 
     for (const id of toCancel) {
       this.deletedIds.add(id);
+      this.fileConflictGuard.endAgentTurn(id);
       const session = this.sessions.get(id);
       if (session) {
         stopSessionHandle(session);
@@ -1111,6 +1204,7 @@ export class SubagentManager {
    */
   abortForPlanningMode() {
     for (const session of this.sessions.values()) {
+      this.fileConflictGuard.endAgentTurn(session.record.id);
       if (session.handle) {
         try { session.handle.abort(); } catch { /* ignore */ }
         try { session.handle.dispose(); } catch { /* ignore */ }
@@ -1122,7 +1216,7 @@ export class SubagentManager {
         void pending.then(h => {
           try { h.abort(); } catch { /* ignore */ }
           try { h.dispose(); } catch { /* ignore */ }
-        }).catch(() => {});
+        }).catch(() => { });
       }
       session.activeTurn = null;
       if (session.record.status === 'running') {
@@ -1134,11 +1228,12 @@ export class SubagentManager {
 
   abortAll() {
     for (const session of this.sessions.values()) {
+      this.fileConflictGuard.endAgentTurn(session.record.id);
       session.handle?.abort();
       if (session.pendingHandle) {
         void session.pendingHandle.then(h => {
           try { h.abort(); } catch { /* ignore */ }
-        }).catch(() => {});
+        }).catch(() => { });
       }
       if (session.record.status === 'running') {
         session.record.status = 'aborted';
@@ -1151,6 +1246,7 @@ export class SubagentManager {
     if (this.disposed) return;
     this.disposed = true;
     activeManagers.delete(this);
+    this.fileConflictGuard.clearAll();
     for (const session of this.sessions.values()) {
       if (session.handle) {
         try { session.handle.abort(); } catch { /* ignore */ }
@@ -1163,7 +1259,7 @@ export class SubagentManager {
         void pending.then(h => {
           try { h.abort(); } catch { /* ignore */ }
           try { h.dispose(); } catch { /* ignore */ }
-        }).catch(() => {});
+        }).catch(() => { });
       }
       if (session.record.status === 'running') {
         session.record.status = 'aborted';
