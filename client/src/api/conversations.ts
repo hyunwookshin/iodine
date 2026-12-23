@@ -2,7 +2,7 @@ import type { UIMessage, HistoryMessage } from '../types';
 
 const API_BASE = import.meta.env.DEV ? 'http://localhost:3001' : '';
 
-export type SubagentRuntimeKind = 'local' | 'ssh' | 'docker';
+export type SubagentRuntimeKind = 'local' | 'claude-code' | 'ssh' | 'docker';
 export type SubagentStatus = 'running' | 'idle' | 'completed' | 'error' | 'aborted';
 
 export interface SubagentForkContext {
@@ -36,16 +36,22 @@ export interface ConversationRecord {
   status?: SubagentStatus;
   forkContext?: SubagentForkContext;
   taskUpdates?: SubagentTaskUpdate[];
+  /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
+  claudeSessionId?: string;
+  /** Last synced mtime (ms) of the external Claude Code JSONL transcript. */
+  claudeSyncedAt?: number;
 }
 
-export async function fetchConversations(workspacePath: string): Promise<ConversationRecord[]> {
-  const res = await fetch(`${API_BASE}/api/conversations?workspacePath=${encodeURIComponent(workspacePath)}`);
+export async function fetchConversations(workspacePath: string, redactSecrets = true): Promise<ConversationRecord[]> {
+  const params = new URLSearchParams({ workspacePath, redactSecrets: String(redactSecrets) });
+  const res = await fetch(`${API_BASE}/api/conversations?${params.toString()}`);
   if (!res.ok) throw new Error(`Failed to load conversations (HTTP ${res.status})`);
   return res.json();
 }
 
-export async function fetchConversationById(workspacePath: string, id: string): Promise<ConversationRecord> {
-  const res = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(id)}?workspacePath=${encodeURIComponent(workspacePath)}`);
+export async function fetchConversationById(workspacePath: string, id: string, redactSecrets = true): Promise<ConversationRecord> {
+  const params = new URLSearchParams({ workspacePath, redactSecrets: String(redactSecrets) });
+  const res = await fetch(`${API_BASE}/api/conversations/${encodeURIComponent(id)}?${params.toString()}`);
   if (!res.ok) throw new Error(`Failed to load conversation (HTTP ${res.status})`);
   return res.json();
 }

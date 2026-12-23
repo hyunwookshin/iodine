@@ -6,7 +6,8 @@ import remarkGfm from 'remark-gfm';
 import { useCodingAssistant } from '../../hooks/useCodingAssistant';
 import { openWorkspace, fetchOverallDiff } from '../../api/files';
 import { fetchConversations, fetchConversationById, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
-import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, getConversationAncestry } from './ConversationTreeList';
+import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, getConversationAncestry, isClaudeCodeConversation } from './ConversationTreeList';
+import { ClaudeSessionIdDialog } from './ClaudeSessionIdDialog';
 import { WebApprovalBlock, WebSourceBlock } from './WebFetchBlocks';
 import { UIMessage, UIBlock, ChatAttachment, AttachmentMimeType } from '../../types';
 import { PROVIDERS } from '../../providers';
@@ -79,7 +80,7 @@ function extractSubagentId(block: UIBlock & { type: 'tool' }): string | null {
   return null;
 }
 
-function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted, onOpenSubagent }: { block: UIBlock & { type: 'tool' }; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void }) {
+function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted, onOpenSubagent, isClaudeCodeSubagent }: { block: UIBlock & { type: 'tool' }; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void; isClaudeCodeSubagent?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const inputStr = JSON.stringify(block.input, null, 2);
   const editInput = block.name === 'edit_file' && block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : null;
@@ -91,13 +92,22 @@ function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted, onOpenS
   const canRevert = !!onReverted && !block.pending && !block.error && (block.name === 'write_file' || block.name === 'edit_file');
   const subagentId = extractSubagentId(block);
   const subagentLabel = (block.name === 'fork_subagent' && typeof block.input?.summary === 'string') ? block.input.summary : null;
+  const isClaudeCode = Boolean(
+    isClaudeCodeSubagent
+    || (block.name === 'fork_subagent' && (block.input?.model === 'claude-code' || block.input?.runtime === 'claude-code')),
+  );
   return (
-    <div style={{ background: 'var(--color-bg-subtle)', border: '1px solid var(--color-border)', borderRadius: 6, marginBottom: 6, overflow: 'hidden' }}>
+    <div style={{ background: 'var(--color-bg-subtle)', border: isClaudeCode ? '1px solid var(--color-claude-code-border)' : '1px solid var(--color-border)', borderLeft: isClaudeCode ? '3px solid var(--color-claude-code)' : undefined, borderRadius: 6, marginBottom: 6, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <button onClick={() => setExpanded(e => !e)} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 12px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 11, textAlign: 'left' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-            <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: block.pending ? '#e7c54720' : block.error ? '#f4877120' : '#4ec9b020', color: block.pending ? '#e7c547' : block.error ? '#f48771' : '#4ec9b0', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{block.pending ? '…' : block.error ? '✕' : '✓'}</span>
+            <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: block.pending ? '#e7c54720' : block.error ? '#f4877120' : isClaudeCode ? 'var(--color-claude-code-bg)' : '#4ec9b020', color: block.pending ? '#e7c547' : block.error ? '#f48771' : isClaudeCode ? 'var(--color-claude-code)' : '#4ec9b0', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{block.pending ? '…' : block.error ? '✕' : '✓'}</span>
             <span style={{ fontFamily: 'monospace', fontWeight: 600, flexShrink: 0 }}>{block.name}</span>
+            {isClaudeCode && (
+              <span style={{ padding: '0px 5px', borderRadius: 999, fontSize: 9, fontWeight: 700, background: 'var(--color-claude-code-bg)', border: '1px solid var(--color-claude-code-border)', color: 'var(--color-claude-code)', flexShrink: 0 }}>
+                Claude Code
+              </span>
+            )}
             {subagentLabel && <span style={labelStyle}>· {subagentLabel}</span>}
             {!subagentLabel && pathLabel && (openTarget
               ? <FilePathLink path={openTarget} style={{ ...labelStyle, fontFamily: 'inherit' }} onOpen={() => onNavigateToLine!(resolveFromRoot(openTarget, workspacePath!), lineArgument(block.input) ?? 1)}>· {pathLabel}</FilePathLink>
@@ -111,7 +121,18 @@ function ToolBlock({ block, workspacePath, onNavigateToLine, onReverted, onOpenS
             type="button"
             onClick={e => { e.stopPropagation(); onOpenSubagent(subagentId); }}
             title="Inspect subagent conversation (read-only)"
-            style={{ marginRight: 8, padding: '2px 8px', fontSize: 10, fontWeight: 600, background: 'rgba(78,201,176,0.12)', border: '1px solid rgba(78,201,176,0.4)', borderRadius: 999, color: '#4ec9b0', cursor: 'pointer', flexShrink: 0 }}
+            style={{
+              marginRight: 8,
+              padding: '2px 8px',
+              fontSize: 10,
+              fontWeight: 600,
+              background: isClaudeCode ? 'var(--color-claude-code-bg)' : 'rgba(78,201,176,0.12)',
+              border: isClaudeCode ? '1px solid var(--color-claude-code-border)' : '1px solid rgba(78,201,176,0.4)',
+              borderRadius: 999,
+              color: isClaudeCode ? 'var(--color-claude-code)' : '#4ec9b0',
+              cursor: 'pointer',
+              flexShrink: 0,
+            }}
           >
             View →
           </button>
@@ -298,7 +319,7 @@ function SpeakingWave() {
   );
 }
 
-function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled, readOnly, onOpenSubagent }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; sendWebApproval: (id: string, approved: boolean) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; readOnly?: boolean; onOpenSubagent?: (subagentId: string) => void }) {
+function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled, readOnly, onOpenSubagent, claudeCodeSubagentIds }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; sendWebApproval: (id: string, approved: boolean) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; readOnly?: boolean; onOpenSubagent?: (subagentId: string) => void; claudeCodeSubagentIds?: ReadonlySet<string> }) {
   if (msg.role === 'user') return <UserMessageBubble msg={msg} label={readOnly ? 'Parent Agent' : 'You'} />;
   const isStreaming = msg.isStreaming;
   const hasFileTool = !readOnly && msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
@@ -330,7 +351,7 @@ function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, 
         {markdown(quiz.after)}
       </div>;
     }
-    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { borderColor: '#e7c547', color: '#e7c547', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; return <ToolBlock key={i} block={block} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
+    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { borderColor: '#e7c547', color: '#e7c547', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; return <ToolBlock key={i} block={block} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} isClaudeCodeSubagent={Boolean(extractSubagentId(block) && claudeCodeSubagentIds?.has(extractSubagentId(block)!))} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
 }
 
 export interface CodingAssistantHandle {
@@ -339,14 +360,14 @@ export interface CodingAssistantHandle {
   notifyEditorActivity: () => void;
   focus: () => void;
 }
-interface CodingAssistantProps { workspacePath: string | null; activeFilePath: string | null; onWorkspaceOpen: (path: string) => void; provider: Provider; model: string; setProvider: (id: string) => void; setModel: (id: string) => void; getEditorContext?: () => string | null; contextNodes: FileNode[]; onRemoveContextNode: (path: string) => void; onClearContextNodes: () => void; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onOpenNode?: (nodeName: string, nodeId?: string) => void; activeSystemNode?: string | null; graph: SystemGraph; onOpenIogram: () => void; onUserTyping?: () => void; onMessageSent?: () => void; onAssistantBusyChange?: (busy: boolean) => void; onWatchTrigger?: () => void; onAssistantReply?: (text: string, hadToolUse: boolean) => void; onFileTreeRefresh?: () => void; /** Called after the saved conversation list changes (save, delete, clear). */ onConversationsRefresh?: () => void; onSummaryRequest?: (filePath: string) => void; commitDiffContext?: { shortHash: string; content: string } | null; onClearCommitDiffContext?: () => void; /** When true, disables the input area for the duration of a live meeting. */ meetingActive?: boolean;
+interface CodingAssistantProps { workspacePath: string | null; activeFilePath: string | null; onWorkspaceOpen: (path: string) => void; provider: Provider; model: string; setProvider: (id: string) => void; setModel: (id: string) => void; getEditorContext?: () => string | null; runCommandInTerminal?: (cmd: string) => void; contextNodes: FileNode[]; onRemoveContextNode: (path: string) => void; onClearContextNodes: () => void; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onOpenNode?: (nodeName: string, nodeId?: string) => void; activeSystemNode?: string | null; graph: SystemGraph; onOpenIogram: () => void; onUserTyping?: () => void; onMessageSent?: () => void; onAssistantBusyChange?: (busy: boolean) => void; onWatchTrigger?: () => void; onAssistantReply?: (text: string, hadToolUse: boolean) => void; onFileTreeRefresh?: () => void; /** Called after the saved conversation list changes (save, delete, clear). */ onConversationsRefresh?: () => void; onSummaryRequest?: (filePath: string) => void; commitDiffContext?: { shortHash: string; content: string } | null; onClearCommitDiffContext?: () => void; /** When true, disables the input area for the duration of a live meeting. */ meetingActive?: boolean;
   /** Starts a live meeting session, optionally with prior conversation context. */
   onMeetingStart?: (context?: string) => void;
   /** Error from the live meeting hook (e.g. wrong provider, mic denied). */
   meetingError?: string | null;
 }
 
-export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistantProps>(function CodingAssistant({ workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenNode, activeSystemNode, graph, onOpenIogram, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError }, ref) {
+export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistantProps>(function CodingAssistant({ workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenNode, activeSystemNode, graph, onOpenIogram, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError }, ref) {
   const [ttsProvider] = useSetting('voice.ttsProvider');
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
@@ -381,6 +402,8 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const [showConversations, setShowConversations] = useState(false);
   const [viewingSubagentId, setViewingSubagentId] = useState<string | null>(null);
   const [fetchedSubagent, setFetchedSubagent] = useState<ConversationRecord | null>(null);
+  const [claudeIdDialogTarget, setClaudeIdDialogTarget] = useState<{ sessionId: string; summary?: string } | null>(null);
+  const [syncingClaudeSubagent, setSyncingClaudeSubagent] = useState(false);
   const subagentFetchTokenRef = useRef(0);
   const [iogramCollapsed, setIogramCollapsed] = useState(true);
   const [conversationLoadError, setConversationLoadError] = useState<string | null>(null);
@@ -409,7 +432,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const recordingStreamRef = useRef<MediaStream | null>(null);
   const refreshConversations = async (ws: string) => {
     try {
-      const convs = await fetchConversations(ws);
+      const convs = await fetchConversations(ws, redactSecretsEnabled);
       pastConversationsRef.current = convs;
       setPastConversations(convs);
       conversationLoadErrorRef.current = null;
@@ -502,11 +525,30 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     for (const sub of Object.values(liveSubagents)) {
       map.set(sub.id, sub);
     }
-    if (fetchedSubagent && !map.has(fetchedSubagent.id)) {
-      map.set(fetchedSubagent.id, fetchedSubagent);
+    if (fetchedSubagent) {
+      const existing = map.get(fetchedSubagent.id);
+      const isLiveRunning = liveSubagents[fetchedSubagent.id]?.status === 'running';
+      if (
+        !existing
+        || (!isLiveRunning && (
+          (fetchedSubagent.claudeSyncedAt ?? 0) > (existing.claudeSyncedAt ?? 0)
+          || fetchedSubagent.timestamp >= existing.timestamp
+          || fetchedSubagent.history.length > existing.history.length
+        ))
+      ) {
+        map.set(fetchedSubagent.id, fetchedSubagent);
+      }
     }
     return Array.from(map.values());
   }, [pastConversations, liveSubagents, uiMessages, history, activeConversationId, activeSummary, fetchedSubagent]);
+
+  const claudeCodeSubagentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const conv of mergedConversations) {
+      if (isClaudeCodeConversation(conv)) ids.add(conv.id);
+    }
+    return ids;
+  }, [mergedConversations]);
 
   const conversationTree = useMemo(
     () => buildConversationTreeIndex(mergedConversations),
@@ -528,23 +570,71 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     subagentFetchTokenRef.current += 1;
     setViewingSubagentId(null);
     setFetchedSubagent(null);
+    setClaudeIdDialogTarget(null);
   }, [workspacePath]);
+
+  const syncViewingClaudeSubagent = useCallback(async (subagentId: string) => {
+    if (!workspacePath) return;
+    const token = ++subagentFetchTokenRef.current;
+    setSyncingClaudeSubagent(true);
+    try {
+      const rec = await fetchConversationById(workspacePath, subagentId, redactSecretsEnabled);
+      if (subagentFetchTokenRef.current !== token) return;
+      setFetchedSubagent(rec);
+      setPastConversations(prev => {
+        const idx = prev.findIndex(c => c.id === rec.id);
+        if (idx === -1) return prev;
+        const next = [...prev];
+        next[idx] = rec;
+        pastConversationsRef.current = next;
+        return next;
+      });
+    } catch {
+      // ignore if not persisted yet
+    } finally {
+      if (subagentFetchTokenRef.current === token) setSyncingClaudeSubagent(false);
+    }
+  }, [workspacePath, redactSecretsEnabled]);
+
+  const isViewingSubagentLiveRunning = Boolean(
+    viewingSubagent && liveSubagents[viewingSubagent.id]?.status === 'running',
+  );
+
+  // Automatically pick up external turns when the user resumes a Claude Code session in the console/IDE and returns to Iodine.
+  useEffect(() => {
+    if (!workspacePath) return;
+    const handleReturnFocus = () => {
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      if (viewingSubagent && isClaudeCodeConversation(viewingSubagent) && viewingSubagent.claudeSessionId && !isViewingSubagentLiveRunning) {
+        void syncViewingClaudeSubagent(viewingSubagent.id);
+      } else if (showConversations && claudeCodeSubagentIds.size > 0) {
+        void fetchConversations(workspacePath, redactSecretsEnabled)
+          .then(list => {
+            pastConversationsRef.current = list;
+            setPastConversations(list);
+          })
+          .catch(() => { /* ignore */ });
+      }
+    };
+    window.addEventListener('focus', handleReturnFocus);
+    document.addEventListener('visibilitychange', handleReturnFocus);
+    return () => {
+      window.removeEventListener('focus', handleReturnFocus);
+      document.removeEventListener('visibilitychange', handleReturnFocus);
+    };
+  }, [workspacePath, viewingSubagent, isViewingSubagentLiveRunning, showConversations, claudeCodeSubagentIds.size, redactSecretsEnabled, syncViewingClaudeSubagent]);
 
   const handleOpenSubagentById = useCallback((subagentId: string) => {
     if (meetingActive) return;
-    const token = ++subagentFetchTokenRef.current;
     setShowConversations(false);
     setViewingSubagentId(subagentId);
     setFetchedSubagent(prev => (prev?.id === subagentId ? prev : null));
-    if (!conversationTree.byId.has(subagentId) && workspacePath) {
-      void fetchConversationById(workspacePath, subagentId)
-        .then(rec => {
-          if (subagentFetchTokenRef.current !== token) return;
-          setFetchedSubagent(rec);
-        })
-        .catch(() => { /* ignore if not persisted yet */ });
+    const existing = conversationTree.byId.get(subagentId);
+    const isLiveRunning = liveSubagents[subagentId]?.status === 'running';
+    if ((!existing || (isClaudeCodeConversation(existing) && !isLiveRunning)) && workspacePath) {
+      void syncViewingClaudeSubagent(subagentId);
     }
-  }, [meetingActive, conversationTree.byId, workspacePath]);
+  }, [meetingActive, conversationTree.byId, liveSubagents, workspacePath, syncViewingClaudeSubagent]);
 
   const handleDeleteConversation = async (id: string) => {
     if (!workspacePath) return;
@@ -556,7 +646,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       setViewingSubagentId(null);
       setFetchedSubagent(null);
     }
-    const updated = await fetchConversations(workspacePath);
+    const updated = await fetchConversations(workspacePath, redactSecretsEnabled);
     setPastConversations(updated);
     pastConversationsRef.current = updated;
     onConversationsRefresh?.();
@@ -583,6 +673,9 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       setViewingSubagentId(conv.id);
       setFetchedSubagent(prev => (prev?.id === conv.id ? prev : null));
       setShowConversations(false);
+      if (isClaudeCodeConversation(conv) && liveSubagents[conv.id]?.status !== 'running' && workspacePath) {
+        void syncViewingClaudeSubagent(conv.id);
+      }
       return;
     }
     setViewingSubagentId(null);
@@ -764,17 +857,66 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
             formatDate={formatConversationDate}
             onSelect={handleLoadConversation}
           />
-          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '5px 10px', background: 'var(--color-bg-subtler)', borderBottom: '1px solid var(--color-border)', fontSize: 10, color: 'var(--color-text-secondary)' }}>
-            <span style={{ padding: '1px 6px', borderRadius: 999, background: 'rgba(78,201,176,0.12)', border: '1px solid rgba(78,201,176,0.35)', color: '#4ec9b0', fontWeight: 600 }}>Read-only subagent</span>
-            {viewingSubagent.runtime && <span style={{ padding: '1px 6px', borderRadius: 999, border: '1px solid var(--color-border)' }}>{viewingSubagent.runtime}</span>}
-            {viewingSubagent.model && <span style={{ fontFamily: 'monospace' }}>{viewingSubagent.model}</span>}
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, padding: '5px 10px', background: 'var(--color-bg-subtler)', borderBottom: '1px solid var(--color-border)', borderLeft: isClaudeCodeConversation(viewingSubagent) ? '3px solid var(--color-claude-code)' : undefined, fontSize: 10, color: 'var(--color-text-secondary)' }}>
+            {isClaudeCodeConversation(viewingSubagent) ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '1px 7px', borderRadius: 999, background: 'var(--color-claude-code-bg)', border: '1px solid var(--color-claude-code-border)', color: 'var(--color-claude-code)', fontWeight: 700 }}>
+                <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-claude-code)' }} />
+                Claude Code
+              </span>
+            ) : (
+              <span style={{ padding: '1px 6px', borderRadius: 999, background: 'rgba(78,201,176,0.12)', border: '1px solid rgba(78,201,176,0.35)', color: '#4ec9b0', fontWeight: 600 }}>Read-only subagent</span>
+            )}
+            {viewingSubagent.runtime && !isClaudeCodeConversation(viewingSubagent) && (
+              <span style={{ padding: '1px 6px', borderRadius: 999, border: '1px solid var(--color-border)' }}>{viewingSubagent.runtime}</span>
+            )}
+            {viewingSubagent.model && !isClaudeCodeConversation(viewingSubagent) && <span style={{ fontFamily: 'monospace' }}>{viewingSubagent.model}</span>}
             {viewingSubagent.status && (
-              <span style={{ color: viewingSubagent.status === 'running' ? '#e7c547' : viewingSubagent.status === 'error' || viewingSubagent.status === 'aborted' ? '#f48771' : '#4ec9b0', fontWeight: 600 }}>
+              <span style={{ color: viewingSubagent.status === 'running' ? '#e7c547' : viewingSubagent.status === 'error' || viewingSubagent.status === 'aborted' ? '#f48771' : isClaudeCodeConversation(viewingSubagent) ? 'var(--color-claude-code)' : '#4ec9b0', fontWeight: 600 }}>
                 {viewingSubagent.status}
               </span>
             )}
             {viewingSubagent.taskUpdates && viewingSubagent.taskUpdates.length > 0 && (
               <span>· {viewingSubagent.taskUpdates.length} task update{viewingSubagent.taskUpdates.length === 1 ? '' : 's'}</span>
+            )}
+            {isClaudeCodeConversation(viewingSubagent) && viewingSubagent.claudeSessionId && (
+              <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  onClick={() => void syncViewingClaudeSubagent(viewingSubagent.id)}
+                  disabled={syncingClaudeSubagent || isViewingSubagentLiveRunning}
+                  title="Sync latest turns from Claude Code session"
+                  style={{
+                    padding: '2px 7px',
+                    borderRadius: 4,
+                    border: '1px solid var(--color-border)',
+                    background: 'none',
+                    color: 'var(--color-text-secondary)',
+                    fontSize: 10,
+                    cursor: syncingClaudeSubagent || isViewingSubagentLiveRunning ? 'default' : 'pointer',
+                    opacity: syncingClaudeSubagent || isViewingSubagentLiveRunning ? 0.5 : 1,
+                  }}
+                >
+                  {syncingClaudeSubagent ? 'Syncing…' : '↻ Sync'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClaudeIdDialogTarget({ sessionId: viewingSubagent.claudeSessionId!, summary: viewingSubagent.summary })}
+                  title="Get Claude Code session ID and resume command"
+                  style={{
+                    padding: '2px 8px',
+                    borderRadius: 4,
+                    border: '1px solid var(--color-claude-code-border)',
+                    background: 'var(--color-claude-code-bg)',
+                    color: 'var(--color-claude-code)',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    letterSpacing: '0.04em',
+                    cursor: 'pointer',
+                  }}
+                >
+                  GET ID
+                </button>
+              </div>
             )}
           </div>
           {viewingSubagent.forkContext && (
@@ -809,6 +951,11 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
               formatDate={formatConversationDate}
               onSelectConversation={handleLoadConversation}
               onDeleteConversation={handleDeleteConversation}
+              onGetClaudeSessionId={conv => {
+                if (conv.claudeSessionId) {
+                  setClaudeIdDialogTarget({ sessionId: conv.claudeSessionId, summary: conv.summary });
+                }
+              }}
             />
           </div>
         ) : viewingSubagent ? (
@@ -829,6 +976,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
                 onNavigateToLine={onNavigateToLine}
                 readOnly
                 onOpenSubagent={handleOpenSubagentById}
+                claudeCodeSubagentIds={claudeCodeSubagentIds}
               />
             ))
           )
@@ -841,7 +989,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         {!showConversations && !viewingSubagent && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} sendWebApproval={sendWebApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
           sendMessage(text, activeFilePath, getEditorContext?.() ?? null, undefined, isTutorMode, false);
           onMessageSent?.();
-        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} />)}
+        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} claudeCodeSubagentIds={claudeCodeSubagentIds} />)}
       </div>
       {!showConversations && !viewingSubagent && <InlineSystemGraph graph={graph} workspacePath={workspacePath} onOpenIogram={onOpenIogram} onNavigateToLine={onNavigateToLine} activeSystemNode={activeSystemNode} collapsed={iogramCollapsed} onCollapsedChange={setIogramCollapsed} />}
       {!showConversations && viewingSubagent ? (
@@ -926,6 +1074,15 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}><button role="switch" aria-checked={isTutorMode} onClick={() => setIsTutorMode(v => !v)} title={isTutorMode ? 'Mentor Mode on — AI will guide you step by step' : 'Enable Mentor Mode'} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: '5px 4px', color: isTutorMode ? '#4ec9b0' : 'var(--color-text-secondary)', fontSize: 11, fontWeight: isTutorMode ? 600 : 400 }}><span style={{ position: 'relative', width: 26, height: 15, borderRadius: 999, background: isTutorMode ? '#4ec9b0' : 'var(--color-border)', transition: 'background .15s ease', flexShrink: 0 }}><span style={{ position: 'absolute', top: 2, left: isTutorMode ? 13 : 2, width: 11, height: 11, borderRadius: '50%', background: '#fff', transition: 'left .15s ease' }} /></span>Mentor</button>{isLoading && <button onClick={() => stopExecution()} style={{ background: '#f4877118', border: '1px solid #f4877160', borderRadius: 999, color: '#f48771', cursor: 'pointer', fontSize: 12, padding: '5px 14px', fontWeight: 600 }}>Stop</button>}<button onClick={isRecording ? stopRecording : startRecording} disabled={isTranscribing || !!meetingActive} title={isRecording ? 'Stop recording' : isTranscribing ? 'Transcribing…' : 'Voice input'} style={{ background: isRecording ? '#f4877118' : 'none', border: `1px solid ${isRecording ? '#f48771' : 'var(--color-border)'}`, borderRadius: 999, color: isRecording ? '#f48771' : isTranscribing ? 'var(--color-text-secondary)' : 'var(--color-text-secondary)', cursor: isTranscribing || meetingActive ? 'default' : 'pointer', padding: '5px 8px', display: 'inline-flex', alignItems: 'center', transition: 'background 0.15s ease, border-color 0.15s ease', opacity: meetingActive ? 0.4 : 1 }}>{isTranscribing ? <span style={{ fontSize: 11 }}>…</span> : <MicIcon />}</button><button onClick={handleSend} disabled={sendDisabled} style={{ background: sendDisabled ? '#ffffff18' : '#0e639c', border: 'none', borderRadius: 999, color: sendDisabled ? 'var(--color-text-secondary)' : '#fff', cursor: sendDisabled ? 'default' : 'pointer', fontSize: 12, padding: '5px 15px', fontWeight: 600 }}>{queueing ? 'Queue' : 'Send'}</button></div>
         </div>
       </div>
+      )}
+      {claudeIdDialogTarget && (
+        <ClaudeSessionIdDialog
+          sessionId={claudeIdDialogTarget.sessionId}
+          summary={claudeIdDialogTarget.summary}
+          workspacePath={workspacePath}
+          onClose={() => setClaudeIdDialogTarget(null)}
+          onOpenInTerminal={runCommandInTerminal}
+        />
       )}
     </div>;
 });

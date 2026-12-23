@@ -49,14 +49,15 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
     case 'multiselect': {
       const selected = Array.isArray(value) ? (value as string[]) : [];
       const selectedSet = new Set(selected);
-      const groups = new Map<string, Array<{ value: string; label: string }>>();
+      const groups = new Map<string, typeof def.options[number][]>();
       for (const opt of def.options) {
         const g = opt.group ?? '';
         const list = groups.get(g) ?? [];
-        list.push({ value: opt.value, label: opt.label });
+        list.push(opt);
         groups.set(g, list);
       }
       const toggle = (optValue: string, checked: boolean) => {
+        if (disabled) return;
         const nextSet = new Set(selectedSet);
         if (checked) nextSet.add(optValue);
         else nextSet.delete(optValue);
@@ -66,28 +67,110 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
       };
       return (
         <div id={id} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-          {Array.from(groups.entries()).map(([groupName, items]) => (
-            <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-              {groupName && (
-                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  {groupName}
+          {Array.from(groups.entries()).map(([groupName, items]) => {
+            const isClaudeGroup = items.some(item => item.badgeVariant === 'claude-code');
+            return (
+              <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {groupName && (
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: isClaudeGroup ? 'var(--color-claude-code)' : 'var(--color-text-secondary)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.04em',
+                    }}
+                  >
+                    {isClaudeGroup && (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: '50%',
+                          background: 'var(--color-claude-code)',
+                          display: 'inline-block',
+                        }}
+                      />
+                    )}
+                    <span>{groupName}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: groupName ? 6 : 0 }}>
+                  {items.map(item => {
+                    const isClaude = item.badgeVariant === 'claude-code';
+                    return (
+                      <div key={item.value} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <label
+                          data-claude-code-option={isClaude ? 'true' : undefined}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 7,
+                            fontSize: 12,
+                            cursor: disabled ? 'not-allowed' : 'pointer',
+                            color: 'var(--color-text-primary)',
+                            ...(isClaude ? {
+                              padding: '5px 8px',
+                              borderRadius: 'var(--radius-xs, 4px)',
+                              background: 'var(--color-claude-code-bg)',
+                              border: '1px solid var(--color-claude-code-border)',
+                              alignSelf: 'flex-start',
+                            } : {}),
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={disabled}
+                            checked={selectedSet.has(item.value)}
+                            onChange={e => toggle(item.value, e.currentTarget.checked)}
+                            style={isClaude ? { accentColor: 'var(--color-claude-code)' } : undefined}
+                          />
+                          {isClaude && (
+                            <span
+                              aria-hidden="true"
+                              style={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: '50%',
+                                background: 'var(--color-claude-code)',
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                          <span style={isClaude ? { fontWeight: 600 } : undefined}>{item.label}</span>
+                          {item.badge && (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 600,
+                                padding: '1px 6px',
+                                borderRadius: 999,
+                                color: 'var(--color-claude-code)',
+                                border: '1px solid var(--color-claude-code-border)',
+                                background: 'var(--color-bg-editor)',
+                              }}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                          <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
+                        </label>
+                        {item.note && (
+                          <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', paddingLeft: isClaude ? 4 : 20 }}>
+                            {item.note}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              )}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: groupName ? 6 : 0 }}>
-                {items.map(item => (
-                  <label key={item.value} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer', color: 'var(--color-text-primary)' }}>
-                    <input
-                      type="checkbox"
-                      checked={selectedSet.has(item.value)}
-                      onChange={e => toggle(item.value, e.currentTarget.checked)}
-                    />
-                    <span>{item.label}</span>
-                    <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
-                  </label>
-                ))}
               </div>
-            </div>
-          ))}
+            );
+          })}
           {selected.length === 0 && def.emptyNote && (
             <div style={{ fontSize: 11, color: '#e7c547', fontStyle: 'italic' }}>{def.emptyNote}</div>
           )}

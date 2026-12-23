@@ -292,6 +292,7 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspac
         <div style={{ flex: 1, display: meetingActive ? 'none' : 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <CodingAssistant ref={codingAssistantRef} workspacePath={workspacePath} activeFilePath={activeFilePath} onWorkspaceOpen={onWorkspaceOpen}
           provider={provider} model={model} setProvider={setProvider} setModel={setModel} getEditorContext={getEditorContext}
+          runCommandInTerminal={runCommandInTerminal}
           contextNodes={contextNodes} onRemoveContextNode={onRemoveContextNode} onClearContextNodes={onClearContextNodes}
           onNavigateToLine={onNavigateToLine} onOpenNode={handleOpenNode} activeSystemNode={activeSystemNode}
           graph={graph} onOpenIogram={() => setActiveTab('system')}

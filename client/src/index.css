@@ -29,6 +29,9 @@
   --color-bg-callout: #211d00;
   --color-border-callout: #3a3200;
   --color-text-callout: #b89830;
+  --color-claude-code: #f0883e;
+  --color-claude-code-bg: rgba(240, 136, 62, 0.14);
+  --color-claude-code-border: rgba(240, 136, 62, 0.45);
   --color-error: #f48771;
   --color-icon: #858585;
   --color-icon-active: #ffffff;
@@ -102,6 +105,9 @@
   --color-bg-callout: #fffbeb;
   --color-border-callout: #fde68a;
   --color-text-callout: #78350f;
+  --color-claude-code: #c2550a;
+  --color-claude-code-bg: rgba(217, 119, 6, 0.12);
+  --color-claude-code-border: rgba(194, 85, 10, 0.4);
   --color-error: #b91c1c;
   --color-icon: #616161;
   --color-icon-active: #1f1f1f;

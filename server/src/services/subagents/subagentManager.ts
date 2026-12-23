@@ -6,20 +6,25 @@ import {
   type SubagentRuntimeKind,
   type SubagentStatus,
   type SubagentTaskUpdate,
+  isValidId,
   readAllConversations,
   saveConversationRecord,
 } from '../conversationStore';
 import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import type { ToolResult } from '../fileTools';
+import { syncClaudeCodeSessionRecord } from './claudeCode';
 import { buildSubagentSystemPrompt } from './subagentPrompt';
 import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
 import {
+  CLAUDE_CODE_MODEL_ID,
+  CLAUDE_CODE_MODEL_SPEC,
   computeAllowedSubagentTools,
   normalizeDelegationLevel,
   resolveSubagentModel,
   type ExistingSubagentSummary,
   type SubagentConfig,
   type SubagentHandle,
+  type SubagentModelSpec,
   type SubagentTurnResult,
 } from './types';
 
@@ -40,6 +45,7 @@ export interface SubagentManagerOptions {
   redactSecrets: boolean;
   registry?: SubagentRuntimeRegistry;
   cacheRoot?: string;
+  claudeProjectsDir?: string;
   onSubagentUpdate?: (record: ConversationRecord) => void;
   onPlanUpdated?: (plan: { body: string; revision: string; focus: boolean }) => void;
 }
@@ -111,6 +117,20 @@ export function cancelAllSubagentsForWorkspace(workspacePath: string): void {
   }
 }
 
+/**
+ * Returns true if any live SubagentManager in this server process currently has
+ * an active in-flight turn for `subagentId`. Used to distinguish a genuinely running
+ * subagent from a stale `'running'` status left on disk after a hard process crash.
+ */
+export function isSubagentActivelyRunning(workspacePath: string, subagentId: string): boolean {
+  for (const manager of Array.from(activeManagers)) {
+    if (manager.workspacePath === workspacePath && manager.isSessionActive(subagentId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export class SubagentManager {
   private readonly sessions = new Map<string, ManagedSubagent>();
   private readonly deletedIds = new Set<string>();
@@ -147,8 +167,14 @@ export class SubagentManager {
         return false;
       };
 
-      for (const rec of all) {
-        if (belongsToRoot(rec)) {
+      for (const rawRec of all) {
+        if (belongsToRoot(rawRec)) {
+          const rec = syncClaudeCodeSessionRecord(this.options.workspacePath, rawRec, {
+            cacheRoot: this.options.cacheRoot,
+            claudeProjectsDir: this.options.claudeProjectsDir,
+            redactSecrets: this.options.redactSecrets,
+            isLiveRunning: isSubagentActivelyRunning(this.options.workspacePath, rawRec.id),
+          });
           const lastAssistant = [...rec.history].reverse().find(m => m.role === 'assistant');
           this.sessions.set(rec.id, {
             record: rec,
@@ -187,6 +213,7 @@ export class SubagentManager {
           ? { relevantFiles: session.record.forkContext.relevantFiles }
           : {}),
         taskUpdatesCount: session.record.taskUpdates?.length ?? 0,
+        ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
       });
     }
     return out;
@@ -194,6 +221,11 @@ export class SubagentManager {
 
   getRecord(id: string): ConversationRecord | undefined {
     return this.sessions.get(id)?.record;
+  }
+
+  isSessionActive(id: string): boolean {
+    const session = this.sessions.get(id);
+    return Boolean(session && (session.activeTurn !== null || session.pendingHandle !== null));
   }
 
   private isDeleted(id: string): boolean {
@@ -235,6 +267,15 @@ export class SubagentManager {
       throw new Error(`Unknown subagent runtime: ${runtimeKind}`);
     }
 
+    if (runtimeKind === 'claude-code' && session.record.claudeSessionId) {
+      session.record = syncClaudeCodeSessionRecord(this.options.workspacePath, session.record, {
+        cacheRoot: this.options.cacheRoot,
+        claudeProjectsDir: this.options.claudeProjectsDir,
+        redactSecrets: this.options.redactSecrets,
+        isLiveRunning: session.activeTurn !== null,
+      });
+    }
+
     const depth = session.record.depth ?? 1;
     const delegationLevel = normalizeDelegationLevel(this.options.config.delegationLevel);
     const allowedTools = computeAllowedSubagentTools(
@@ -268,13 +309,15 @@ export class SubagentManager {
         depth,
         summary: session.record.summary ?? 'Subagent',
         workspacePath: this.options.workspacePath,
-        provider: (session.record.provider as 'anthropic' | 'openai' | 'google') ?? 'google',
+        provider: (session.record.provider as 'anthropic' | 'openai' | 'google' | 'claude-code') ?? 'google',
         model: session.record.model ?? 'gemini-4-hydrogen',
         systemPrompt,
         allowedTools,
+        delegationLevel,
         redactSecrets: this.options.redactSecrets,
         initialHistory: session.record.history,
         initialUiMessages: session.record.uiMessages,
+        claudeSessionId: session.record.claudeSessionId,
         onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
       });
 
@@ -293,13 +336,22 @@ export class SubagentManager {
       handle.onEvent(evt => {
         if (this.isDeleted(session.record.id)) return;
         if (evt.type === 'state_snapshot') {
+          let sessionIdUpdated = false;
           if (Array.isArray(evt.data.history)) {
             session.record.history = evt.data.history as ChatMessage[];
           }
           if (Array.isArray(evt.data.uiMessages)) {
             session.record.uiMessages = evt.data.uiMessages;
           }
-          this.options.onSubagentUpdate?.(session.record);
+          if (typeof evt.data.claudeSessionId === 'string' && isValidId(evt.data.claudeSessionId) && evt.data.claudeSessionId !== session.record.claudeSessionId) {
+            session.record.claudeSessionId = evt.data.claudeSessionId;
+            sessionIdUpdated = true;
+          }
+          if (sessionIdUpdated) {
+            this.persist(session, true);
+          } else {
+            this.options.onSubagentUpdate?.(session.record);
+          }
         }
       });
 
@@ -466,20 +518,37 @@ export class SubagentManager {
       return { content: 'Both summary and task are required to fork a subagent.', preview: 'Missing summary or task', error: true };
     }
 
-    const runtimeKind: SubagentRuntimeKind =
-      input.runtime === 'ssh' || input.runtime === 'docker' ? input.runtime : 'local';
-    const runtime = this.registry.get(runtimeKind);
-    if (!runtime) {
-      return { content: `Unsupported subagent runtime: ${String(input.runtime)}`, preview: 'Unsupported runtime', error: true };
-    }
-
     const relevantFiles = Array.isArray(input.relevant_files)
       ? input.relevant_files.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).map(f => f.trim())
       : undefined;
     const context = typeof input.context === 'string' && input.context.trim() ? input.context.trim() : undefined;
     const wait = input.wait !== false; // default true (wait inline)
     const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
-    const modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+
+    let runtimeKind: SubagentRuntimeKind;
+    let modelSpec: SubagentModelSpec;
+    if (input.runtime === 'claude-code') {
+      if (!this.options.config.allowedModels.includes(CLAUDE_CODE_MODEL_ID)) {
+        return {
+          content: 'Claude Code subagent runtime is not enabled. Enable "Claude Code" in Settings → Assistant → Allowed subagent models first.',
+          preview: 'Claude Code subagent disabled in settings',
+          error: true,
+        };
+      }
+      runtimeKind = 'claude-code';
+      modelSpec = CLAUDE_CODE_MODEL_SPEC;
+    } else if (input.runtime === 'ssh' || input.runtime === 'docker') {
+      runtimeKind = input.runtime;
+      modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+    } else {
+      modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+      runtimeKind = modelSpec.model === CLAUDE_CODE_MODEL_ID ? 'claude-code' : 'local';
+    }
+
+    const runtime = this.registry.get(runtimeKind);
+    if (!runtime) {
+      return { content: `Unsupported subagent runtime: ${String(input.runtime)}`, preview: 'Unsupported runtime', error: true };
+    }
 
     const id = `sub-${randomUUID()}`;
     const forkContext: SubagentForkContext = {
@@ -574,6 +643,9 @@ export class SubagentManager {
     const promise = handle.sendTurn(message).then(result => {
       session.record.history = result.history;
       session.record.uiMessages = normalizeUiMessagesForDisk(result.uiMessages);
+      if (result.claudeSessionId && isValidId(result.claudeSessionId)) {
+        session.record.claudeSessionId = result.claudeSessionId;
+      }
       session.lastResponse = result.text;
       session.lastError = result.error;
       const status: SubagentStatus = result.error
@@ -611,6 +683,7 @@ export class SubagentManager {
       depth: session.record.depth,
       status: session.record.status,
       ...(resurrected ? { resurrected: true } : {}),
+      ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
       response: session.lastResponse,
       ...(session.lastError ? { error: session.lastError } : {}),
       ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
@@ -662,12 +735,14 @@ export class SubagentManager {
       return { content: msg, preview: 'Pre-approval required to resurrect subagent', error: true };
     }
 
-    // Allow optionally overriding the model when resurrecting a stopped subprocess (before spawning).
+    // Allow optionally overriding the model when resurrecting a stopped local subprocess (before spawning).
     const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
-    if (session.handle === null && session.pendingHandle === null && requestedModel) {
+    if (session.handle === null && session.pendingHandle === null && requestedModel && session.record.runtime !== 'claude-code') {
       const resolved = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
-      session.record.provider = resolved.provider;
-      session.record.model = resolved.model;
+      if (resolved.model !== CLAUDE_CODE_MODEL_ID) {
+        session.record.provider = resolved.provider;
+        session.record.model = resolved.model;
+      }
     }
 
     let handle: SubagentHandle;
@@ -750,6 +825,7 @@ export class SubagentManager {
       model: session.record.model,
       depth: session.record.depth,
       status: session.record.status,
+      ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
       response: session.lastResponse,
       ...(session.lastError ? { error: session.lastError } : {}),
       ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),

@@ -55,9 +55,18 @@ export interface SelectSetting extends BaseSetting<string> {
   options: ReadonlyArray<{ value: string; label: string }>;
 }
 
+export interface MultiSelectOption {
+  value: string;
+  label: string;
+  group?: string;
+  badge?: string;
+  badgeVariant?: 'claude-code';
+  note?: string;
+}
+
 export interface MultiSelectSetting extends BaseSetting<string[]> {
   type: 'multiselect';
-  options: ReadonlyArray<{ value: string; label: string; group?: string }>;
+  options: ReadonlyArray<MultiSelectOption>;
   emptyNote?: string;
 }
 
@@ -123,15 +132,25 @@ export const SUBAGENT_DELEGATION_STOPS: ReadonlyArray<SliderStop> = [
 ];
 
 export const FALLBACK_SUBAGENT_MODEL = 'gemini-4-hydrogen';
+export const CLAUDE_CODE_MODEL_ID = 'claude-code';
 
-const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<{ value: string; label: string; group: string }> =
-  PROVIDERS.flatMap(provider =>
+const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<MultiSelectOption> = [
+  ...PROVIDERS.flatMap(provider =>
     provider.models.map(model => ({
       value: model.id,
       label: model.label,
       group: provider.label,
     })),
-  );
+  ),
+  {
+    value: CLAUDE_CODE_MODEL_ID,
+    label: 'Claude Code',
+    group: 'Claude Code',
+    badge: 'Claude Code',
+    badgeVariant: 'claude-code',
+    note: 'Headless CLI agent · uses your Claude Code login quota · saves session ID for console resume · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what Claude Code sends directly to Anthropic.',
+  },
+];
 
 const DEFAULT_SUBAGENT_MODEL_SET = new Set([
   'claude-fable-5-2',
@@ -216,7 +235,7 @@ export const SETTINGS = {
     section: 'assistant',
     label: 'Allowed subagent models',
     description:
-      'Models the parent agent may choose from when forking subagents. If none are checked, Gemini 4 Hydrogen is used as the fallback default.',
+      'Models (and headless Claude Code) the parent agent may choose from when forking subagents. If none are checked, Gemini 4 Hydrogen is used as the fallback default.',
     emptyNote: 'No models selected — subagents will fall back to Gemini 4 Hydrogen.',
     options: ALL_ROOT_MODEL_OPTIONS,
     default: DEFAULT_SUBAGENT_MODELS,

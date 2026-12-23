@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationRecord } from '../../api/conversations';
 import { ConversationTreeList } from './ConversationTreeList';
+import { ClaudeSessionIdDialog } from './ClaudeSessionIdDialog';
 
 afterEach(cleanup);
 
@@ -114,6 +115,94 @@ describe('ConversationTreeList', () => {
     const ancestry = screen.getByLabelText('Conversation ancestry');
     expect(ancestry.textContent).toContain('Refactor auth flow');
     expect(ancestry.textContent).toContain('Audit token helper');
+  });
+
+  it('marks Claude Code subagents in orange, shows clear error badges on failure, and opens GET ID without selecting the row', () => {
+    const onSelect = vi.fn();
+    const onGetId = vi.fn();
+    const ccTree: ConversationRecord[] = [
+      conv({ id: 'root-cc', timestamp: 4000, summary: 'Main feature work' }),
+      conv({
+        id: 'sub-cc',
+        parentId: 'root-cc',
+        rootId: 'root-cc',
+        depth: 1,
+        runtime: 'claude-code',
+        provider: 'claude-code',
+        model: 'claude-code',
+        status: 'completed',
+        claudeSessionId: 'cc-session-abc-123',
+        timestamp: 4100,
+        summary: 'Fix migrations',
+      }),
+      conv({
+        id: 'sub-cc-err',
+        parentId: 'root-cc',
+        rootId: 'root-cc',
+        depth: 1,
+        runtime: 'claude-code',
+        provider: 'claude-code',
+        model: 'claude-code',
+        status: 'error',
+        claudeSessionId: 'cc-session-err-456',
+        timestamp: 4200,
+        summary: 'Failed migration',
+      }),
+    ];
+
+    const { container } = render(
+      <ConversationTreeList
+        conversations={ccTree}
+        formatDate={() => 'Today'}
+        onSelectConversation={onSelect}
+        onDeleteConversation={vi.fn()}
+        onGetClaudeSessionId={onGetId}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Main feature work/i }));
+    const row = container.querySelector('[data-conversation-id="sub-cc"]')!;
+    expect(row.getAttribute('data-claude-code')).toBe('true');
+    expect(screen.getAllByText('Claude Code')).toHaveLength(2);
+    expect(screen.getByTestId('claude-error-badge-sub-cc-err').textContent).toContain('error');
+
+    fireEvent.click(screen.getAllByText('GET ID')[0]);
+    expect(onGetId).toHaveBeenCalledTimes(1);
+    expect(onGetId).toHaveBeenCalledWith(expect.objectContaining({ id: 'sub-cc', claudeSessionId: 'cc-session-abc-123' }));
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
+describe('ClaudeSessionIdDialog', () => {
+  it('displays session ID and workspace-scoped cd + claude --resume command with copy and Open in Terminal actions', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const onClose = vi.fn();
+    const onOpenInTerminal = vi.fn();
+
+    render(
+      <ClaudeSessionIdDialog
+        sessionId="cc-session-abc-123"
+        summary="Fix migrations"
+        workspacePath="/Users/hshin/my project/app's"
+        onClose={onClose}
+        onOpenInTerminal={onOpenInTerminal}
+      />,
+    );
+
+    const expectedResumeCmd = `cd '/Users/hshin/my project/app'\\''s' && claude --resume cc-session-abc-123`;
+    expect(screen.getByTestId('claude-session-id-value').textContent).toBe('cc-session-abc-123');
+    expect(screen.getByTestId('claude-resume-command-value').textContent).toBe(expectedResumeCmd);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy ID' }));
+    expect(writeText).toHaveBeenCalledWith('cc-session-abc-123');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Command' }));
+    expect(writeText).toHaveBeenCalledWith(expectedResumeCmd);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Terminal' }));
+    expect(onOpenInTerminal).toHaveBeenCalledWith('claude --resume cc-session-abc-123');
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -158,7 +158,9 @@ export class LocalProcessSubagentRuntime implements SubagentRuntime {
       depth: params.depth,
       summary: params.summary,
       workspacePath: params.workspacePath,
-      provider: params.provider,
+      provider: params.provider === 'anthropic' || params.provider === 'openai' || params.provider === 'google'
+        ? params.provider
+        : 'google',
       model: params.model,
       systemPrompt: params.systemPrompt,
       allowedTools: params.allowedTools,

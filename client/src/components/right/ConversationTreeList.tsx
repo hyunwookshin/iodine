@@ -52,6 +52,10 @@ export function conversationLabel(conv: ConversationRecord, formatDate: (ts: num
   return conv.summary?.trim() || formatDate(conv.timestamp);
 }
 
+export function isClaudeCodeConversation(conv: Pick<ConversationRecord, 'runtime' | 'model' | 'provider'>): boolean {
+  return conv.runtime === 'claude-code' || conv.model === 'claude-code' || conv.provider === 'claude-code';
+}
+
 /**
  * Displays the ancestry trail: "∨ grandparent  ∨ parent  • child"
  * Ancestors are clickable to navigate back up the hierarchy.
@@ -105,7 +109,15 @@ export function AncestryBreadcrumb({
               }}
               title={label}
             >
-              <span aria-hidden="true" style={{ color: '#4ec9b0', fontSize: 11 }}>•</span>
+              <span
+                aria-hidden="true"
+                style={{
+                  color: isClaudeCodeConversation(node) ? 'var(--color-claude-code)' : '#4ec9b0',
+                  fontSize: 11,
+                }}
+              >
+                •
+              </span>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
             </span>
           );
@@ -153,6 +165,7 @@ interface ConversationTreeListProps {
   formatDate: (ts: number) => string;
   onSelectConversation: (conv: ConversationRecord) => void;
   onDeleteConversation: (id: string) => void;
+  onGetClaudeSessionId?: (conv: ConversationRecord) => void;
 }
 
 /**
@@ -169,6 +182,7 @@ export function ConversationTreeList({
   formatDate,
   onSelectConversation,
   onDeleteConversation,
+  onGetClaudeSessionId,
 }: ConversationTreeListProps) {
   const { byId, childrenByParent, roots } = useMemo(
     () => buildConversationTreeIndex(conversations),
@@ -261,16 +275,22 @@ export function ConversationTreeList({
           const isFocusedChild = effectiveFocusId !== null && conv.parentId === effectiveFocusId;
 
           const title = conversationLabel(conv, formatDate);
+          const isClaudeCode = isClaudeCodeConversation(conv);
+          const isFailed = conv.status === 'error' || conv.status === 'aborted';
           const statusColor = conv.status === 'running'
             ? '#e7c547'
-            : conv.status === 'error' || conv.status === 'aborted'
-              ? '#f48771'
-              : '#4ec9b0';
+            : isFailed
+              ? 'var(--color-error)'
+              : isClaudeCode
+                ? 'var(--color-claude-code)'
+                : '#4ec9b0';
 
           return (
             <div
               key={conv.id}
               data-conversation-id={conv.id}
+              data-claude-code={isClaudeCode ? 'true' : 'false'}
+              data-status={conv.status ?? ''}
               data-dimmed={inScope ? 'false' : 'true'}
               data-in-scope={inScope ? 'true' : 'false'}
               style={{
@@ -278,11 +298,13 @@ export function ConversationTreeList({
                 display: 'flex',
                 alignItems: 'stretch',
                 borderTop: '1px solid var(--color-border)',
-                borderLeft: isFocusedParent
-                  ? '3px solid var(--color-accent, #0e639c)'
-                  : isFocusedChild
-                    ? '3px solid #4ec9b080'
-                    : '3px solid transparent',
+                borderLeft: isClaudeCode
+                  ? `3px solid ${isFailed ? 'var(--color-error)' : 'var(--color-claude-code)'}`
+                  : isFocusedParent
+                    ? '3px solid var(--color-accent, #0e639c)'
+                    : isFocusedChild
+                      ? '3px solid #4ec9b080'
+                      : '3px solid transparent',
                 opacity: inScope ? 1 : 0.38,
                 background: isActive ? 'var(--color-bg-selected, rgba(255,255,255,0.06))' : 'transparent',
                 transition: 'opacity 0.15s ease',
@@ -335,24 +357,114 @@ export function ConversationTreeList({
                 onMouseLeave={e => (e.currentTarget.style.background = 'none')}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                  {isClaudeCode && (
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        background: 'var(--color-claude-code)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  )}
                   <span style={{ fontSize: 12, color: 'var(--color-text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {title}
                   </span>
-                  {isSubagent && (
+                  {isSubagent && isClaudeCode ? (
+                    <>
+                      <span
+                        style={{
+                          fontSize: 9,
+                          fontWeight: 700,
+                          padding: '1px 6px',
+                          borderRadius: 999,
+                          border: '1px solid var(--color-claude-code-border)',
+                          color: 'var(--color-claude-code)',
+                          background: 'var(--color-claude-code-bg)',
+                          flexShrink: 0,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.03em',
+                        }}
+                      >
+                        Claude Code
+                      </span>
+                      {conv.status === 'running' && (
+                        <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 999, border: '1px solid #e7c54766', color: '#e7c547', background: '#e7c5471c', flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                          running
+                        </span>
+                      )}
+                      {isFailed && (
+                        <span
+                          data-testid={`claude-error-badge-${conv.id}`}
+                          style={{
+                            fontSize: 9,
+                            fontWeight: 700,
+                            padding: '1px 6px',
+                            borderRadius: 999,
+                            border: '1px solid #ef4444',
+                            color: '#ffffff',
+                            background: '#dc2626',
+                            flexShrink: 0,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.03em',
+                          }}
+                        >
+                          {conv.status === 'error' ? '✕ error' : '✕ aborted'}
+                        </span>
+                      )}
+                    </>
+                  ) : isSubagent ? (
                     <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 999, border: `1px solid ${statusColor}55`, color: statusColor, background: `${statusColor}18`, flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
                       {conv.status === 'running' ? 'running' : (conv.runtime ?? 'subagent')}
                     </span>
-                  )}
+                  ) : null}
                   {hasChildren && (
                     <span style={{ fontSize: 10, color: 'var(--color-text-secondary)', flexShrink: 0 }}>
                       ({children.length})
                     </span>
                   )}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {conv.summary ? `${formatDate(conv.timestamp)} · ` : ''}
-                  {`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}
-                  {isSubagent && conv.model ? ` · ${conv.model}` : ''}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2, minWidth: 0 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {conv.summary ? `${formatDate(conv.timestamp)} · ` : ''}
+                    {`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}
+                    {isSubagent && conv.model && !isClaudeCode ? ` · ${conv.model}` : ''}
+                  </span>
+                  {isClaudeCode && conv.claudeSessionId && onGetClaudeSessionId && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      onClick={e => {
+                        e.stopPropagation();
+                        onGetClaudeSessionId(conv);
+                      }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onGetClaudeSessionId(conv);
+                        }
+                      }}
+                      title="Copy Claude Code session ID or resume command"
+                      style={{
+                        marginLeft: 'auto',
+                        padding: '1px 6px',
+                        borderRadius: 4,
+                        border: '1px solid var(--color-claude-code-border)',
+                        background: 'var(--color-claude-code-bg)',
+                        color: 'var(--color-claude-code)',
+                        fontSize: 9,
+                        fontWeight: 700,
+                        letterSpacing: '0.04em',
+                        cursor: 'pointer',
+                        flexShrink: 0,
+                      }}
+                    >
+                      GET ID
+                    </span>
+                  )}
                 </div>
               </button>
               <button

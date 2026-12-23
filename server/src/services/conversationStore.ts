@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { type ChatMessage, isValidAttachmentList } from './chatAttachments';
 
-export type SubagentRuntimeKind = 'local' | 'ssh' | 'docker';
+export type SubagentRuntimeKind = 'local' | 'claude-code' | 'ssh' | 'docker';
 export type SubagentStatus = 'running' | 'idle' | 'completed' | 'error' | 'aborted';
 
 export interface SubagentForkContext {
@@ -38,6 +38,10 @@ export interface ConversationRecord {
   status?: SubagentStatus;
   forkContext?: SubagentForkContext;
   taskUpdates?: SubagentTaskUpdate[];
+  /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
+  claudeSessionId?: string;
+  /** Last synced mtime (ms) of the external Claude Code JSONL transcript. */
+  claudeSyncedAt?: number;
 }
 
 export const MAX_ID_LENGTH = 128;
@@ -45,7 +49,7 @@ export const MAX_CONVERSATIONS_SHOWN = 6;
 export const MAX_MESSAGES = 10_000;
 export const MAX_CONTENT_LENGTH = 1_000_000;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
-const RUNTIMES = new Set<string>(['local', 'ssh', 'docker']);
+const RUNTIMES = new Set<string>(['local', 'claude-code', 'ssh', 'docker']);
 const STATUSES = new Set<string>(['running', 'idle', 'completed', 'error', 'aborted']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -200,6 +204,12 @@ export function parseConversationRecord(value: unknown): ConversationRecord | nu
   if (forkContext) record.forkContext = forkContext;
   const taskUpdates = parseTaskUpdates(value.taskUpdates);
   if (taskUpdates) record.taskUpdates = taskUpdates;
+  if (isValidId(value.claudeSessionId)) {
+    record.claudeSessionId = value.claudeSessionId;
+  }
+  if (typeof value.claudeSyncedAt === 'number' && Number.isFinite(value.claudeSyncedAt) && value.claudeSyncedAt >= 0) {
+    record.claudeSyncedAt = value.claudeSyncedAt;
+  }
 
   return record;
 }

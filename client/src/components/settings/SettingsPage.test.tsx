@@ -57,7 +57,16 @@ describe('SettingsPage', () => {
     // Uncheck every checked model inside assistant.subagentModels
     const modelsRow = document.querySelector('[data-setting-key="assistant.subagentModels"]')!;
     const checkboxes = Array.from(modelsRow.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
-    expect(checkboxes.length).toBeGreaterThanOrEqual(10);
+    expect(checkboxes.length).toBeGreaterThanOrEqual(11);
+    // Orange Claude Code option is available next to models
+    const claudeOption = modelsRow.querySelector('[data-claude-code-option="true"]')!;
+    expect(claudeOption).toBeTruthy();
+    const claudeCheckbox = claudeOption.querySelector('input[type="checkbox"]') as HTMLInputElement;
+    expect(claudeCheckbox.checked).toBe(false);
+    fireEvent.click(claudeCheckbox);
+    expect(saved['assistant.subagentModels']).toContain('claude-code');
+    fireEvent.click(claudeCheckbox);
+
     for (const cb of checkboxes) {
       if (cb.checked) fireEvent.click(cb);
     }

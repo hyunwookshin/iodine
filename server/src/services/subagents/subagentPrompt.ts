@@ -1,4 +1,5 @@
 import {
+  CLAUDE_CODE_MODEL_ID,
   DEFAULT_SUBAGENT_DELEGATION_LEVEL,
   FALLBACK_SUBAGENT_MODEL,
   inferModelSpec,
@@ -77,7 +78,11 @@ export function buildParentSubagentGuidance(
     .filter((s): s is NonNullable<typeof s> => s !== null);
 
   const modelList = enabledSpecs.length > 0
-    ? enabledSpecs.map(s => `  - \`${s.model}\` (${s.label}, provider: ${s.provider})`).join('\n')
+    ? enabledSpecs.map(s =>
+      s.model === CLAUDE_CODE_MODEL_ID
+        ? `  - \`${s.model}\` (${s.label} — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents)`
+        : `  - \`${s.model}\` (${s.label}, provider: ${s.provider})`,
+    ).join('\n')
     : `  - \`${FALLBACK_SUBAGENT_MODEL.model}\` (${FALLBACK_SUBAGENT_MODEL.label}, fallback default)`;
 
   const approvalClause = config.autoApproveAll
@@ -152,13 +157,17 @@ export function buildSubagentSystemPrompt(params: {
       allowedModels,
       autoApproveAll: true,
     }, depth, existingChildren, totalSubagentsUsed)
-    : `\n- You are at depth ${depth}/${maxDepth}: you CANNOT fork further subagents.`;
+    : runtime === 'claude-code'
+      ? '\n- You are running in headless Claude Code mode: you CANNOT fork further child subagents beneath you.'
+      : `\n- You are at depth ${depth}/${maxDepth}: you CANNOT fork further subagents.`;
 
   const runtimeCapabilitiesNote = runtime === 'ssh'
     ? 'You are running in a remote SSH terminal runtime: you can read files and run remote terminal commands, and cannot edit or write files.'
     : runtime === 'docker'
       ? 'You are running inside a Docker container runtime.'
-      : 'You are running as an isolated local child-process subagent in the workspace.';
+      : runtime === 'claude-code'
+        ? 'You are running as a headless Claude Code CLI subagent filling the role of a local agent in this workspace. Do not directly edit plan files under ~/.iodine; report completed work clearly back to your parent so it can update shared plan steps.'
+        : 'You are running as an isolated local child-process subagent in the workspace.';
 
   return `You are a child subagent forked by a parent coding agent.
 Subagent ID: ${id}
