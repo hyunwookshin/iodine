@@ -82,6 +82,8 @@ export interface ConversationRecord {
   forkContext?: SubagentForkContext;
   /** Role the subagent was forked with, copied at fork time. */
   role?: SubagentRole;
+  /** ID of the parent's `fork_subagent` tool call, so the parent's chat can link to this subagent while it runs. */
+  forkToolCallId?: string;
   taskUpdates?: SubagentTaskUpdate[];
   /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
   claudeSessionId?: string;
@@ -256,6 +258,7 @@ export function parseConversationRecord(value: unknown): ConversationRecord | nu
   if (forkContext) record.forkContext = forkContext;
   const role = parseSubagentRole(value.role);
   if (role) record.role = role;
+  if (isValidId(value.forkToolCallId)) record.forkToolCallId = value.forkToolCallId;
   const taskUpdates = parseTaskUpdates(value.taskUpdates);
   if (taskUpdates) record.taskUpdates = taskUpdates;
   if (isValidId(value.claudeSessionId)) {

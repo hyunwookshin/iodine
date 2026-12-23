@@ -364,7 +364,7 @@ export class SubagentManager {
         initialUiMessages: session.record.uiMessages,
         claudeSessionId: session.record.claudeSessionId,
         antigravityConversationId: session.record.antigravityConversationId,
-        onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
+        onRpc: (toolName, input, toolCallId) => this.handleSubagentRpc(session.record.id, toolName, input, toolCallId),
       });
 
       // Recheck cancellation and planning mode immediately after async spawn so deleting a
@@ -423,6 +423,7 @@ export class SubagentManager {
     callerId: string,
     toolName: string,
     input: Record<string, unknown>,
+    toolCallId?: string,
   ): Promise<ToolResult> {
     const caller = this.sessions.get(callerId);
     if (!caller) {
@@ -431,7 +432,7 @@ export class SubagentManager {
     const callerDepth = caller.record.depth ?? 1;
 
     if (toolName === 'fork_subagent') {
-      return this.forkSubagent(callerId, callerDepth, input);
+      return this.forkSubagent(callerId, callerDepth, input, toolCallId);
     }
     if (toolName === 'wait_subagent') {
       return this.waitSubagent(callerId, input);
@@ -499,9 +500,10 @@ export class SubagentManager {
     callerDepth: number,
     toolName: string,
     input: Record<string, unknown>,
+    toolCallId?: string,
   ): Promise<ToolResult> {
     if (toolName === 'fork_subagent') {
-      return this.forkSubagent(callerId, callerDepth, input);
+      return this.forkSubagent(callerId, callerDepth, input, toolCallId);
     }
     if (toolName === 'wait_subagent') {
       return this.waitSubagent(callerId, input);
@@ -608,6 +610,8 @@ export class SubagentManager {
     parentId: string,
     parentDepth: number,
     input: Record<string, unknown>,
+    /** The parent's fork_subagent tool call ID, stored so the parent's chat can link to the child while it runs. */
+    forkToolCallId?: string,
   ): Promise<ToolResult> {
     if (this.disposed) {
       return { content: 'Session is closed.', preview: 'Session closed', error: true };
@@ -756,6 +760,7 @@ export class SubagentManager {
       status: 'running',
       forkContext,
       ...(role ? { role } : {}),
+      ...(isValidId(forkToolCallId) ? { forkToolCallId } : {}),
     };
 
     const session: ManagedSubagent = {

@@ -241,6 +241,39 @@ describe('subagent roles', () => {
     manager2.dispose();
   });
 
+  it('stores the parent fork tool call ID on the child record, from the root and from a child RPC', async () => {
+    const updates: Array<{ id: string; forkToolCallId?: string }> = [];
+    const registry = new SubagentRuntimeRegistry();
+    const runtime = new FakeLocalRuntime();
+    registry.register(runtime);
+    const manager = new SubagentManager({
+      rootConversationId: 'root-link',
+      workspacePath: tmpDir,
+      config: { delegationLevel: 4, maxDepth: 2, maxSubagents: 5, allowedModels: ALLOWED, autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+      onSubagentUpdate: record => updates.push({ id: record.id, forkToolCallId: record.forkToolCallId }),
+    });
+
+    const res = await manager.executeToolForAgent('root-link', 0, 'fork_subagent', { summary: 'Child', task: 'Do it' }, 'toolu_root_1');
+    const childId = JSON.parse(res.content).subagentId as string;
+    // The first update (status running) already carries the link, before the turn finishes.
+    expect(updates.find(u => u.id === childId)).toEqual({ id: childId, forkToolCallId: 'toolu_root_1' });
+    expect(readConversation(tmpDir, childId, tmpCacheRoot)?.forkToolCallId).toBe('toolu_root_1');
+
+    // A local child's own fork arrives over RPC with its tool call ID.
+    const grand = await runtime.spawned[0].onRpc('fork_subagent', { summary: 'Grandchild', task: 'Dig' }, 'fork_subagent-abc');
+    const grandId = JSON.parse(grand.content).subagentId as string;
+    expect(readConversation(tmpDir, grandId, tmpCacheRoot)?.forkToolCallId).toBe('fork_subagent-abc');
+
+    // Invalid IDs are not stored.
+    const bad = await manager.executeToolForAgent('root-link', 0, 'fork_subagent', { summary: 'Other', task: 'x' }, 'bad id!');
+    expect(readConversation(tmpDir, JSON.parse(bad.content).subagentId, tmpCacheRoot)?.forkToolCallId).toBeUndefined();
+    manager.dispose();
+  });
+
   it('drops malformed role copies when parsing stored records', () => {
     const base = { id: 'sub-1', timestamp: 1, history: [], uiMessages: [] };
     expect(parseConversationRecord({ ...base, role: REVIEWER })?.role).toEqual(REVIEWER);

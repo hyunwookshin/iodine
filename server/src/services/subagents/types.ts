@@ -416,7 +416,7 @@ export interface SubagentTurnResult {
   antigravityConversationId?: string;
 }
 
-export type SubagentRpcHandler = (toolName: string, input: Record<string, unknown>) => Promise<ToolResult>;
+export type SubagentRpcHandler = (toolName: string, input: Record<string, unknown>, toolCallId?: string) => Promise<ToolResult>;
 
 export interface SubagentSpawnParams {
   id: string;

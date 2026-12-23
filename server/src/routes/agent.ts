@@ -220,12 +220,12 @@ router.post('/agent/chat', async (req, res) => {
     subagentConfig,
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
-    onToolIntercept: async (name, input) => {
+    onToolIntercept: async (name, input, toolCallId) => {
       if (!SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return undefined;
       if (!subagentManager) {
         return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };
       }
-      return subagentManager.executeToolForAgent(rootConversationId, 0, name, input);
+      return subagentManager.executeToolForAgent(rootConversationId, 0, name, input, toolCallId);
     },
   };
 

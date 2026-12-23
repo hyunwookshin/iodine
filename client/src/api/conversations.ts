@@ -40,6 +40,8 @@ export interface ConversationRecord {
   forkContext?: SubagentForkContext;
   /** Role the subagent was forked with, copied at fork time. */
   role?: SubagentRole;
+  /** ID of the parent's `fork_subagent` tool call that started this subagent. */
+  forkToolCallId?: string;
   taskUpdates?: SubagentTaskUpdate[];
   /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
   claudeSessionId?: string;

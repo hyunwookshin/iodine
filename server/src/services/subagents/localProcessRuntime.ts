@@ -117,7 +117,7 @@ export class LocalProcessSubagentRuntime implements SubagentRuntime {
         const evt: SubagentRuntimeEvent = { type: msg.event, data: msg.data };
         for (const listener of listeners) listener(evt);
       } else if (msg.type === 'rpc') {
-        void params.onRpc(msg.toolName, msg.input)
+        void params.onRpc(msg.toolName, msg.input, msg.toolCallId)
           .catch(err => ({
             content: err instanceof Error ? err.message : String(err),
             preview: err instanceof Error ? err.message : String(err),

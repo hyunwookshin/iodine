@@ -39,7 +39,7 @@ export type WorkerToParentMessage =
       event: 'state_snapshot' | 'text_delta' | 'thought_delta' | 'tool_call' | 'tool_result' | 'command_output';
       data: Record<string, unknown>;
     }
-  | { type: 'rpc'; rpcId: string; toolName: string; input: Record<string, unknown> }
+  | { type: 'rpc'; rpcId: string; toolName: string; input: Record<string, unknown>; toolCallId?: string }
   | {
       type: 'turn_complete';
       turnId: string;
@@ -180,11 +180,11 @@ let activeAbort: { aborted: boolean } | null = null;
 const pendingRpcs = new Map<string, (result: ToolResult) => void>();
 let rpcCounter = 0;
 
-function callParentRpc(toolName: string, input: Record<string, unknown>): Promise<ToolResult> {
+function callParentRpc(toolName: string, input: Record<string, unknown>, toolCallId?: string): Promise<ToolResult> {
   return new Promise<ToolResult>((resolve) => {
     const rpcId = `rpc-${++rpcCounter}-${Date.now()}`;
     pendingRpcs.set(rpcId, resolve);
-    sendToParent({ type: 'rpc', rpcId, toolName, input });
+    sendToParent({ type: 'rpc', rpcId, toolName, input, ...(toolCallId ? { toolCallId } : {}) });
   });
 }
 
@@ -320,9 +320,9 @@ async function handleTurn(turnId: string, message: string) {
     allowedTools: new Set(initialized.allowedTools),
     autoApproveTerminal: true,
     isSubagent: true,
-    onToolIntercept: async (toolName, input) => {
+    onToolIntercept: async (toolName, input, toolCallId) => {
       if (!RPC_TOOLS.has(toolName)) return undefined;
-      return callParentRpc(toolName, input);
+      return callParentRpc(toolName, input, toolCallId);
     },
   };
 
