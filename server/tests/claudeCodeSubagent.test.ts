@@ -14,6 +14,8 @@ import {
   computeClaudeCodeDisallowedTools,
   encodeClaudeProjectDir,
   parseClaudeSessionJsonl,
+  probeClaudeCodeStatus,
+  resolveClaudeExecutable,
   syncClaudeCodeSessionRecord,
 } from '../src/services/subagents/claudeCode';
 import {
@@ -42,6 +44,24 @@ import fs from 'fs';
 import path from 'path';
 
 const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  process.stdout.write('2.1.292 (Claude Code)\\n');
+  process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'status') {
+  if (process.env.FAKE_CLAUDE_SIGNED_OUT === '1') {
+    process.stdout.write(JSON.stringify({ loggedIn: false, authMethod: 'none' }) + '\\n');
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: 'dev@example.com',
+    subscriptionType: 'max',
+    hasApiKey: 'ANTHROPIC_API_KEY' in process.env,
+  }) + '\\n');
+  process.exit(0);
+}
 const logFile = path.join(process.cwd(), '.fake-claude-invocations.jsonl');
 let prompt = '';
 process.stdin.setEncoding('utf8');
@@ -488,6 +508,54 @@ describe('Claude Code headless subagent runtime', () => {
     expect(recovered.status).toBe('completed');
     expect(recovered.history).toHaveLength(2);
     expect(recovered.history[1].content).toBe('Finished in console');
+  });
+
+  it('probes missing, signed-out, signed-in, and ~/.local/bin/claude off-PATH binaries cleanly', async () => {
+    const missing = await probeClaudeCodeStatus(path.join(tmpDir, 'does-not-exist-claude'));
+    expect(missing.installed).toBe(false);
+    expect(missing.authenticated).toBe(false);
+
+    const prevKey = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'sk-ant-should-not-leak';
+    try {
+      const signedIn = await probeClaudeCodeStatus(fakeClaudeScript);
+      expect(signedIn.installed).toBe(true);
+      expect(signedIn.onPath).toBe(false);
+      expect(signedIn.version).toContain('2.1.292');
+      expect(signedIn.authenticated).toBe(true);
+      expect(signedIn.authMethod).toBe('claude.ai');
+      expect(signedIn.authDetail).toContain('dev@example.com');
+      expect(signedIn.authDetail).toContain('max');
+    } finally {
+      if (prevKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prevKey;
+    }
+
+    process.env.FAKE_CLAUDE_SIGNED_OUT = '1';
+    try {
+      const signedOut = await probeClaudeCodeStatus(fakeClaudeScript);
+      expect(signedOut.installed).toBe(true);
+      expect(signedOut.authenticated).toBe(false);
+    } finally {
+      delete process.env.FAKE_CLAUDE_SIGNED_OUT;
+    }
+
+    const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'iodine-cc-home-'));
+    const prevHome = process.env.HOME;
+    const prevPath = process.env.PATH;
+    try {
+      const localBin = path.join(fakeHome, '.local', 'bin');
+      fs.mkdirSync(localBin, { recursive: true });
+      const installedClaude = path.join(localBin, 'claude');
+      fs.writeFileSync(installedClaude, '#!/bin/sh\necho claude 2.0\n', { mode: 0o755 });
+      process.env.HOME = fakeHome;
+      process.env.PATH = '/usr/bin:/bin';
+      expect(resolveClaudeExecutable()).toBe(installedClaude);
+    } finally {
+      process.env.HOME = prevHome;
+      process.env.PATH = prevPath;
+      fs.rmSync(fakeHome, { recursive: true, force: true });
+    }
   });
 });
 

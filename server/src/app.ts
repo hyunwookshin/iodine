@@ -16,6 +16,7 @@ import ttsRouter from './routes/tts';
 import sttRouter from './routes/stt';
 import meetingRouter from './routes/meeting';
 import antigravityRouter from './routes/antigravity';
+import claudeCodeRouter from './routes/claudeCode';
 
 /**
  * Express 4 does not catch rejected promises returned by async route handlers.
@@ -99,6 +100,7 @@ export function createApp() {
   app.use('/api', wrapRouterAsync(sttRouter));
   app.use('/api', wrapRouterAsync(meetingRouter));
   app.use('/api', wrapRouterAsync(antigravityRouter));
+  app.use('/api', wrapRouterAsync(claudeCodeRouter));
 
   // In production (npm install -g iodine), serve the pre-built Vite client.
   // __dirname is server/dist/, so ../../client/dist resolves to the package root's client/dist.

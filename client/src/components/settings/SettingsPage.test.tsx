@@ -125,6 +125,48 @@ describe('SettingsPage', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
+  it('guides the user through Claude Code CLI setup from unconfigured to verified run and auto-enables it', async () => {
+    const onRunInTerminal = vi.fn();
+    let statusCall = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/claude-code/status')) {
+        statusCall += 1;
+        const body = statusCall === 1
+          ? { installed: false, executablePath: null, onPath: false, version: null, authenticated: false, authMethod: null, authDetail: 'Not installed' }
+          : { installed: true, executablePath: '/Users/me/.local/bin/claude', onPath: false, version: '2.1.292 (Claude Code)', authenticated: true, authMethod: 'claude.ai', authDetail: 'Signed in via claude.ai (dev@example.com, max)' };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/claude-code/test-run')) {
+        return new Response(
+          JSON.stringify({ ok: true, sessionId: 'cc-sess-verified-1', response: 'CLAUDE_OK' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    renderPage({ workspacePath: '/Users/me/repo', onRunInTerminal });
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+    fireEvent.click(screen.getByTestId('open-claude-code-setup'));
+
+    await waitFor(() => expect(screen.getByText(/Not detected on PATH or in ~\/\.local\/bin/i)).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Install in Terminal' }));
+    expect(onRunInTerminal).toHaveBeenCalledWith('curl -fsSL https://claude.ai/install.sh | bash');
+
+    fireEvent.click(screen.getByRole('button', { name: /Re-check/i }));
+    await waitFor(() => expect(screen.getByText(/Found at \/Users\/me\/\.local\/bin\/claude.*using it directly/i)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check Auth' }));
+    expect(onRunInTerminal).toHaveBeenCalledWith('/Users/me/.local/bin/claude auth status --text');
+
+    fireEvent.click(screen.getByTestId('claude-run-test-btn'));
+    await waitFor(() => expect(screen.getByTestId('claude-test-result').textContent).toContain('CLAUDE_OK'));
+    expect(screen.getByTestId('claude-test-result').textContent).toContain('cc-sess-verified-1');
+    expect(saved['assistant.subagentModels']).toContain('claude-code');
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
   it('grays out the delegation slider with a prerequisite notice until auto-approve is enabled', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));

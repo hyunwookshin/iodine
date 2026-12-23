@@ -1,4 +1,11 @@
 export {
+  buildSanitizedClaudeEnv,
+  isClaudeExecutableOnPath,
+  probeClaudeCodeStatus,
+  resolveClaudeExecutable,
+  type ClaudeCodeStatus,
+} from './binary';
+export {
   ClaudeCodeSubagentRuntime,
   buildClaudeCodeArgs,
   computeClaudeCodeDisallowedTools,

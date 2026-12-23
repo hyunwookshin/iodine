@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
-import { ANTIGRAVITY_MODEL_ID, getSettingDefinition, useSettings, type SettingDefinition, type SettingKey, type SettingsValues } from '../../settings';
+import { ANTIGRAVITY_MODEL_ID, CLAUDE_CODE_MODEL_ID, getSettingDefinition, useSettings, type SettingDefinition, type SettingKey, type SettingsValues } from '../../settings';
 import { AntigravitySetupDialog } from './AntigravitySetupDialog';
+import { ClaudeCodeSetupDialog } from './ClaudeCodeSetupDialog';
 
 const inputStyle: CSSProperties = {
   background: 'var(--color-bg-sidebar)',
@@ -18,11 +19,12 @@ interface ControlProps {
   value: unknown;
   disabled?: boolean;
   onChange: (value: unknown) => void;
+  onOpenClaudeCodeSetup?: () => void;
   onOpenAntigravitySetup?: () => void;
 }
 
 /** One renderer per setting type — add a case here when adding a new type to the schema. */
-function SettingControl({ id, def, value, disabled = false, onChange, onOpenAntigravitySetup }: ControlProps) {
+function SettingControl({ id, def, value, disabled = false, onChange, onOpenClaudeCodeSetup, onOpenAntigravitySetup }: ControlProps) {
   switch (def.type) {
     case 'boolean':
       return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={e => onChange(e.currentTarget.checked)} />;
@@ -173,6 +175,25 @@ function SettingControl({ id, def, value, disabled = false, onChange, onOpenAnti
                             )}
                             <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
                           </label>
+                          {isClaude && onOpenClaudeCodeSetup && (
+                            <button
+                              type="button"
+                              data-testid="open-claude-code-setup"
+                              onClick={onOpenClaudeCodeSetup}
+                              style={{
+                                padding: '4px 10px',
+                                borderRadius: 'var(--radius-xs, 4px)',
+                                border: '1px solid var(--color-claude-code-border)',
+                                background: 'var(--color-bg-sidebar)',
+                                color: 'var(--color-claude-code)',
+                                fontSize: 11,
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Setup &amp; Verify…
+                            </button>
+                          )}
                           {isAgy && onOpenAntigravitySetup && (
                             <button
                               type="button"
@@ -329,6 +350,7 @@ export function SettingRow({
   onRunInTerminal?: (cmd: string) => void;
 }) {
   const { values, setSetting, resetSetting, isModified } = useSettings();
+  const [showClaudeCodeSetup, setShowClaudeCodeSetup] = useState(false);
   const [showAntigravitySetup, setShowAntigravitySetup] = useState(false);
   const def = getSettingDefinition(settingKey);
   const modified = isModified(settingKey);
@@ -339,10 +361,10 @@ export function SettingRow({
     setSetting(settingKey, value as SettingsValues[SettingKey]);
   };
 
-  const enableAntigravityInSettings = () => {
+  const enableModelInSettings = (modelId: string) => {
     const current = values['assistant.subagentModels'];
-    if (!current.includes(ANTIGRAVITY_MODEL_ID)) {
-      setSetting('assistant.subagentModels', [...current, ANTIGRAVITY_MODEL_ID]);
+    if (!current.includes(modelId)) {
+      setSetting('assistant.subagentModels', [...current, modelId]);
     }
   };
 
@@ -418,15 +440,25 @@ export function SettingRow({
             value={values[settingKey]}
             disabled={prerequisiteUnmet}
             onChange={onChange}
+            onOpenClaudeCodeSetup={settingKey === 'assistant.subagentModels' ? () => setShowClaudeCodeSetup(true) : undefined}
             onOpenAntigravitySetup={settingKey === 'assistant.subagentModels' ? () => setShowAntigravitySetup(true) : undefined}
           />
         </div>
+      )}
+      {showClaudeCodeSetup && (
+        <ClaudeCodeSetupDialog
+          workspacePath={workspacePath}
+          isEnabledInSettings={values['assistant.subagentModels'].includes(CLAUDE_CODE_MODEL_ID)}
+          onEnableInSettings={() => enableModelInSettings(CLAUDE_CODE_MODEL_ID)}
+          onRunInTerminal={onRunInTerminal}
+          onClose={() => setShowClaudeCodeSetup(false)}
+        />
       )}
       {showAntigravitySetup && (
         <AntigravitySetupDialog
           workspacePath={workspacePath}
           isEnabledInSettings={values['assistant.subagentModels'].includes(ANTIGRAVITY_MODEL_ID)}
-          onEnableInSettings={enableAntigravityInSettings}
+          onEnableInSettings={() => enableModelInSettings(ANTIGRAVITY_MODEL_ID)}
           onRunInTerminal={onRunInTerminal}
           onClose={() => setShowAntigravitySetup(false)}
         />

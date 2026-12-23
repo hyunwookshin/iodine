@@ -7,6 +7,7 @@ import {
   type ClaudeUiBlock,
   type ClaudeUiMessage,
 } from './transcript';
+import { buildSanitizedClaudeEnv, resolveClaudeExecutable } from './binary';
 import {
   CLAUDE_CODE_MODEL_ID,
   RUNTIME_CAPABILITIES,
@@ -98,17 +99,6 @@ export function buildClaudeCodeArgs(params: {
   return args;
 }
 
-function buildSanitizedEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  // Prevent Claude Code from refusing execution if the server itself was launched from a Claude Code shell.
-  delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
-  // Strip Iodine's API key so Claude Code uses the user's logged-in Claude Code account/subscription quota instead of API billing.
-  delete env.ANTHROPIC_API_KEY;
-  delete env.ANTHROPIC_AUTH_TOKEN;
-  return env;
-}
-
 /**
  * Runs a subagent via headless Claude Code CLI (`claude -p --output-format stream-json --verbose`),
  * captures its persistent Claude Code session ID, streams thoughts/tools/text into Iodine's UI,
@@ -117,15 +107,15 @@ function buildSanitizedEnv(): NodeJS.ProcessEnv {
 export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
   readonly kind = CLAUDE_CODE_MODEL_ID;
   readonly capabilities = RUNTIME_CAPABILITIES['claude-code'];
-  private readonly executable: string;
+  private readonly executableOverride?: string;
 
   constructor(options: ClaudeCodeRuntimeOptions = {}) {
-    this.executable = options.executable ?? process.env.IODINE_CLAUDE_BIN ?? 'claude';
+    this.executableOverride = options.executable;
   }
 
   async spawn(params: SubagentSpawnParams): Promise<SubagentHandle> {
     ensureShutdownHooks();
-    const executable = this.executable;
+    const executableOverride = this.executableOverride;
 
     const listeners = new Set<(event: SubagentRuntimeEvent) => void>();
     let history: ChatMessage[] = Array.isArray(params.initialHistory) ? [...params.initialHistory] : [];
@@ -174,6 +164,17 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
           return Promise.resolve({
             text: '',
             error: 'Claude Code subagent was disposed.',
+            history,
+            uiMessages,
+            ...(claudeSessionId ? { claudeSessionId } : {}),
+          });
+        }
+
+        const executable = resolveClaudeExecutable(executableOverride);
+        if (!executable) {
+          return Promise.resolve({
+            text: '',
+            error: 'Claude Code CLI ("claude") is not installed or not on PATH. Open Settings → Assistant → Claude Code Setup to install and sign in.',
             history,
             uiMessages,
             ...(claudeSessionId ? { claudeSessionId } : {}),
@@ -372,7 +373,7 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
           try {
             child = spawn(executable, args, {
               cwd: params.workspacePath || process.cwd(),
-              env: buildSanitizedEnv(),
+              env: buildSanitizedClaudeEnv(),
               stdio: ['pipe', 'pipe', 'pipe'],
             });
           } catch (err) {
