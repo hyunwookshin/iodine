@@ -379,7 +379,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
   const [redactSecretsEnabled] = useSetting('privacy.redactSecrets');
-  const { uiMessages, history, activeConversationId, activeSummary, liveSubagents, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
+  const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
   // Keep a ref to sendMessage so callbacks (like transcribeAndSend) never capture a stale closure.
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -520,14 +520,24 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const mergedConversations = useMemo(() => {
     const map = new Map<string, ConversationRecord>();
     for (const c of pastConversations) map.set(c.id, c);
-    if (uiMessages.length > 0 && !map.has(activeConversationId)) {
-      map.set(activeConversationId, {
-        id: activeConversationId,
-        timestamp: uiMessages[0]?.timestamp ?? Date.now(),
-        history,
-        uiMessages,
-        summary: activeSummary ?? 'Current chat',
-      });
+    if (uiMessages.length > 0) {
+      const existingActive = map.get(activeConversationId);
+      if (!existingActive) {
+        map.set(activeConversationId, {
+          id: activeConversationId,
+          timestamp: uiMessages[0]?.timestamp ?? Date.now(),
+          history,
+          uiMessages,
+          summary: activeSummary ?? 'Current chat',
+          ...(activeIcon ? { icon: activeIcon } : {}),
+        });
+      } else if ((activeSummary && !existingActive.summary) || (activeIcon && !existingActive.icon)) {
+        map.set(activeConversationId, {
+          ...existingActive,
+          ...(activeSummary && !existingActive.summary ? { summary: activeSummary } : {}),
+          ...(activeIcon && !existingActive.icon ? { icon: activeIcon } : {}),
+        });
+      }
     }
     for (const sub of Object.values(liveSubagents)) {
       map.set(sub.id, sub);
@@ -548,7 +558,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       }
     }
     return Array.from(map.values());
-  }, [pastConversations, liveSubagents, uiMessages, history, activeConversationId, activeSummary, fetchedSubagent]);
+  }, [pastConversations, liveSubagents, uiMessages, history, activeConversationId, activeSummary, activeIcon, fetchedSubagent]);
 
   const externalSubagentProviders = useMemo(() => {
     const map = new Map<string, ExternalSessionProvider>();

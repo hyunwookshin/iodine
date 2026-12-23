@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { ConversationRecord } from '../../api/conversations';
+import { ConversationIcon } from './ConversationIcon';
 
 export interface ConversationTreeIndex {
   byId: Map<string, ConversationRecord>;
@@ -119,19 +120,27 @@ export function AncestryBreadcrumb({
               }}
               title={label}
             >
-              <span
-                aria-hidden="true"
-                style={{
-                  color: isClaudeCodeConversation(node)
-                    ? 'var(--color-claude-code)'
-                    : isAntigravityConversation(node)
-                      ? 'var(--color-antigravity)'
-                      : '#4ec9b0',
-                  fontSize: 11,
-                }}
-              >
-                •
-              </span>
+              {isClaudeCodeConversation(node) || isAntigravityConversation(node) || !node.icon ? (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    color: isClaudeCodeConversation(node)
+                      ? 'var(--color-claude-code)'
+                      : isAntigravityConversation(node)
+                        ? 'var(--color-antigravity)'
+                        : '#4ec9b0',
+                    fontSize: 11,
+                  }}
+                >
+                  •
+                </span>
+              ) : (
+                <ConversationIcon
+                  name={node.icon}
+                  size={12}
+                  style={{ color: '#4ec9b0' }}
+                />
+              )}
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
             </span>
           );
@@ -380,7 +389,7 @@ export function ConversationTreeList({
                 onMouseLeave={e => (e.currentTarget.style.background = 'none')}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  {isExternalCli && (
+                  {isExternalCli ? (
                     <span
                       aria-hidden="true"
                       style={{
@@ -391,7 +400,9 @@ export function ConversationTreeList({
                         flexShrink: 0,
                       }}
                     />
-                  )}
+                  ) : conv.icon ? (
+                    <ConversationIcon name={conv.icon} size={13} />
+                  ) : null}
                   <span style={{ fontSize: 12, color: 'var(--color-text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {title}
                   </span>

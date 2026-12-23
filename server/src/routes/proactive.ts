@@ -5,6 +5,11 @@ import { GoogleGenAI } from '@google/genai';
 import { loadApiKey } from '../services/anthropicAgent';
 import { loadOpenAIKey } from '../services/openaiAgent';
 import { loadGeminiKey } from '../services/geminiAgent';
+import {
+  CONVERSATION_ICON_NAMES,
+  DEFAULT_CONVERSATION_ICON,
+  parseConversationSummaryResponse,
+} from '../services/conversationIcons';
 import { PROACTIVE_REPHRASE_SYSTEM } from '../prompts/proactiveSystem';
 import { WATCH_SYSTEM } from '../prompts/watchSystem';
 
@@ -226,7 +231,11 @@ router.post('/proactive/meeting-summary', async (req, res) => {
   }
 });
 
-const CONVERSATION_SUMMARY_SYSTEM = `Summarize this conversation in one short phrase of 5–8 words. Focus on the main task or question. No punctuation at the end. No quotes. Examples: "Debugging the auth token refresh flow", "Adding dark mode to the editor", "Explaining the React reconciliation algorithm"`;
+const CONVERSATION_SUMMARY_SYSTEM = `Summarize this conversation and pick the single best matching icon.
+Return ONLY valid JSON with two string fields: {"summary": "...", "icon": "..."} (no markdown fences, no extra text).
+- "summary": one short phrase of 5–8 words focusing on the main task or question. No punctuation at the end. No quotes. Examples: "Debugging the auth token refresh flow", "Adding dark mode to the editor", "Explaining the React reconciliation algorithm".
+- "icon": choose ONE kebab-case icon name from this exact list (use "${DEFAULT_CONVERSATION_ICON}" if none clearly fits):
+${(CONVERSATION_ICON_NAMES as readonly string[]).join(', ')}`;
 
 router.post('/proactive/conversation-summary', async (req, res) => {
   const { history, provider, model } = req.body as {
@@ -235,24 +244,28 @@ router.post('/proactive/conversation-summary', async (req, res) => {
     model: string;
   };
 
-  const userContent = history.map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n');
+  const rawUserContent = history.map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`).join('\n\n');
+  // Keep long extended conversations concise so summary + icon generation stays fast and within limits.
+  const userContent = rawUserContent.length > 14_000
+    ? `${rawUserContent.slice(0, 6_000)}\n\n[... middle of conversation omitted ...]\n\n${rawUserContent.slice(-6_000)}`
+    : rawUserContent;
 
   try {
-    let summary = '';
+    let rawOutput = '';
 
     if (provider === 'anthropic') {
       const client = new Anthropic({ apiKey: await loadApiKey() });
       const response = await client.messages.create({
         model,
-        max_tokens: 200,
+        max_tokens: 300,
         system: CONVERSATION_SUMMARY_SYSTEM,
         messages: [{ role: 'user', content: userContent }],
       });
-      summary = response.content
+      rawOutput = response.content
         .flatMap(b => (b.type === 'text' ? [b.text] : []))
         .join('')
         .trim();
-      if (!summary) {
+      if (!rawOutput) {
         console.warn('[conversation-summary] empty Anthropic response', {
           model,
           stop_reason: response.stop_reason,
@@ -264,13 +277,19 @@ router.post('/proactive/conversation-summary', async (req, res) => {
       const client = new OpenAI({ apiKey: await loadOpenAIKey() });
       const response = await client.chat.completions.create({
         model,
-        max_completion_tokens: 40,
+        max_completion_tokens: 1000,
         messages: [
           { role: 'system', content: CONVERSATION_SUMMARY_SYSTEM },
           { role: 'user', content: userContent },
         ],
       });
-      summary = response.choices[0]?.message?.content?.trim() ?? '';
+      rawOutput = response.choices[0]?.message?.content?.trim() ?? '';
+      if (!rawOutput) {
+        console.warn('[conversation-summary] empty OpenAI response', {
+          model,
+          finishReason: response.choices[0]?.finish_reason,
+        });
+      }
 
     } else {
       const ai = new GoogleGenAI({ apiKey: await loadGeminiKey() });
@@ -279,13 +298,26 @@ router.post('/proactive/conversation-summary', async (req, res) => {
         contents: [{ role: 'user', parts: [{ text: userContent }] }],
         config: { systemInstruction: CONVERSATION_SUMMARY_SYSTEM },
       });
-      summary = response.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
+      const parts = response.candidates?.[0]?.content?.parts ?? [];
+      rawOutput = parts
+        .filter((p) => p.text && !p.thought)
+        .map((p) => p.text)
+        .join('')
+        .trim();
+      if (!rawOutput) {
+        console.warn('[conversation-summary] empty Gemini response', {
+          model,
+          finishReason: response.candidates?.[0]?.finishReason,
+          partCount: parts.length,
+        });
+      }
     }
 
-    res.json({ summary: summary || null });
+    const { summary, icon } = parseConversationSummaryResponse(rawOutput);
+    res.json({ summary, icon: summary ? icon : null });
   } catch (err) {
     console.error('[conversation-summary] failed', { provider, model, err });
-    res.json({ summary: null });
+    res.json({ summary: null, icon: null });
   }
 });
 

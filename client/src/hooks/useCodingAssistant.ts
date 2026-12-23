@@ -150,7 +150,9 @@ export function useCodingAssistant(
   const failedSaveRef = useRef<PendingConversationSave | null>(null);
   const pendingProactiveContextRef = useRef<(() => Promise<string>) | null>(null);
   const hasSummaryRef = useRef(false);
+  const hasIconRef = useRef(false);
   const summaryRef = useRef<string | undefined>(undefined);
+  const iconRef = useRef<string | undefined>(undefined);
   const eventContextQueueRef = useRef(createEventContextQueue());
   const armedReplyRef = useRef<string | null>(null);
 
@@ -180,7 +182,9 @@ export function useCodingAssistant(
     pendingProactiveContextRef.current = null;
     armedReplyRef.current = null;
     hasSummaryRef.current = false;
+    hasIconRef.current = false;
     summaryRef.current = undefined;
+    iconRef.current = undefined;
     pendingSaveRef.current = null;
     failedSaveRef.current = null;
     conversationIdRef.current = uid();
@@ -208,8 +212,9 @@ export function useCodingAssistant(
       timestamp: Date.now(),
       history: pending.history,
       uiMessages: normalizeForSave(uiMessages),
-      // Carry the summary forward so later saves don't wipe the recent-list label.
+      // Carry the summary & icon forward so later saves don't wipe the recent-list label.
       ...(summaryRef.current ? { summary: summaryRef.current } : {}),
+      ...(iconRef.current ? { icon: iconRef.current } : {}),
     };
     void saveConversation(pending.workspacePath, record)
       .then(() => {
@@ -905,13 +910,14 @@ export function useCodingAssistant(
               };
               setConversationSaveRevision(revision => revision + 1);
 
-              // After the 3rd assistant reply, generate a summary in the background
-              // and re-save the conversation with it so the recent list shows a label.
+              // After the 3rd assistant reply (or on the next reply of an older summarized thread
+              // missing an icon), generate a summary and/or icon in the background and re-save
+              // without overwriting an existing summary.
               const assistantCount = finalHistory.filter(m => m.role === 'assistant').length;
-              if (assistantCount >= 3 && !hasSummaryRef.current) {
+              if ((assistantCount >= 3 || hasSummaryRef.current) && !(hasSummaryRef.current && hasIconRef.current)) {
                 void (async () => {
                   try {
-                    const resp = await fetch('/api/proactive/conversation-summary', {
+                    const resp = await fetch(`${API_BASE}/api/proactive/conversation-summary`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
@@ -924,16 +930,26 @@ export function useCodingAssistant(
                       }),
                     });
                     if (!resp.ok || sendGeneration !== sessionGenerationRef.current) return;
-                    const { summary } = await resp.json() as { summary: string | null };
-                    if (!summary) return;
-                    hasSummaryRef.current = true;
-                    summaryRef.current = summary;
+                    const { summary, icon } = await resp.json() as { summary: string | null; icon?: string | null };
+                    const nextSummary = summaryRef.current || summary || undefined;
+                    const parsedIcon = typeof icon === 'string' && icon.trim() ? icon.trim() : undefined;
+                    const nextIcon = iconRef.current || parsedIcon;
+                    if (!nextSummary && !nextIcon) return;
+                    if (nextSummary) {
+                      hasSummaryRef.current = true;
+                      summaryRef.current = nextSummary;
+                    }
+                    if (nextIcon) {
+                      hasIconRef.current = true;
+                      iconRef.current = nextIcon;
+                    }
                     await saveConversation(sendWorkspacePath, {
                       id: sendConversationId,
                       timestamp: Date.now(),
                       history: finalHistory,
                       uiMessages: normalizeForSave(uiMessagesRef.current),
-                      summary,
+                      ...(nextSummary ? { summary: nextSummary } : {}),
+                      ...(nextIcon ? { icon: nextIcon } : {}),
                     });
                     setConversationSaveRevision(r => r + 1);
                   } catch { /* best effort — summary is optional */ }
@@ -1054,7 +1070,9 @@ export function useCodingAssistant(
     setLiveSubagents({});
     // Drop the previous conversation's label so it isn't stamped onto the new one.
     hasSummaryRef.current = false;
+    hasIconRef.current = false;
     summaryRef.current = undefined;
+    iconRef.current = undefined;
     setUiMessages([]);
     setHistory([]);
   }, []);
@@ -1078,7 +1096,9 @@ export function useCodingAssistant(
     setActiveConversationId(record.id);
     setLiveSubagents({});
     hasSummaryRef.current = !!record.summary;
+    hasIconRef.current = !!record.icon;
     summaryRef.current = record.summary;
+    iconRef.current = record.icon;
     setUiMessages(record.uiMessages);
     setHistory(record.history);
   }, []);
@@ -1113,6 +1133,7 @@ export function useCodingAssistant(
     history,
     activeConversationId,
     activeSummary: summaryRef.current,
+    activeIcon: iconRef.current,
     liveSubagents,
     isLoading,
     isWatching,

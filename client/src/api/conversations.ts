@@ -26,6 +26,8 @@ export interface ConversationRecord {
   history: HistoryMessage[];
   uiMessages: UIMessage[];
   summary?: string;
+  /** Optional Lucide kebab-case icon name chosen alongside the summary. */
+  icon?: string;
   /** Optional subagent metadata — omitted for root/legacy conversations. */
   parentId?: string;
   rootId?: string;

@@ -28,6 +28,8 @@ export interface ConversationRecord {
   history: ChatMessage[];
   uiMessages: unknown[];
   summary?: string;
+  /** Optional Lucide kebab-case icon name chosen alongside the summary. */
+  icon?: string;
   /** Optional subagent metadata — omitted for root/legacy conversations. */
   parentId?: string;
   rootId?: string;
@@ -182,6 +184,9 @@ export function parseConversationRecord(value: unknown): ConversationRecord | nu
 
   if (typeof value.summary === 'string' && value.summary.length <= 500) {
     record.summary = value.summary;
+  }
+  if (typeof value.icon === 'string' && value.icon.length > 0 && value.icon.length <= 64) {
+    record.icon = value.icon;
   }
   if (isValidId(value.parentId)) {
     record.parentId = value.parentId;

@@ -3,7 +3,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationRecord } from '../../api/conversations';
-import { ConversationTreeList } from './ConversationTreeList';
+import { AncestryBreadcrumb, ConversationTreeList } from './ConversationTreeList';
+import { CONVERSATION_ICONS } from './ConversationIcon';
 import { ClaudeSessionIdDialog } from './ClaudeSessionIdDialog';
 
 afterEach(() => {
@@ -303,6 +304,52 @@ describe('ClaudeSessionIdDialog', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Open in agy Terminal' }));
     expect(onOpenInTerminal).toHaveBeenCalledWith(`'/Users/me/.gemini/bin/agy' --conversation agy-conv-789`);
+  });
+
+  it('renders mapped Lucide icons beside conversation titles, filled dot fallback, and skips external CLI rows', () => {
+    expect(Object.keys(CONVERSATION_ICONS)).toHaveLength(100);
+
+    const { container } = render(
+      <>
+        <ConversationTreeList
+          conversations={[
+            conv({ id: 'icon-known', timestamp: 5000, summary: 'Fix login bug', icon: 'bug' }),
+            conv({ id: 'icon-unknown', timestamp: 4000, summary: 'Mystery task', icon: 'not-a-real-icon' }),
+            conv({ id: 'icon-missing', timestamp: 3000, summary: 'Older chat' }),
+            conv({ id: 'icon-cc-root', timestamp: 2000, summary: 'Parent with CLI child' }),
+            conv({ id: 'icon-cc-sub', parentId: 'icon-cc-root', rootId: 'icon-cc-root', depth: 1, runtime: 'claude-code', provider: 'claude-code', model: 'claude-opus-5-5', status: 'completed', timestamp: 2100, summary: 'Claude Code task', icon: 'bug' }),
+            conv({ id: 'icon-agy-sub', parentId: 'icon-cc-root', rootId: 'icon-cc-root', depth: 1, runtime: 'antigravity', provider: 'antigravity', model: 'gemini-4-neon', status: 'completed', timestamp: 2200, summary: 'Antigravity task', icon: 'rocket' }),
+          ]}
+          formatDate={() => 'Today'}
+          onSelectConversation={vi.fn()}
+          onDeleteConversation={vi.fn()}
+        />
+        <AncestryBreadcrumb
+          chain={[conv({ id: 'crumb-1', timestamp: 4000, summary: 'Fix login bug', icon: 'shield' })]}
+          formatDate={() => 'Today'}
+          onSelect={vi.fn()}
+        />
+      </>,
+    );
+
+    expect(
+      container.querySelector('[data-conversation-id="icon-known"] [data-conversation-icon]')?.getAttribute('data-conversation-icon'),
+    ).toBe('bug');
+    const unknownIcon = container.querySelector('[data-conversation-id="icon-unknown"] [data-conversation-icon]');
+    expect(unknownIcon?.getAttribute('data-conversation-icon')).toBe('circle-dot');
+    expect(unknownIcon?.getAttribute('data-filled-dot')).toBe('true');
+
+    // Older conversations with no icon set render no icon/dot at all until updated
+    expect(container.querySelector('[data-conversation-id="icon-missing"] [data-conversation-icon]')).toBeNull();
+
+    expect(
+      container.querySelector('[data-ancestry-current="true"] [data-conversation-icon]')?.getAttribute('data-conversation-icon'),
+    ).toBe('shield');
+
+    // Expand parent to verify Claude Code & Antigravity subagents keep only their colored dot (no ConversationIcon)
+    fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Parent with CLI child/i }));
+    expect(container.querySelector('[data-conversation-id="icon-cc-sub"] [data-conversation-icon]')).toBeNull();
+    expect(container.querySelector('[data-conversation-id="icon-agy-sub"] [data-conversation-icon]')).toBeNull();
   });
 });
 
