@@ -30,6 +30,7 @@ import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
   normalizeDelegationLevel,
+  sanitizeSubagentRoles,
   type SubagentConfig,
 } from '../services/subagents/types';
 import { isValidId } from '../services/conversationStore';
@@ -142,6 +143,7 @@ router.post('/agent/chat', async (req, res) => {
       allowedModels?: unknown;
       optimizeSubscriptionUsage?: unknown;
       checkCliQuota?: unknown;
+      roles?: unknown;
     };
   };
   // Firewall defaults on; only an explicit `false` from the client disables it.
@@ -171,6 +173,7 @@ router.post('/agent/chat', async (req, res) => {
       : [...DEFAULT_SUBAGENT_CONFIG.allowedModels],
     autoApproveAll: autoApproveAll === true,
     optimizeSubscriptionUsage: rawSubagentConfig?.optimizeSubscriptionUsage === true || rawSubagentConfig?.checkCliQuota === true,
+    roles: sanitizeSubagentRoles(rawSubagentConfig?.roles),
   };
 
   res.setHeader('Content-Type', 'text/event-stream');

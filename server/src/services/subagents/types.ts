@@ -1,14 +1,17 @@
 import type { ChatMessage } from '../chatAttachments';
+import { parseSubagentRole } from '../conversationStore';
 import type {
   SubagentForkContext,
+  SubagentRole,
   SubagentRuntimeKind,
+  SubagentSophistication,
   SubagentStatus,
   SubagentTaskUpdate,
 } from '../conversationStore';
 import type { ToolResult } from '../fileTools';
 import type { CliQuotaSnapshot } from './quota';
 
-export type { SubagentForkContext, SubagentRuntimeKind, SubagentStatus, SubagentTaskUpdate };
+export type { SubagentForkContext, SubagentRole, SubagentRuntimeKind, SubagentSophistication, SubagentStatus, SubagentTaskUpdate };
 
 export interface SubagentCapabilities {
   canEditFiles: boolean;
@@ -140,14 +143,75 @@ export function inferModelSpec(modelId: string): SubagentModelSpec | null {
 export function resolveAntigravityGeminiModel(
   requestedModel: string | undefined,
   allowedModelIds: readonly string[],
+  sophistication?: SubagentSophistication,
 ): SubagentModelSpec {
   const approvedGemini = allowedModelIds
     .map(inferModelSpec)
     .filter((s): s is SubagentModelSpec => s !== null && s.provider === 'google');
   const requested = requestedModel?.trim();
   return approvedGemini.find(s => s.model === requested)
-    ?? approvedGemini[0]
+    ?? (sophistication ? pickModelForSophistication(approvedGemini, sophistication) : approvedGemini[0])
     ?? FALLBACK_SUBAGENT_MODEL;
+}
+
+const SOPHISTICATION_RANK: Record<SubagentSophistication, number> = { basic: 0, standard: 1, advanced: 2 };
+
+/** Model-family patterns → sophistication tier. Models matching none count as `standard`. */
+const SOPHISTICATION_RULES: ReadonlyArray<readonly [RegExp, SubagentSophistication]> = [
+  [/^claude-(opus|fable)-/, 'advanced'],
+  [/^claude-sonnet-/, 'standard'],
+  [/^claude-haiku-/, 'basic'],
+  [/^gemini-.*neon/, 'advanced'],
+  [/^gemini-.*helium/, 'standard'],
+  [/^gemini-.*hydrogen/, 'basic'],
+  [/^gpt-.*astra/, 'advanced'],
+  [/^gpt-.*sol/, 'standard'],
+  [/^gpt-.*luna/, 'basic'],
+];
+
+export function modelSophistication(modelId: string): SubagentSophistication {
+  return SOPHISTICATION_RULES.find(([re]) => re.test(modelId))?.[1] ?? 'standard';
+}
+
+/**
+ * Picks the model in `pool` closest to the wanted tier: an exact tier first, then the nearest
+ * tier, preferring the more capable one on a tie. Within a tier, the first in pool order wins
+ * (pool order follows the user's approved list). Returns null for an empty pool.
+ */
+export function pickModelForSophistication(
+  pool: readonly SubagentModelSpec[],
+  wanted: SubagentSophistication,
+): SubagentModelSpec | null {
+  let best: SubagentModelSpec | null = null;
+  let bestScore = Infinity;
+  for (const spec of pool) {
+    const rank = SOPHISTICATION_RANK[modelSophistication(spec.model)];
+    const distance = Math.abs(rank - SOPHISTICATION_RANK[wanted]);
+    // Distance dominates; on equal distance the higher tier scores lower (better).
+    const score = distance * 10 - rank;
+    if (score < bestScore) {
+      best = spec;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+/**
+ * Picks the model for a local subagent wrapped in a role: the requested model if it is an
+ * approved non-CLI model, else the approved non-CLI model nearest the role's sophistication.
+ * Returns null when no non-CLI model is approved.
+ */
+export function resolveLocalModelForRole(
+  requestedModel: string | undefined,
+  allowedModelIds: readonly string[],
+  sophistication: SubagentSophistication,
+): SubagentModelSpec | null {
+  const pool = allowedModelIds
+    .map(inferModelSpec)
+    .filter((s): s is SubagentModelSpec => s !== null && s.provider !== 'claude-code' && s.provider !== 'antigravity');
+  const requested = requestedModel?.trim();
+  return pool.find(s => s.model === requested) ?? pickModelForSophistication(pool, sophistication);
 }
 
 /**
@@ -159,12 +223,15 @@ export function resolveAntigravityGeminiModel(
 export function resolveClaudeCodeModel(
   requestedModel: string | undefined,
   allowedModelIds: readonly string[],
+  sophistication?: SubagentSophistication,
 ): SubagentModelSpec | null {
   const approvedClaude = allowedModelIds
     .map(inferModelSpec)
     .filter((s): s is SubagentModelSpec => s !== null && s.provider === 'anthropic');
   const requested = requestedModel?.trim();
-  return approvedClaude.find(s => s.model === requested) ?? approvedClaude[0] ?? null;
+  return approvedClaude.find(s => s.model === requested)
+    ?? (sophistication ? pickModelForSophistication(approvedClaude, sophistication) : approvedClaude[0])
+    ?? null;
 }
 
 export function resolveSubagentModel(
@@ -215,6 +282,8 @@ export interface SubagentConfig {
   autoApproveAll: boolean;
   /** When true, prefer subscription CLI quota (agy / Claude Code) first to minimize API token spend, checking quota and padding/confirming when risky. */
   optimizeSubscriptionUsage?: boolean;
+  /** Roles the parent may wrap subagents in (from Settings). Empty or missing means no roles. */
+  roles?: SubagentRole[];
   /** Optional pre-fetched CLI quota snapshot. */
   cliQuota?: CliQuotaSnapshot;
 }
@@ -266,6 +335,8 @@ export interface ExistingSubagentSummary {
   isLiveProcess: boolean;
   relevantFiles?: string[];
   taskUpdatesCount: number;
+  /** Title of the role the subagent was forked with, if any. */
+  role?: string;
   claudeSessionId?: string;
   antigravityConversationId?: string;
 }
@@ -274,6 +345,35 @@ export const SUBAGENT_PLAN_PROGRESS_TOOLS = new Set<string>([
   'set_plan_step',
   'append_plan_note',
 ]);
+
+/**
+ * Delegation level a subagent actually runs at. A read-only role caps levels 0 and 3–5 at
+ * level 2 (research, commands and reviews, but no file edits or git writes), which every
+ * runtime already enforces; levels 1 and 2 are already read-only.
+ */
+export function roleDelegationLevel(
+  level: SubagentDelegationLevel,
+  role: Pick<SubagentRole, 'readOnly'> | undefined,
+): SubagentDelegationLevel {
+  return role?.readOnly && (level === 0 || level >= 3) ? 2 : level;
+}
+
+export const MAX_SUBAGENT_ROLES = 20;
+
+/** Keeps well-formed roles from an untrusted list: first occurrence of each ID, at most 20. */
+export function sanitizeSubagentRoles(value: unknown): SubagentRole[] {
+  if (!Array.isArray(value)) return [];
+  const out: SubagentRole[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    const role = parseSubagentRole(item);
+    if (!role || seen.has(role.id)) continue;
+    seen.add(role.id);
+    out.push(role);
+    if (out.length >= MAX_SUBAGENT_ROLES) break;
+  }
+  return out;
+}
 
 export function computeAllowedSubagentTools(
   allToolNames: readonly string[],

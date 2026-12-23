@@ -1,4 +1,5 @@
 import type { UIMessage, HistoryMessage } from '../types';
+import type { SubagentRole } from '../settings/subagentRoles';
 
 const API_BASE = import.meta.env.DEV ? 'http://localhost:3001' : '';
 
@@ -37,6 +38,8 @@ export interface ConversationRecord {
   model?: string;
   status?: SubagentStatus;
   forkContext?: SubagentForkContext;
+  /** Role the subagent was forked with, copied at fork time. */
+  role?: SubagentRole;
   taskUpdates?: SubagentTaskUpdate[];
   /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
   claudeSessionId?: string;

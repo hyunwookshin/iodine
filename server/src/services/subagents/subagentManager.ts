@@ -32,11 +32,14 @@ import {
   normalizeDelegationLevel,
   resolveAntigravityGeminiModel,
   resolveClaudeCodeModel,
+  resolveLocalModelForRole,
   resolveSubagentModel,
+  roleDelegationLevel,
   type ExistingSubagentSummary,
   type SubagentConfig,
   type SubagentHandle,
   type SubagentModelSpec,
+  type SubagentRole,
   type SubagentTurnResult,
 } from './types';
 
@@ -238,6 +241,7 @@ export class SubagentManager {
           ? { relevantFiles: session.record.forkContext.relevantFiles }
           : {}),
         taskUpdatesCount: session.record.taskUpdates?.length ?? 0,
+        ...(session.record.role ? { role: session.record.role.title } : {}),
         ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
         ...(session.record.antigravityConversationId ? { antigravityConversationId: session.record.antigravityConversationId } : {}),
       });
@@ -310,7 +314,11 @@ export class SubagentManager {
     }
 
     const depth = session.record.depth ?? 1;
-    const delegationLevel = normalizeDelegationLevel(this.options.config.delegationLevel);
+    // A read-only role caps the subagent at level-2 tool limits on every runtime.
+    const delegationLevel = roleDelegationLevel(
+      normalizeDelegationLevel(this.options.config.delegationLevel),
+      session.record.role,
+    );
     const allowedTools = computeAllowedSubagentTools(
       this.options.allToolNames,
       runtime.capabilities,
@@ -329,6 +337,8 @@ export class SubagentManager {
       runtime: runtimeKind,
       workspacePath: this.options.workspacePath,
       forkContext: session.record.forkContext ?? { task: '' },
+      role: session.record.role,
+      roles: this.options.config.roles,
       allowedModels: this.options.config.allowedModels,
       optimizeSubscriptionUsage: this.options.config.optimizeSubscriptionUsage,
       cliQuota: this.options.config.cliQuota,
@@ -639,6 +649,31 @@ export class SubagentManager {
     const wait = input.wait !== false; // default true (wait inline)
     const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
 
+    const roleId = typeof input.role === 'string' && input.role.trim() ? input.role.trim() : undefined;
+    let role: SubagentRole | undefined;
+    if (roleId) {
+      const roles = this.options.config.roles ?? [];
+      role = roles.find(r => r.id === roleId);
+      if (!role) {
+        const available = roles.map(r => r.id).join(', ');
+        return {
+          content: available
+            ? `Unknown role "${roleId}". Available roles: ${available}. Fork without a role if none fits.`
+            : `Unknown role "${roleId}": no roles are configured. Fork without a role.`,
+          preview: `Unknown role: ${roleId}`,
+          error: true,
+        };
+      }
+      const level = normalizeDelegationLevel(this.options.config.delegationLevel);
+      if (!role.readOnly && (level === 1 || level === 2)) {
+        return {
+          content: `Role "${role.title}" edits files, but delegation level ${level} only allows read-only subagents. Pick a read-only role, fork without a role, or do the edits yourself.`,
+          preview: `Role ${role.id} needs edit access`,
+          error: true,
+        };
+      }
+    }
+
     let runtimeKind: SubagentRuntimeKind;
     let modelSpec: SubagentModelSpec;
     if (input.runtime === 'claude-code') {
@@ -665,7 +700,12 @@ export class SubagentManager {
       runtimeKind = input.runtime;
       modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
     } else {
-      modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
+      // A role picks its local model by sophistication, unless the parent asked for a CLI agent by model ID.
+      const requestsCli = requestedModel === CLAUDE_CODE_MODEL_ID || requestedModel === ANTIGRAVITY_MODEL_ID;
+      const roleModel = role && !requestsCli
+        ? resolveLocalModelForRole(requestedModel, this.options.config.allowedModels, role.sophistication)
+        : null;
+      modelSpec = roleModel ?? resolveSubagentModel(requestedModel, this.options.config.allowedModels);
       runtimeKind = modelSpec.model === CLAUDE_CODE_MODEL_ID
         ? 'claude-code'
         : modelSpec.model === ANTIGRAVITY_MODEL_ID
@@ -676,7 +716,7 @@ export class SubagentManager {
     // Claude Code runs a Claude model chosen only from the approved Anthropic pool,
     // or Claude Code's own default when none is approved.
     if (runtimeKind === 'claude-code') {
-      const claude = resolveClaudeCodeModel(requestedModel, this.options.config.allowedModels);
+      const claude = resolveClaudeCodeModel(requestedModel, this.options.config.allowedModels, role?.sophistication);
       modelSpec = claude
         ? { provider: 'claude-code', model: claude.model, label: `Claude Code · ${claude.label}` }
         : CLAUDE_CODE_MODEL_SPEC;
@@ -685,7 +725,7 @@ export class SubagentManager {
     // Antigravity runs a Gemini model chosen only from the approved Gemini pool,
     // stored under Iodine's own model ID (the runtime maps it to agy's ID).
     if (runtimeKind === 'antigravity') {
-      const gemini = resolveAntigravityGeminiModel(requestedModel, this.options.config.allowedModels);
+      const gemini = resolveAntigravityGeminiModel(requestedModel, this.options.config.allowedModels, role?.sophistication);
       modelSpec = { provider: 'antigravity', model: gemini.model, label: `Antigravity CLI · ${gemini.label}` };
     }
 
@@ -715,6 +755,7 @@ export class SubagentManager {
       model: modelSpec.model,
       status: 'running',
       forkContext,
+      ...(role ? { role } : {}),
     };
 
     const session: ManagedSubagent = {
@@ -750,6 +791,7 @@ export class SubagentManager {
         runtime: runtimeKind,
         provider: modelSpec.provider,
         model: modelSpec.model,
+        ...(role ? { role: role.id } : {}),
         depth: nextDepth,
         status: 'running',
         note: 'Subagent started in parallel. Call wait_subagent before finishing your reply.',
@@ -827,6 +869,7 @@ export class SubagentManager {
       runtime: session.record.runtime,
       provider: session.record.provider,
       model: session.record.model,
+      ...(session.record.role ? { role: session.record.role.id } : {}),
       depth: session.record.depth,
       status: session.record.status,
       ...(resurrected ? { resurrected: true } : {}),

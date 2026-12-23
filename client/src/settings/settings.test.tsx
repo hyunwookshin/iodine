@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   SETTINGS,
   SETTING_KEYS,
+  DEFAULT_SUBAGENT_ROLES,
   SettingsProvider,
+  areSettingValuesEqual,
   getDefaultSettings,
+  makeRoleId,
   isValidSettingValue,
   localStorageSettingsStorage,
   useSetting,
@@ -112,6 +115,43 @@ describe('SettingsProvider', () => {
       wrapper: wrapperWith(memoryStorage({ 'editor.vimMode': 'yes' })),
     });
     expect(invalid.result.current[0]).toBe(false);
+  });
+
+  it('ships valid default subagent roles and validates role lists', () => {
+    const def = SETTINGS['assistant.subagentRoles'];
+    expect(DEFAULT_SUBAGENT_ROLES.map(r => r.id)).toEqual([
+      'code-reviewer', 'ux-reviewer', 'architecture-reviewer', 'refactoring', 'planning', 'test-writer',
+    ]);
+    expect(isValidSettingValue(def, DEFAULT_SUBAGENT_ROLES)).toBe(true);
+    expect(isValidSettingValue(def, [])).toBe(true);
+    const reviewer = DEFAULT_SUBAGENT_ROLES[0];
+    expect(isValidSettingValue(def, [reviewer, reviewer])).toBe(false);
+    expect(isValidSettingValue(def, [{ ...reviewer, id: 'Bad ID' }])).toBe(false);
+    expect(isValidSettingValue(def, [{ ...reviewer, sophistication: 'genius' }])).toBe(false);
+    expect(isValidSettingValue(def, [{ ...reviewer, title: 'x'.repeat(61) }])).toBe(false);
+    expect(isValidSettingValue(def, 'roles')).toBe(false);
+    // Empty title/instruction is allowed while editing; the server skips such roles.
+    expect(isValidSettingValue(def, [{ ...reviewer, title: '', instruction: '' }])).toBe(true);
+
+    expect(makeRoleId('Timer Agent!', new Set())).toBe('timer-agent');
+    expect(makeRoleId('Timer Agent', new Set(['timer-agent']))).toBe('timer-agent-2');
+    expect(makeRoleId('***', new Set())).toBe('role');
+  });
+
+  it('compares role lists by value so an unchanged copy is not saved as an override', () => {
+    const copy = JSON.parse(JSON.stringify(DEFAULT_SUBAGENT_ROLES));
+    expect(areSettingValuesEqual(copy, DEFAULT_SUBAGENT_ROLES)).toBe(true);
+    copy[0].readOnly = false;
+    expect(areSettingValuesEqual(copy, DEFAULT_SUBAGENT_ROLES)).toBe(false);
+
+    const storage = memoryStorage({ 'assistant.subagentRoles': JSON.parse(JSON.stringify(DEFAULT_SUBAGENT_ROLES)) });
+    const { result } = renderHook(() => useSettings(), { wrapper: wrapperWith(storage) });
+    expect(result.current.isModified('assistant.subagentRoles')).toBe(false);
+
+    const edited = DEFAULT_SUBAGENT_ROLES.map((r, i) => (i === 0 ? { ...r, sophistication: 'basic' as const } : r));
+    act(() => result.current.setSetting('assistant.subagentRoles', edited));
+    expect(result.current.isModified('assistant.subagentRoles')).toBe(true);
+    expect((storage.data()['assistant.subagentRoles'] as typeof edited)[0].sophistication).toBe('basic');
   });
 
   it('persists only values that differ from defaults', () => {

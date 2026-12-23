@@ -3,6 +3,8 @@ import { ANTIGRAVITY_MODEL_ID, CLAUDE_CODE_MODEL_ID, getSettingDefinition, useSe
 import { AntigravitySetupDialog } from './AntigravitySetupDialog';
 import { ClaudeCodeSetupDialog } from './ClaudeCodeSetupDialog';
 import { CliQuotaStatusPanel } from './CliQuotaStatusPanel';
+import { SubagentRolesEditor } from './SubagentRolesEditor';
+import type { SubagentRole } from '../../settings/subagentRoles';
 
 const inputStyle: CSSProperties = {
   background: 'var(--color-bg-sidebar)',
@@ -27,6 +29,15 @@ interface ControlProps {
 /** One renderer per setting type — add a case here when adding a new type to the schema. */
 function SettingControl({ id, def, value, disabled = false, onChange, onOpenClaudeCodeSetup, onOpenAntigravitySetup }: ControlProps) {
   switch (def.type) {
+    case 'roles':
+      return (
+        <SubagentRolesEditor
+          id={id}
+          roles={Array.isArray(value) ? (value as SubagentRole[]) : []}
+          disabled={disabled}
+          onChange={onChange}
+        />
+      );
     case 'boolean':
       return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={e => onChange(e.currentTarget.checked)} />;
     case 'number':

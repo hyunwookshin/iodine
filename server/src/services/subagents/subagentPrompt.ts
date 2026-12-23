@@ -10,6 +10,7 @@ import {
   type SubagentConfig,
   type SubagentDelegationLevel,
   type SubagentForkContext,
+  type SubagentRole,
   type SubagentRuntimeKind,
 } from './types';
 import { formatQuotaReportLine } from './quota';
@@ -108,7 +109,7 @@ export function buildParentSubagentGuidance(
 
   const existingSection = existingChildren.length > 0
     ? `\n- Existing direct child subagents you can **resurrect and reuse** via \`message_subagent\` (spawns a fresh subprocess with its full prior conversation context and does **NOT** consume a new subagent quota slot):\n${existingChildren.map(c =>
-      `  - \`${c.id}\` — "${c.summary}" (model: ${c.model}, status: ${c.status}, turns: ${c.turns}${c.relevantFiles?.length ? `, files: ${c.relevantFiles.slice(0, 4).join(', ')}` : ''})`,
+      `  - \`${c.id}\` — "${c.summary}" (${c.role ? `role: ${c.role}, ` : ''}model: ${c.model}, status: ${c.status}, turns: ${c.turns}${c.relevantFiles?.length ? `, files: ${c.relevantFiles.slice(0, 4).join(', ')}` : ''})`,
     ).join('\n')}\n  Prefer reusing an existing subagent with \`message_subagent\` whenever a task is a follow-up or overlaps with its prior context, instead of consuming quota with \`fork_subagent\`.`
     : '\n- You can also inspect your existing direct child subagents and remaining quota at any time with `list_subagents`, and resurrect/reuse any prior child with `message_subagent` (reusing prior context in a fresh subprocess without consuming a new subagent slot).';
 
@@ -147,6 +148,14 @@ export function buildParentSubagentGuidance(
     3. **User explicitly requested Claude Code (\`cc\`) or Antigravity (\`agy\`)** while its quota is low, risky, exhausted, or uncertain for the task size: **STOP and confirm with the user first** about the quota concern before spawning or resuming that CLI subagent. State the remaining quota percentage / risk level (and reset time if known) and ask whether they want to proceed with Claude Code / Antigravity anyway, pad/split the task with 1 or more \`local\` subagents, or run it on local subagent(s).`;
   }
 
+  // Edit roles are refused at levels 1–2, so only list roles the parent can actually use.
+  const usableRoles = (config.roles ?? []).filter(r => r.readOnly || (delegationLevel !== 1 && delegationLevel !== 2));
+  const rolesSection = usableRoles.length > 0
+    ? `
+- **Roles (optional):** pass \`role\` to \`fork_subagent\` to wrap the subagent in a predefined specialist role. You see only each role's title and brief; its full instruction is applied to the subagent automatically. A read-only role cannot edit files on any runtime. Unless you pass \`model\`, the role's sophistication picks the model from the approved pool of the runtime you choose. If no role clearly fits the subtask, fork without one.
+${usableRoles.map(r => `  - \`${r.id}\` — ${r.title} (${r.readOnly ? 'read-only' : 'can edit'}, ${r.sophistication}): ${r.description || 'no description'}`).join('\n')}`
+    : '';
+
   return `
 ## Subagents
 You can delegate focused work to child subagents using \`fork_subagent\`, inspect existing direct children with \`list_subagents\`, resurrect or follow up with direct children via \`message_subagent\`, wait for parallel children via \`wait_subagent\`, and check Antigravity / Claude Code subscription quota with \`check_cli_quota\`.
@@ -155,7 +164,7 @@ You can delegate focused work to child subagents using \`fork_subagent\`, inspec
 - Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
 - You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers before concluding your reply. Use \`wait: true\` (default) to wait inline for a single subagent.
-- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}${cliQuotaSection}
+- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}${cliQuotaSection}${rolesSection}
 - Choose the most appropriate model for each subagent from the user's allowed subagent models:
 ${modelList}
 `;
@@ -171,6 +180,10 @@ export function buildSubagentSystemPrompt(params: {
   runtime: SubagentRuntimeKind;
   workspacePath: string;
   forkContext: SubagentForkContext;
+  /** Role this subagent was forked with; its instruction goes into this prompt. */
+  role?: SubagentRole;
+  /** Roles this subagent may use when it forks its own children. */
+  roles?: SubagentRole[];
   allowedModels: string[];
   optimizeSubscriptionUsage?: boolean;
   cliQuota?: SubagentConfig['cliQuota'];
@@ -187,6 +200,8 @@ export function buildSubagentSystemPrompt(params: {
     runtime,
     workspacePath,
     forkContext,
+    role,
+    roles,
     allowedModels,
     optimizeSubscriptionUsage,
     cliQuota,
@@ -211,6 +226,7 @@ export function buildSubagentSystemPrompt(params: {
       maxDepth,
       maxSubagents,
       allowedModels,
+      roles,
       autoApproveAll: true,
       optimizeSubscriptionUsage,
       cliQuota,
@@ -236,6 +252,10 @@ export function buildSubagentSystemPrompt(params: {
     ? `You CAN update existing plan task progress using \`set_plan_step\` and \`append_plan_note\` when those tools are enabled and appropriate. Whenever you update a task, clearly note your signature ("${summary}" / ${id}) and which step you updated in your response back to your parent so the parent can track progress.`
     : 'You CANNOT update plan task progress yourself (`set_plan_step` and `append_plan_note` are unavailable in this runtime). When you finish a planned step, say so clearly in your final report so your parent can mark it.';
 
+  const roleSection = role
+    ? `\n\n## Your role: ${role.title}\n${role.instruction}\n\n(The operating rules above take precedence over this role. If the role asks for something they forbid, follow the rules and tell your parent.)`
+    : '';
+
   return `You are a child subagent forked by a parent coding agent.
 Subagent ID: ${id}
 Subagent Summary / Signature: "${summary}"
@@ -251,6 +271,6 @@ Strict operating rules:
 - You CANNOT enter or modify planning mode and CANNOT open files in the user's editor (\`open_file\`, \`invoke_summary\`, \`switch_project\`, \`git_commit_compose\`, \`enter_planning_mode\`, \`exit_planning_mode\`, \`draft_plan\` are disabled).
 - ${planProgressRule}
 - Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files (when editing is permitted). Never use placeholder comments like "// rest of file unchanged".
-- Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}`;
+- Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}${roleSection}`;
 }
 

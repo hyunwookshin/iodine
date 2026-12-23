@@ -139,6 +139,27 @@ describe('ConversationTreeList', () => {
     expect(row('sub-agy-old')).not.toContain('· antigravity');
   });
 
+  it('shows a role badge on subagents forked with a role', () => {
+    render(
+      <ConversationTreeList
+        conversations={[
+          conv({ id: 'root-role', timestamp: 7000, summary: 'Review pass' }),
+          conv({
+            id: 'sub-role', parentId: 'root-role', rootId: 'root-role', depth: 1, status: 'completed', timestamp: 7100, summary: 'Review diff',
+            role: { id: 'code-reviewer', title: 'Code Reviewer', description: 'Reviews diffs', instruction: 'x', sophistication: 'advanced', readOnly: true },
+          }),
+          conv({ id: 'sub-plain', parentId: 'root-role', rootId: 'root-role', depth: 1, status: 'completed', timestamp: 7050, summary: 'Plain' }),
+        ]}
+        formatDate={() => 'Today'}
+        onSelectConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Review pass/i }));
+    expect(screen.getByTestId('role-badge-sub-role').textContent).toBe('Code Reviewer');
+    expect(screen.queryByTestId('role-badge-sub-plain')).toBeNull();
+  });
+
   it('shows the Claude model a Claude Code subagent runs, but not the legacy "claude-code" placeholder', () => {
     render(
       <ConversationTreeList

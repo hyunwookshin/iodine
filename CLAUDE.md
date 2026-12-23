@@ -337,6 +337,8 @@ The coding assistant can delegate subtasks to isolated child subagents via `fork
 - **Claude Code (`claude-code`)**: [`docs/subagents/claude-code.md`](docs/subagents/claude-code.md) — spawns `claude -p --output-format stream-json`, uses the user's logged-in Claude Code account, and syncs transcripts from `~/.claude/projects/`.
 - **Antigravity (`antigravity`)**: [`docs/subagents/antigravity.md`](docs/subagents/antigravity.md) — spawns `agy` with `stream-json`, uses signed-in Antigravity account quota, and syncs transcripts from `~/.gemini/`.
 
+The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
+
 #### Agent File Editing Tools
 
 The coding assistant has two tools for writing files, each suited to a different use case:

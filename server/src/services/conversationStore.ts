@@ -13,6 +13,47 @@ export interface SubagentForkContext {
   context?: string;
 }
 
+export type SubagentSophistication = 'basic' | 'standard' | 'advanced';
+
+/**
+ * A role a parent can wrap a subagent in. The parent only sees `title` and `description`;
+ * `instruction` goes into the subagent's own prompt. A copy is stored on the subagent's
+ * record so resurrection uses the role it was forked with.
+ */
+export interface SubagentRole {
+  id: string;
+  title: string;
+  description: string;
+  instruction: string;
+  sophistication: SubagentSophistication;
+  /** Read-only roles get the level-2 tool limits (no file edits or git writes) on every runtime. */
+  readOnly: boolean;
+}
+
+export const SUBAGENT_SOPHISTICATIONS: readonly SubagentSophistication[] = ['basic', 'standard', 'advanced'];
+export const MAX_ROLE_TITLE_LENGTH = 60;
+export const MAX_ROLE_DESCRIPTION_LENGTH = 400;
+export const MAX_ROLE_INSTRUCTION_LENGTH = 8000;
+const ROLE_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/;
+
+/** Returns a trimmed copy of a well-formed role, or undefined. Empty title or instruction is rejected. */
+export function parseSubagentRole(value: unknown): SubagentRole | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const v = value as Record<string, unknown>;
+  if (typeof v.id !== 'string' || !ROLE_ID_PATTERN.test(v.id)) return undefined;
+  if (typeof v.title !== 'string' || typeof v.description !== 'string' || typeof v.instruction !== 'string') return undefined;
+  const title = v.title.trim();
+  const description = v.description.trim();
+  const instruction = v.instruction.trim();
+  if (!title || !instruction) return undefined;
+  if (title.length > MAX_ROLE_TITLE_LENGTH
+    || description.length > MAX_ROLE_DESCRIPTION_LENGTH
+    || instruction.length > MAX_ROLE_INSTRUCTION_LENGTH) return undefined;
+  if (typeof v.sophistication !== 'string' || !SUBAGENT_SOPHISTICATIONS.includes(v.sophistication as SubagentSophistication)) return undefined;
+  if (typeof v.readOnly !== 'boolean') return undefined;
+  return { id: v.id, title, description, instruction, sophistication: v.sophistication as SubagentSophistication, readOnly: v.readOnly };
+}
+
 export interface SubagentTaskUpdate {
   tool: 'set_plan_step' | 'append_plan_note';
   step?: number;
@@ -39,6 +80,8 @@ export interface ConversationRecord {
   model?: string;
   status?: SubagentStatus;
   forkContext?: SubagentForkContext;
+  /** Role the subagent was forked with, copied at fork time. */
+  role?: SubagentRole;
   taskUpdates?: SubagentTaskUpdate[];
   /** Claude Code CLI session ID for headless resume (`claude --resume <id>`). */
   claudeSessionId?: string;
@@ -211,6 +254,8 @@ export function parseConversationRecord(value: unknown): ConversationRecord | nu
   }
   const forkContext = parseForkContext(value.forkContext);
   if (forkContext) record.forkContext = forkContext;
+  const role = parseSubagentRole(value.role);
+  if (role) record.role = role;
   const taskUpdates = parseTaskUpdates(value.taskUpdates);
   if (taskUpdates) record.taskUpdates = taskUpdates;
   if (isValidId(value.claudeSessionId)) {

@@ -1,4 +1,5 @@
 import { PROVIDERS } from '../providers';
+import { DEFAULT_SUBAGENT_ROLES, isValidSubagentRoleList, type SubagentRole } from './subagentRoles';
 
 /**
  * Settings registry — the single source of truth for every user setting.
@@ -84,7 +85,12 @@ export interface SliderSetting extends BaseSetting<number> {
   stops: ReadonlyArray<SliderStop>;
 }
 
+export interface RolesSetting extends BaseSetting<SubagentRole[]> {
+  type: 'roles';
+}
+
 export type SettingDefinition =
+  | RolesSetting
   | BooleanSetting
   | NumberSetting
   | StringSetting
@@ -257,6 +263,14 @@ export const SETTINGS = {
       'Prefer subscription-backed Antigravity CLI (agy) and Claude Code subagents first to minimize API token spend, checking remaining subscription quota before delegating. When remaining quota is insufficient or risky for the task, the parent agent pads or overflows work to 1 or more API-billed local subagents — or pauses to confirm with you first if you explicitly requested Claude Code or Antigravity.',
     default: false,
   },
+  'assistant.subagentRoles': {
+    type: 'roles',
+    section: 'assistant',
+    label: 'Subagent roles',
+    description:
+      'Specialist roles the parent agent can wrap a subagent in. The parent sees only each role\'s title and brief; the instruction goes to the subagent. Read-only roles cannot edit files on any runtime, and sophistication picks the model tier from the approved pool unless the parent names a model.',
+    default: DEFAULT_SUBAGENT_ROLES,
+  },
   'proactive.churnDetection': {
     type: 'boolean',
     section: 'assistant',
@@ -281,6 +295,7 @@ type ValueForType<T extends SettingDefinition['type']> =
   T extends 'boolean' ? boolean
   : T extends 'number' | 'slider' ? number
   : T extends 'multiselect' ? string[]
+  : T extends 'roles' ? SubagentRole[]
   : string;
 export type SettingValue<K extends SettingKey> = ValueForType<(typeof SETTINGS)[K]['type']>;
 export type SettingsValues = { [K in SettingKey]: SettingValue<K> };
@@ -295,7 +310,7 @@ export function getDefaultSettings(): SettingsValues {
   const values = {} as Record<SettingKey, unknown>;
   for (const key of SETTING_KEYS) {
     const def = SETTINGS[key];
-    values[key] = Array.isArray(def.default) ? [...def.default] : def.default;
+    values[key] = Array.isArray(def.default) ? [...def.default] as typeof def.default : def.default;
   }
   return values as SettingsValues;
 }
@@ -303,7 +318,13 @@ export function getDefaultSettings(): SettingsValues {
 export function areSettingValuesEqual(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((v, i) => v === b[i]);
+    return a.length === b.length && a.every((v, i) => areSettingValuesEqual(v, b[i]));
+  }
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return ka.length === kb.length
+      && ka.every(k => areSettingValuesEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
   }
   return false;
 }
@@ -322,6 +343,8 @@ export function isValidSettingValue(def: SettingDefinition, value: unknown): boo
     case 'multiselect':
       return Array.isArray(value)
         && value.every(v => typeof v === 'string' && def.options.some(o => o.value === v));
+    case 'roles':
+      return isValidSubagentRoleList(value);
     case 'slider':
       return typeof value === 'number'
         && Number.isFinite(value)

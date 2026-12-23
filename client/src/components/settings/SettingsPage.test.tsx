@@ -170,6 +170,50 @@ describe('SettingsPage', () => {
     expect(fetchMock).toHaveBeenCalled();
   });
 
+  it('edits subagent roles: built-ins are editable but not deletable, custom roles can be added and deleted', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+    expect(screen.getByText('assistant.subagentRoles')).toBeTruthy();
+    for (const id of ['code-reviewer', 'ux-reviewer', 'architecture-reviewer', 'refactoring', 'planning', 'test-writer']) {
+      expect(screen.getByTestId(`subagent-role-${id}`)).toBeTruthy();
+    }
+
+    // Expand a built-in role: it can be edited and renamed (keeping its ID) but not deleted.
+    fireEvent.click(screen.getByRole('button', { name: /Code Reviewer/ }));
+    expect(screen.queryByRole('button', { name: 'Delete role' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Sophistication'), { target: { value: 'basic' } });
+    fireEvent.change(screen.getByLabelText('Role title'), { target: { value: 'Strict Reviewer' } });
+    let roles = saved['assistant.subagentRoles'] as Array<{ id: string; sophistication: string; readOnly: boolean; title: string }>;
+    expect(roles.find(r => r.id === 'code-reviewer')).toMatchObject({ title: 'Strict Reviewer', sophistication: 'basic' });
+    expect(screen.getByText('built-in · edited')).toBeTruthy();
+
+    // Add a role, rename it, and make it able to edit.
+    fireEvent.click(screen.getByRole('button', { name: '+ Add role' }));
+    expect(screen.getByTestId('subagent-role-new-role')).toBeTruthy();
+    expect(screen.getByText('A role needs a title and an instruction before the parent agent can use it.')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Role title'), { target: { value: 'Timer Agent' } });
+    fireEvent.change(screen.getByLabelText('Role instruction'), { target: { value: 'Track elapsed time.' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Read-only/ }));
+    roles = saved['assistant.subagentRoles'] as typeof roles;
+    const timer = roles.find(r => r.id === 'timer-agent');
+    expect(timer).toMatchObject({ title: 'Timer Agent', readOnly: false });
+    expect(roles).toHaveLength(7);
+
+    // Reset default roles restores the built-ins and keeps the custom role.
+    fireEvent.click(screen.getByRole('button', { name: 'Reset default roles' }));
+    roles = saved['assistant.subagentRoles'] as typeof roles;
+    expect(roles.find(r => r.id === 'code-reviewer')).toMatchObject({ title: 'Code Reviewer', sophistication: 'advanced' });
+    expect(roles.some(r => r.id === 'timer-agent')).toBe(true);
+    expect((screen.getByRole('button', { name: 'Reset default roles' }) as HTMLButtonElement).disabled).toBe(true);
+
+    // The custom role's card is still open from when it was added.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete role' }));
+    // Back to exactly the defaults, so nothing is saved and the setting reads as unmodified.
+    expect(saved['assistant.subagentRoles']).toBeUndefined();
+    const row = document.querySelector('[data-setting-key="assistant.subagentRoles"]') as HTMLElement;
+    expect(row.querySelector('button[title="Reset to default"]')).toBeNull();
+  });
+
   it('grays out the delegation slider with a prerequisite notice until auto-approve is enabled', () => {
     renderPage();
     fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));

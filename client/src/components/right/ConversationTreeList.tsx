@@ -461,6 +461,22 @@ export function ConversationTreeList({
                   )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--color-text-secondary)', marginTop: 2, minWidth: 0 }}>
+                  {isSubagent && conv.role && (
+                    <span
+                      data-testid={`role-badge-${conv.id}`}
+                      title={conv.role.description || conv.role.title}
+                      style={{
+                        flexShrink: 0,
+                        padding: '0 6px',
+                        borderRadius: 999,
+                        border: '1px solid var(--color-border)',
+                        color: 'var(--color-text-primary)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {conv.role.title}
+                    </span>
+                  )}
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {conv.summary ? `${formatDate(conv.timestamp)} · ` : ''}
                     {`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}

@@ -391,6 +391,7 @@ export const TOOL_SCHEMAS = {
           description: 'Optional list of workspace-relative file paths the subagent should inspect first',
         },
         context: { type: 'string', description: 'Optional background context or pass-down notes from the parent' },
+        role: { type: 'string', description: 'Optional role ID from the Roles list in your instructions. Wraps the subagent in that role\'s specialist instruction; read-only roles cannot edit files. Omit to fork without a role.' },
         model: { type: 'string', description: 'Optional model ID chosen from the user\'s allowed subagent models list. With runtime "claude-code", pass one of the allowed Claude model IDs to choose the model Claude Code runs; with runtime "antigravity", pass one of the allowed Gemini model IDs to choose the model agy runs.' },
         runtime: { type: 'string', description: 'Execution runtime: "local" (default), "claude-code" (headless Claude Code CLI when enabled in settings), "antigravity" (headless Antigravity `agy` CLI when enabled in settings), "ssh", or "docker"' },
         wait: { type: 'boolean', description: 'If true (default), wait inline for the subagent to finish. If false, run in parallel and collect via wait_subagent.' },
