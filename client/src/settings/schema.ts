@@ -127,7 +127,7 @@ export const SUBAGENT_DELEGATION_STOPS: ReadonlyArray<SliderStop> = [
     value: 5,
     label: 'Full Auto',
     description:
-      'Fully autonomous subagents handling ambiguous problems end-to-end (including remote deployments and testing), except modifying plans or making uncoordinated broad changes. The parent is encouraged to delegate even when it could do the work itself, up to the subagent limit.',
+      'Subagents autonomously handle substantial, complex problem subsets end-to-end (including design, tests, and remote deployments), except modifying plans or making uncoordinated broad changes. The parent agent still does due diligence to decompose the problem effectively and assign well-defined, non-trivial subsets rather than lazily deferring the whole task.',
   },
 ];
 
