@@ -330,6 +330,13 @@ The server route is in `server/src/routes/project.ts`, registered at `/api/proje
 
 ### Agent Runtime
 
+#### Subagent Runtimes
+
+The coding assistant can delegate subtasks to isolated child subagents via `fork_subagent` / `message_subagent` (requires terminal auto-approval). In addition to Iodine-hosted local LLM loops, two headless external CLI runtimes are supported:
+
+- **Claude Code (`claude-code`)**: [`docs/subagents/claude-code.md`](docs/subagents/claude-code.md) — spawns `claude -p --output-format stream-json`, uses the user's logged-in Claude Code account, and syncs transcripts from `~/.claude/projects/`.
+- **Antigravity (`antigravity`)**: [`docs/subagents/antigravity.md`](docs/subagents/antigravity.md) — spawns `agy` with `stream-json`, uses signed-in Antigravity account quota, and syncs transcripts from `~/.gemini/`.
+
 #### Agent File Editing Tools
 
 The coding assistant has two tools for writing files, each suited to a different use case:

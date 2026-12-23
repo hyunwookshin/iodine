@@ -73,5 +73,5 @@ npm run build      # production build
 npm run typecheck  # TypeScript checks across the monorepo
 ```
 
-For architecture details and contributor workflows, see [CONTRIBUTING.md](CONTRIBUTING.md).
+For architecture details and contributor workflows, see [CONTRIBUTING.md](CONTRIBUTING.md). For headless CLI subagent runtimes, see [Claude Code](docs/subagents/claude-code.md) and [Antigravity](docs/subagents/antigravity.md).
 
