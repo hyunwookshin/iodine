@@ -158,7 +158,8 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(screen.getByText(/Found at \/Users\/me\/\.local\/bin\/claude.*using it directly/i)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Check Auth' }));
-    expect(onRunInTerminal).toHaveBeenCalledWith('/Users/me/.local/bin/claude auth status --text');
+    // Stripping the API key keeps the check on the Claude Code login, not an inherited key.
+    expect(onRunInTerminal).toHaveBeenCalledWith('env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN /Users/me/.local/bin/claude auth status --text');
 
     fireEvent.click(screen.getByTestId('claude-run-test-btn'));
     await waitFor(() => expect(screen.getByTestId('claude-test-result').textContent).toContain('CLAUDE_OK'));

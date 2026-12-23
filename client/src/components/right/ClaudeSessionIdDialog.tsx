@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchAntigravityStatus } from '../../api/antigravity';
+import { claudeWithoutApiKey } from '../../utils/claudeCli';
 
 export type ExternalSessionProvider = 'claude-code' | 'antigravity';
 
@@ -24,7 +25,7 @@ export function buildClaudeResumeCommand(
 ): string {
   const baseCmd = provider === 'antigravity'
     ? `${agyBin} --conversation ${sessionId}`
-    : `claude --resume ${sessionId}`;
+    : `${claudeWithoutApiKey()} --resume ${sessionId}`;
   const trimmedWorkspace = workspacePath?.trim();
   if (trimmedWorkspace) {
     return `cd ${shellSingleQuote(trimmedWorkspace)} && ${baseCmd}`;
@@ -62,7 +63,7 @@ export function ClaudeSessionIdDialog({
       .catch(() => { /* keep bare `agy` */ });
     return () => { cancelled = true; };
   }, [isAgy]);
-  const terminalCommand = isAgy ? `${agyBin} --conversation ${sessionId}` : `claude --resume ${sessionId}`;
+  const terminalCommand = isAgy ? `${agyBin} --conversation ${sessionId}` : `${claudeWithoutApiKey()} --resume ${sessionId}`;
   const resumeCommand = buildClaudeResumeCommand(sessionId, workspacePath, provider, agyBin);
 
   useEffect(() => {

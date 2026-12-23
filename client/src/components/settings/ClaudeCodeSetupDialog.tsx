@@ -5,6 +5,7 @@ import {
   type ClaudeCodeStatus,
   type ClaudeCodeTestRunResult,
 } from '../../api/claudeCode';
+import { claudeWithoutApiKey } from '../../utils/claudeCli';
 
 const INSTALL_DOCS_URL = 'https://docs.anthropic.com/en/docs/claude-code/setup';
 const INSTALL_NATIVE_CMD = 'curl -fsSL https://claude.ai/install.sh | bash';
@@ -189,9 +190,10 @@ export function ClaudeCodeSetupDialog({
   const step1Done = Boolean(status?.installed);
   const step2Done = Boolean(status?.installed && status?.authenticated);
   const step3Done = Boolean(testResult?.ok);
-  const claudeBin = status?.installed && status.executablePath && status.onPath === false
+  // Every command runs with the API key stripped so it uses the Claude Code login (see claudeWithoutApiKey).
+  const claudeBin = claudeWithoutApiKey(status?.installed && status.executablePath && status.onPath === false
     ? shellQuoteIfNeeded(status.executablePath)
-    : 'claude';
+    : 'claude');
   const loginCmd = `${claudeBin} auth login`;
   const switchAccountCmd = `${claudeBin} auth logout && ${claudeBin} auth login`;
   const checkAuthCmd = `${claudeBin} auth status --text`;

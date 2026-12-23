@@ -10,7 +10,9 @@ Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code
 |------|------|
 | `server/src/services/subagents/claudeCode/runtime.ts` | `ClaudeCodeSubagentRuntime` (spawns `claude`, parses `stream-json`, emits events), `buildClaudeCodeArgs`, `computeClaudeCodeDisallowedTools`, `killAllClaudeCodeSubagents`. |
 | `server/src/services/subagents/claudeCode/transcript.ts` | Finds and parses `~/.claude/projects/<encoded-workspace>/<sessionId>.jsonl`. Contains `syncClaudeCodeSessionRecord`, `parseClaudeSessionJsonl`, `findClaudeSessionJsonl`, `encodeClaudeProjectDir`, `extractToolResultPreview`. |
-| `server/src/services/subagents/claudeCode/index.ts` | Barrel re-export of both modules. |
+| `server/src/services/subagents/claudeCode/binary.ts` | `resolveClaudeExecutable`, `isClaudeExecutableOnPath`, `buildSanitizedClaudeEnv`, and `probeClaudeCodeStatus` (version plus `claude auth status --json`). |
+| `server/src/services/subagents/claudeCode/index.ts` | Barrel re-export of the three modules. |
+| `server/src/routes/claudeCode.ts` | `GET /api/claude-code/status` and `POST /api/claude-code/test-run`, mounted in `server/src/app.ts`. |
 | `server/src/services/subagents/types.ts` | `CLAUDE_CODE_MODEL_ID`, `CLAUDE_CODE_MODEL_SPEC`, `RUNTIME_CAPABILITIES['claude-code']`, `SubagentSpawnParams.claudeSessionId`, `SubagentTurnResult.claudeSessionId`, `normalizeDelegationLevel`. |
 | `server/src/services/subagents/runtimeRegistry.ts` | `SubagentRuntimeRegistry` registers `new ClaudeCodeSubagentRuntime()` next to the local and Antigravity runtimes. |
 | `server/src/services/subagents/subagentManager.ts` | Chooses the runtime in `forkSubagent`, checks it is enabled in settings, syncs the transcript before spawning (`ensureHandle`) and during hydration, and saves `claudeSessionId` from snapshots and turn results. |
@@ -24,12 +26,21 @@ Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code
 | `client/src/components/right/ClaudeSessionIdDialog.tsx` | Resume dialog plus `buildClaudeResumeCommand`. Shared with Antigravity through the `provider` prop. |
 | `client/src/components/right/CodingAssistant.tsx` | Badge on `fork_subagent` tool blocks, **↻ Sync** / ID buttons in the subagent inspector, auto-sync on window focus. |
 | `client/src/index.css` | `--color-claude-code`, `--color-claude-code-bg`, `--color-claude-code-border` (dark and light). |
+| `client/src/api/claudeCode.ts` | `fetchClaudeCodeStatus`, `runClaudeCodeTestRun`. |
+| `client/src/components/settings/ClaudeCodeSetupDialog.tsx` | **Setup & Verify…** wizard opened from the Claude Code option in Settings. |
+| `client/src/utils/claudeCli.ts` | `claudeWithoutApiKey`, the `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN` prefix for every `claude` command the UI runs or copies. |
 
 ## Enabling the Runtime
 
 1. **Settings → Assistant → Allowed subagent models**: check **Claude Code**. This adds `'claude-code'` to `assistant.subagentModels`. It is not in `DEFAULT_SUBAGENT_MODELS`, so it is off by default.
 2. Subagent forking needs **Auto-approve terminal commands in all chats** (or **Approve All (this chat)**) because `SubagentManager.forkSubagent` and resurrection through `messageSubagent` both require `config.autoApproveAll`.
-3. The `claude` binary must be on the server's `PATH` and logged in. To use a different binary, set `IODINE_CLAUDE_BIN`, or pass `new ClaudeCodeSubagentRuntime({ executable })` in tests.
+3. The `claude` binary must be installed and logged in. `resolveClaudeExecutable` checks, in order: an explicit `executable` override (tests), `IODINE_CLAUDE_BIN`, `PATH`, then `~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`, and `~/bin`. The binary is resolved on every turn, so installing it doesn't need a server restart.
+4. **Setup & Verify…** next to the Claude Code option opens `ClaudeCodeSetupDialog`:
+   - **Install:** shows the detected path and version from `GET /api/claude-code/status`, or the official installer when missing. Notes when `claude` is found off `PATH`.
+   - **Sign in:** `claude auth login`, a switch-account command, `claude auth status --text`, and `claude doctor`. The status probe runs with the API key stripped, so it reports the login subagents will actually use (e.g. "Signed in via claude.ai (…, pro)").
+   - **Verify:** **Run Test Prompt** calls `POST /api/claude-code/test-run`, which runs one `Reply with exactly: CLAUDE_OK` turn at delegation level 1 in the workspace (it does create a short Claude Code session there) and enables Claude Code in Settings on success.
+
+   With `ANTHROPIC_API_KEY` set, Claude Code uses the key instead of the login (`auth status` reports `authMethod: "api_key"` and the claude.ai login as "not in use"). Iodine's terminal inherits the server's environment, which often carries that key. So every `claude` command the setup dialog and the resume dialog run or copy is prefixed by `claudeWithoutApiKey` (`env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude …`). On Windows the prefix is omitted because the shell has no `env -u`.
 
 ## Runtime Selection
 
@@ -57,9 +68,10 @@ claude -p --output-format stream-json --verbose --dangerously-skip-permissions \
 - **Prompt via stdin.** The turn message is written to `child.stdin`, then stdin is closed. An `error` listener on stdin swallows EPIPE when `claude` exits before reading a large prompt. The `close` / `error` handlers report the actual failure.
 - **cwd** is `params.workspacePath`, falling back to `process.cwd()`.
 - **First turn vs resume** (`buildClaudeCodeArgs`): when a valid `sessionId` exists, only `--resume <id>` is added. The session name (`-n`, which is the subagent summary trimmed to 120 characters) and `--append-system-prompt` (the Iodine subagent system prompt from `buildSubagentSystemPrompt`) are sent only when there is no session yet.
-- **Sanitized environment** (`buildSanitizedEnv`):
+- **Sanitized environment** (`buildSanitizedClaudeEnv` in `binary.ts`):
   - Removes `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT`, so `claude` still runs when the Iodine server was started from inside a Claude Code shell.
   - Removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so usage counts against the user's **Claude Code login/subscription** instead of Iodine's API key.
+  - Appends the common install directories above to `PATH`.
 - **Process lifecycle:**
   - Live children are tracked in a module-level `activeClaudeProcesses` set.
   - `ensureShutdownHooks()` registers `exit`, `SIGTERM` and `SIGINT` handlers once. They call `killAllClaudeCodeSubagents()` (SIGKILL) so dev-watcher restarts don't leave `claude` processes behind.
@@ -89,7 +101,7 @@ stdout is split into lines and each line is parsed as JSON. Lines that fail to p
   - **`result` error:** the recorded error is returned.
   - **Non-zero exit code:** the error is `Claude Code exited with error: <last 4000 chars of stderr | exit code/signal>`.
   - **Otherwise:** the turn succeeds.
-- If `spawn` fails with `ENOENT`, the error says the CLI "was not found on PATH. Install Claude Code to use this runtime."
+- If no `claude` binary can be resolved, the turn fails with "Claude Code CLI ("claude") is not installed or not on PATH. Open Settings → Assistant → Claude Code Setup to install and sign in." If `spawn` itself fails with `ENOENT`, the error says the CLI "was not found on PATH."
 - The final reply is the joined text blocks, or the `result` text if there are none.
 - If the last history entry is an unanswered `user` turn, a placeholder assistant entry (`[Previous turn ended before a reply was produced.]`) is inserted before the next user turn.
 
@@ -115,7 +127,7 @@ Claude Code runs with `--dangerously-skip-permissions`, so it never waits on an 
 3. **Follow-up turns.** `message_subagent` reuses the live handle, which already holds the ID, so the next turn runs `claude --resume <id>`.
 4. **Resurrection.** After a server restart, `hydrateExistingDescendants` reloads child records. `ensureHandle` spawns a new handle with `claudeSessionId: session.record.claudeSessionId` and `initialHistory` / `initialUiMessages`, so the next turn resumes the same Claude Code session. Resurrection does not use up a new subagent slot.
 5. **Reporting.** `claudeSessionId` is included in the `fork_subagent`, `message_subagent`, and `wait_subagent` tool results and in `list_subagents` summaries (`ExistingSubagentSummary`).
-6. **User audit/resume.** The UI shows the ID and a resume command: `cd '<workspace>' && claude --resume <id>`. The workspace path is single-quoted by `shellSingleQuote` in `buildClaudeResumeCommand`. **Open in Terminal** runs `claude --resume <id>` in a new Iodine terminal tab.
+6. **User audit/resume.** The UI shows the ID and a resume command: `cd '<workspace>' && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude --resume <id>`. The workspace path is single-quoted by `shellSingleQuote` in `buildClaudeResumeCommand`, and the `env -u` prefix keeps the resumed session on the Claude Code login (see **Enabling the Runtime**). **Open in Terminal** runs the same command without the `cd` in a new Iodine terminal tab.
 
 ## Transcript Synchronization
 

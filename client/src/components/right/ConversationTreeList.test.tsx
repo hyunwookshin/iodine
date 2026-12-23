@@ -211,7 +211,7 @@ describe('ClaudeSessionIdDialog', () => {
       />,
     );
 
-    const expectedResumeCmd = `cd '/Users/hshin/my project/app'\\''s' && claude --resume cc-session-abc-123`;
+    const expectedResumeCmd = `cd '/Users/hshin/my project/app'\\''s' && env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude --resume cc-session-abc-123`;
     expect(screen.getByTestId('claude-session-id-value').textContent).toBe('cc-session-abc-123');
     expect(screen.getByTestId('claude-resume-command-value').textContent).toBe(expectedResumeCmd);
 
@@ -222,7 +222,7 @@ describe('ClaudeSessionIdDialog', () => {
     expect(writeText).toHaveBeenCalledWith(expectedResumeCmd);
 
     fireEvent.click(screen.getByRole('button', { name: 'Open in Terminal' }));
-    expect(onOpenInTerminal).toHaveBeenCalledWith('claude --resume cc-session-abc-123');
+    expect(onOpenInTerminal).toHaveBeenCalledWith('env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN claude --resume cc-session-abc-123');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
