@@ -22,6 +22,7 @@ import {
   CLAUDE_CODE_MODEL_ID,
   RUNTIME_CAPABILITIES,
   computeAllowedSubagentTools,
+  resolveClaudeCodeModel,
   resolveSubagentModel,
 } from '../src/services/subagents/types';
 
@@ -319,6 +320,8 @@ describe('Claude Code headless subagent runtime', () => {
       expect(invocations[0].hasClaudeCodeEnv).toBe(false);
       expect(invocations[0].hasAnthropicApiKey).toBe(false);
       expect(invocations[0].args).not.toContain('--resume');
+      // No Claude model approved: Claude Code keeps its own default model
+      expect(invocations.every(inv => !inv.args.includes('--model'))).toBe(true);
       expect(invocations[1].args).toContain('--resume');
       expect(invocations[1].args).toContain('cc-sess-550e8400-e29b-41d4');
     } finally {
@@ -327,6 +330,64 @@ describe('Claude Code headless subagent runtime', () => {
       if (prevAnthropicKey === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = prevAnthropicKey;
     }
+  });
+
+  it('picks the Claude Code model only from the approved Claude pool and passes it to --model on every turn', async () => {
+    const allowed = ['gemini-4-hydrogen', 'claude-sonnet-5-6', 'claude-opus-5-5', CLAUDE_CODE_MODEL_ID];
+    expect(resolveClaudeCodeModel('claude-opus-5-5', allowed)?.model).toBe('claude-opus-5-5');
+    expect(resolveClaudeCodeModel('claude-fable-5-2', allowed)?.model).toBe('claude-sonnet-5-6');
+    expect(resolveClaudeCodeModel('gemini-4-hydrogen', allowed)?.model).toBe('claude-sonnet-5-6');
+    expect(resolveClaudeCodeModel(undefined, allowed)?.model).toBe('claude-sonnet-5-6');
+    expect(resolveClaudeCodeModel('claude-opus-5-5', ['gemini-4-hydrogen', CLAUDE_CODE_MODEL_ID])).toBeNull();
+
+    // Old records carry 'claude-code'; malformed IDs never reach argv
+    expect(buildClaudeCodeArgs({ summary: 's', systemPrompt: '', model: CLAUDE_CODE_MODEL_ID })).not.toContain('--model');
+    expect(buildClaudeCodeArgs({ summary: 's', systemPrompt: '', model: 'claude-x --help' })).not.toContain('--model');
+
+    const parentGuidance = buildParentSubagentGuidance({ maxDepth: 2, maxSubagents: 5, allowedModels: allowed, autoApproveAll: true }, 0);
+    expect(parentGuidance).toContain('pass `runtime: "claude-code"` with `model` set to one of `claude-sonnet-5-6`, `claude-opus-5-5`');
+
+    const registry = new SubagentRuntimeRegistry();
+    registry.register(new ClaudeCodeSubagentRuntime({ executable: fakeClaudeScript }));
+    const manager = new SubagentManager({
+      rootConversationId: 'root-cc-model',
+      workspacePath: tmpDir,
+      config: { maxDepth: 2, maxSubagents: 5, allowedModels: allowed, autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+      claudeProjectsDir: tmpClaudeProjects,
+    });
+
+    const forked = await manager.forkSubagent('root-cc-model', 0, {
+      summary: 'Opus task',
+      task: 'Review the parser',
+      runtime: 'claude-code',
+      model: 'claude-opus-5-5',
+    });
+    expect(forked.error).toBe(false);
+    const parsedFork = JSON.parse(forked.content);
+    expect(parsedFork.runtime).toBe('claude-code');
+    expect(parsedFork.model).toBe('claude-opus-5-5');
+    expect(readConversation(tmpDir, parsedFork.subagentId, tmpCacheRoot)?.provider).toBe('claude-code');
+
+    const followUp = await manager.messageSubagent('root-cc-model', {
+      subagent_id: parsedFork.subagentId,
+      message: 'And the lexer',
+    });
+    expect(followUp.error).toBe(false);
+    manager.dispose();
+
+    const invocations = fs.readFileSync(path.join(tmpDir, '.fake-claude-invocations.jsonl'), 'utf-8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as { args: string[] });
+    expect(invocations).toHaveLength(2);
+    for (const inv of invocations) {
+      expect(inv.args[inv.args.indexOf('--model') + 1]).toBe('claude-opus-5-5');
+    }
+    expect(invocations[1].args).toContain('--resume');
   });
 
   it('refuses runtime="claude-code" when Claude Code is not checked in allowedModels', async () => {

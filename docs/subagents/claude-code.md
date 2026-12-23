@@ -46,13 +46,25 @@ Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code
 
 In `SubagentManager.forkSubagent`:
 
-- `fork_subagent({ runtime: 'claude-code', … })`: if `'claude-code'` is missing from `allowedModels`, the call returns an error ("Claude Code subagent runtime is not enabled. Enable "Claude Code" in Settings → Assistant → Allowed subagent models first."). Otherwise `runtimeKind = 'claude-code'` and `modelSpec = CLAUDE_CODE_MODEL_SPEC`.
+- `fork_subagent({ runtime: 'claude-code', … })`: if `'claude-code'` is missing from `allowedModels`, the call returns an error ("Claude Code subagent runtime is not enabled. Enable "Claude Code" in Settings → Assistant → Allowed subagent models first."). Otherwise `runtimeKind = 'claude-code'`, and the model is chosen as in **Model Selection** below.
 - `fork_subagent({ model: 'claude-code' })` without `runtime`: `resolveSubagentModel` returns the Claude Code spec, and the runtime is derived from it (`modelSpec.model === CLAUDE_CODE_MODEL_ID ? 'claude-code' : …`).
 - If `'claude-code'` is the first allowed model and the parent requests nothing, or requests a model that is not allowed, the fallback picks Claude Code too.
 - `message_subagent({ model })` cannot switch the model or runtime of a `claude-code` subagent. Model overrides only apply to non-CLI runtimes.
 
+### Model Selection
+
+A Claude Code subagent runs a Claude model chosen **only from the Claude models approved** in **Settings → Assistant → Allowed subagent models**, the same way Antigravity picks from the approved Gemini models:
+
+- `SubagentManager.forkSubagent` calls `resolveClaudeCodeModel(requestedModel, allowedModels)` (`types.ts`): the requested model if it is an approved Anthropic model, otherwise the first approved one. A requested non-Claude model is never used.
+- If no Claude model is approved, it returns `null` and the subagent keeps `CLAUDE_CODE_MODEL_SPEC`: no `--model` is sent, so Claude Code uses the default from the user's own settings (`~/.claude/settings.json` `model`, or a workspace `.claude/settings.json`).
+- The record stores Iodine's ID (`model: 'claude-opus-5-5'`, with `runtime` and `provider` still `'claude-code'`), and the label becomes `Claude Code · Claude Opus 5.5`.
+- The ID is passed to `--model` unchanged on every turn, including resumes. Claude Code accepts full model names, and the exact ID is used rather than an alias because aliases can lag (`sonnet` resolved to Claude Sonnet 5.5 while `claude-sonnet-5-6` ran 5.6). Only IDs matching `^claude-[a-z0-9.-]+$` are passed.
+- Claude Code validates the model itself. A model it doesn't know prints `[claude-code:unrecognized_model]` on stderr and still tries the API. A model the account can't use returns an `is_error` result (for example, Fable on a Pro plan: "Fable requires usage credits"), and the turn fails with that message.
+- The parent's guidance lists the approved Claude IDs it may pass as `model` with `runtime: "claude-code"`.
+- Records created before model selection keep `model: 'claude-code'`, and their turns get no `--model`.
+
 The parent's system prompt (`buildParentSubagentGuidance`) lists the option as:
-`` `claude-code` (Claude Code — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents) ``.
+`` `claude-code` (Claude Code — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents; <model note>) ``, where the model note names the approved Claude IDs or says Claude Code's default is used.
 
 ## Process Invocation
 
@@ -61,6 +73,7 @@ The parent's system prompt (`buildParentSubagentGuidance`) lists the option as:
 ```
 claude -p --output-format stream-json --verbose --dangerously-skip-permissions \
        --disallowedTools <list> \
+       [ --model <claude-id> ]                                    # every turn, when a Claude model was chosen
        [ --resume <sessionId> ]                                   # follow-up turns
        [ -n <summary≤120 chars> --append-system-prompt <prompt> ]  # first turn only
 ```
@@ -177,6 +190,7 @@ All redaction calls `redactSecrets()` from `server/src/services/redactSecrets.ts
 - **Settings** (`client/src/settings/schema.ts`): the `assistant.subagentModels` multiselect includes `{ value: 'claude-code', label: 'Claude Code', group: 'Claude Code', badge: 'Claude Code', badgeVariant: 'claude-code', note: … }`. The note says it uses the Claude Code login quota, saves the session ID for console resume, cannot fork children, and cannot intercept what Claude Code sends to Anthropic. `SettingRow.tsx` gives that group an orange accent and renders the option with `data-claude-code-option="true"`.
 - **Tool blocks** (`CodingAssistant.tsx` `ToolBlock`): a `fork_subagent` call with `model` or `runtime` set to `'claude-code'`, or a block linked to a known Claude Code subagent, gets an orange left border and a **Claude Code** pill.
 - **Conversation tree** (`ConversationTreeList.tsx`): `isClaudeCodeConversation` matches on `runtime`, `model`, or `provider` being `'claude-code'`.
+  - Rows show the Claude model the subagent runs (`· claude-opus-5-5`), but not the legacy `claude-code` placeholder.
   - Rows get `data-claude-code="true"`, orange status colouring, a `running` badge, and a `✕ error` / `✕ aborted` badge (`data-testid="claude-error-badge-<id>"`).
   - A keyboard-accessible **GET ID** control (titled "Copy Claude Code ID or resume command") calls `onGetClaudeSessionId` and stops propagation, so the row is not selected.
 - **Subagent inspector** (`CodingAssistant.tsx`): the header of a read-only Claude Code subagent has two buttons:
@@ -201,18 +215,20 @@ All redaction calls `redactSecrets()` from `server/src/services/redactSecrets.ts
 
 ## Tests
 
-**`server/tests/claudeCodeSubagent.test.ts`** (Vitest, 8 tests). It uses a fake executable `fake-claude.mjs` that emits `stream-json` and logs argv, stdin, `CLAUDECODE`, and `ANTHROPIC_API_KEY` presence to `.fake-claude-invocations.jsonl`.
+**`server/tests/claudeCodeSubagent.test.ts`** (Vitest, 10 tests). It uses a fake executable `fake-claude.mjs` that emits `stream-json` and logs argv, stdin, `CLAUDECODE`, and `ANTHROPIC_API_KEY` presence to `.fake-claude-invocations.jsonl`.
 
 | Test | Covers |
 |------|--------|
 | disallows nested subagent tools always and file editing + git write tools at delegation levels 1 and 2 | `computeClaudeCodeDisallowedTools`, `buildClaudeCodeArgs` |
 | resolves claude-code model, surfaces guidance to parent, and prevents nested forking in prompt | `resolveSubagentModel`, `buildParentSubagentGuidance`, `buildSubagentSystemPrompt`, capabilities |
 | forks a Claude Code subagent, persists session ID, resumes across turns/restarts, and syncs external IDE turns | End to end through `SubagentManager`: flags, env sanitization, `--resume`, resurrection after the manager is recreated, external JSONL sync |
+| picks the Claude Code model only from the approved Claude pool and passes it to --model on every turn | `resolveClaudeCodeModel`, parent guidance, `--model` on fork and resume, legacy and malformed IDs |
 | refuses runtime="claude-code" when Claude Code is not checked in allowedModels | Settings check |
 | parses Claude Code JSONL transcripts with grouped tool_use + tool_result blocks and skips meta/sidechain lines | `parseClaudeSessionJsonl` |
 | survives EPIPE cleanly when claude exits immediately before reading a large prompt | stdin error handling |
 | redacts secrets in synced Claude Code transcripts by default (text, thinking, tool input, tool result) | Redaction during sync |
 | recovers a stale running status left by a crash and syncs external turns, while skipping live-running turns | `isLiveRunning` and stale `running` recovery |
+| probes missing, signed-out, signed-in, and ~/.local/bin/claude off-PATH binaries cleanly | `probeClaudeCodeStatus`, `resolveClaudeExecutable` |
 
 **Client:**
 - `client/src/components/right/ConversationTreeList.test.tsx` checks orange rows and error badges, that **GET ID** does not select the row, and the `ClaudeSessionIdDialog` resume command plus Copy / Open in Terminal actions.

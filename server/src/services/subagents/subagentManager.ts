@@ -24,6 +24,7 @@ import {
   computeAllowedSubagentTools,
   normalizeDelegationLevel,
   resolveAntigravityGeminiModel,
+  resolveClaudeCodeModel,
   resolveSubagentModel,
   type ExistingSubagentSummary,
   type SubagentConfig,
@@ -582,6 +583,15 @@ export class SubagentManager {
         : modelSpec.model === ANTIGRAVITY_MODEL_ID
           ? 'antigravity'
           : 'local';
+    }
+
+    // Claude Code runs a Claude model chosen only from the approved Anthropic pool,
+    // or Claude Code's own default when none is approved.
+    if (runtimeKind === 'claude-code') {
+      const claude = resolveClaudeCodeModel(requestedModel, this.options.config.allowedModels);
+      modelSpec = claude
+        ? { provider: 'claude-code', model: claude.model, label: `Claude Code · ${claude.label}` }
+        : CLAUDE_CODE_MODEL_SPEC;
     }
 
     // Antigravity runs a Gemini model chosen only from the approved Gemini pool,

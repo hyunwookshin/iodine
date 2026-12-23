@@ -72,6 +72,8 @@ export function buildClaudeCodeArgs(params: {
   summary: string;
   systemPrompt: string;
   delegationLevel?: SubagentDelegationLevel;
+  /** Iodine's Claude model ID, passed to `--model` as is. Sent on every turn so resumes keep it. */
+  model?: string;
 }): string[] {
   const args: string[] = [
     '-p',
@@ -83,6 +85,11 @@ export function buildClaudeCodeArgs(params: {
   const disallowed = computeClaudeCodeDisallowedTools(params.delegationLevel);
   if (disallowed.length > 0) {
     args.push('--disallowedTools', disallowed.join(','));
+  }
+
+  // Records from before model selection carry 'claude-code' and keep Claude Code's default.
+  if (params.model && params.model !== CLAUDE_CODE_MODEL_ID && /^claude-[a-z0-9.-]+$/.test(params.model)) {
+    args.push('--model', params.model);
   }
 
   if (params.sessionId && isValidId(params.sessionId)) {
@@ -208,6 +215,7 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
           summary: params.summary,
           systemPrompt: params.systemPrompt,
           delegationLevel: params.delegationLevel,
+          model: params.model,
         });
 
         return new Promise<SubagentTurnResult>(resolve => {

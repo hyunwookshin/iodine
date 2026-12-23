@@ -85,10 +85,16 @@ export function buildParentSubagentGuidance(
     ? `to pick its Gemini model, pass \`runtime: "antigravity"\` with \`model\` set to one of ${approvedGemini.join(', ')} (defaults to the first)`
     : `it runs \`${FALLBACK_SUBAGENT_MODEL.model}\` because no Gemini model is approved`;
 
+  // Claude Code runs one of the approved Claude models, or its own default when none is approved.
+  const approvedClaude = enabledSpecs.filter(s => s.provider === 'anthropic').map(s => `\`${s.model}\``);
+  const claudeCodeModelNote = approvedClaude.length > 0
+    ? `to pick its Claude model, pass \`runtime: "claude-code"\` with \`model\` set to one of ${approvedClaude.join(', ')} (defaults to the first)`
+    : 'it runs the default model from the user\'s Claude Code settings because no Claude model is approved';
+
   const modelList = enabledSpecs.length > 0
     ? enabledSpecs.map(s =>
       s.model === CLAUDE_CODE_MODEL_ID
-        ? `  - \`${s.model}\` (${s.label} — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents)`
+        ? `  - \`${s.model}\` (${s.label} — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents; ${claudeCodeModelNote})`
         : s.model === ANTIGRAVITY_MODEL_ID
           ? `  - \`${s.model}\` (${s.label} — headless Antigravity CLI \`agy\` agent in the workspace; uses your signed-in Google account quota and saves its conversation ID for auditing/resuming in \`agy\` terminal; cannot fork further child subagents; ${antigravityModelNote})`
           : `  - \`${s.model}\` (${s.label}, provider: ${s.provider})`,

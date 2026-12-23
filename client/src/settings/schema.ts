@@ -149,7 +149,7 @@ const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<MultiSelectOption> = [
     group: 'Claude Code',
     badge: 'Claude Code',
     badgeVariant: 'claude-code',
-    note: 'Headless CLI agent · uses your Claude Code login quota · saves session ID for console resume · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what Claude Code sends directly to Anthropic.',
+    note: 'Headless CLI agent · runs one of the Claude models checked above (your Claude Code default if none) · uses your Claude Code login quota · saves session ID for console resume · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what Claude Code sends directly to Anthropic.',
   },
   {
     value: ANTIGRAVITY_MODEL_ID,

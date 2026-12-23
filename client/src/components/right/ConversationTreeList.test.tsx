@@ -138,6 +138,26 @@ describe('ConversationTreeList', () => {
     expect(row('sub-agy-old')).not.toContain('· antigravity');
   });
 
+  it('shows the Claude model a Claude Code subagent runs, but not the legacy "claude-code" placeholder', () => {
+    render(
+      <ConversationTreeList
+        conversations={[
+          conv({ id: 'root-cc', timestamp: 6000, summary: 'Parser pass' }),
+          conv({ id: 'sub-cc', parentId: 'root-cc', rootId: 'root-cc', depth: 1, runtime: 'claude-code', provider: 'claude-code', model: 'claude-opus-5-5', status: 'completed', claudeSessionId: 'cc-1', timestamp: 6100, summary: 'Review parser' }),
+          conv({ id: 'sub-cc-old', parentId: 'root-cc', rootId: 'root-cc', depth: 1, runtime: 'claude-code', provider: 'claude-code', model: 'claude-code', status: 'completed', claudeSessionId: 'cc-0', timestamp: 6050, summary: 'Older cc run' }),
+        ]}
+        formatDate={() => 'Today'}
+        onSelectConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Parser pass/i }));
+
+    const row = (id: string) => document.querySelector(`[data-conversation-id="${id}"]`)?.textContent ?? '';
+    expect(row('sub-cc')).toContain('· claude-opus-5-5');
+    expect(row('sub-cc-old')).not.toContain('· claude-code');
+  });
+
   it('marks Claude Code subagents in orange, shows clear error badges on failure, and opens GET ID without selecting the row', () => {
     const onSelect = vi.fn();
     const onGetId = vi.fn();

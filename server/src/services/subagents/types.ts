@@ -149,6 +149,23 @@ export function resolveAntigravityGeminiModel(
     ?? FALLBACK_SUBAGENT_MODEL;
 }
 
+/**
+ * Picks the model a Claude Code subagent runs, strictly from the approved Anthropic models
+ * in `allowedModelIds`: the requested one if approved, else the first approved one.
+ * Returns null when no Anthropic model is approved, so Claude Code keeps its own default.
+ * The ID is passed to `claude --model` unchanged (it accepts full model names).
+ */
+export function resolveClaudeCodeModel(
+  requestedModel: string | undefined,
+  allowedModelIds: readonly string[],
+): SubagentModelSpec | null {
+  const approvedClaude = allowedModelIds
+    .map(inferModelSpec)
+    .filter((s): s is SubagentModelSpec => s !== null && s.provider === 'anthropic');
+  const requested = requestedModel?.trim();
+  return approvedClaude.find(s => s.model === requested) ?? approvedClaude[0] ?? null;
+}
+
 export function resolveSubagentModel(
   requestedModel: string | undefined,
   allowedModelIds: readonly string[],
