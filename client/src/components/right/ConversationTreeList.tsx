@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ConversationRecord } from '../../api/conversations';
 import { ConversationIcon } from './ConversationIcon';
+import { RoleAvatar } from '../settings/RoleAvatar';
 
 export interface ConversationTreeIndex {
   byId: Map<string, ConversationRecord>;
@@ -467,13 +468,17 @@ export function ConversationTreeList({
                       title={conv.role.description || conv.role.title}
                       style={{
                         flexShrink: 0,
-                        padding: '0 6px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        padding: '0 6px 0 4px',
                         borderRadius: 999,
                         border: '1px solid var(--color-border)',
                         color: 'var(--color-text-primary)',
                         whiteSpace: 'nowrap',
                       }}
                     >
+                      <RoleAvatar roleId={conv.role.id} size={12} />
                       {conv.role.title}
                     </span>
                   )}

@@ -149,6 +149,10 @@ describe('ConversationTreeList', () => {
             role: { id: 'code-reviewer', title: 'Code Reviewer', description: 'Reviews diffs', instruction: 'x', sophistication: 'advanced', readOnly: true },
           }),
           conv({ id: 'sub-plain', parentId: 'root-role', rootId: 'root-role', depth: 1, status: 'completed', timestamp: 7050, summary: 'Plain' }),
+          conv({
+            id: 'sub-custom', parentId: 'root-role', rootId: 'root-role', depth: 1, status: 'completed', timestamp: 7020, summary: 'Timing',
+            role: { id: 'timer-agent', title: 'Timer Agent', description: '', instruction: 'x', sophistication: 'basic', readOnly: true },
+          }),
         ]}
         formatDate={() => 'Today'}
         onSelectConversation={vi.fn()}
@@ -156,7 +160,11 @@ describe('ConversationTreeList', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Review pass/i }));
-    expect(screen.getByTestId('role-badge-sub-role').textContent).toBe('Code Reviewer');
+    const badge = screen.getByTestId('role-badge-sub-role');
+    expect(badge.textContent).toBe('Code Reviewer');
+    expect(badge.querySelector('svg')?.getAttribute('data-role-avatar')).toBe('code-reviewer');
+    // Roles without a built-in icon get the plain silhouette.
+    expect(screen.getByTestId('role-badge-sub-custom').querySelector('svg')?.getAttribute('data-role-avatar')).toBe('generic');
     expect(screen.queryByTestId('role-badge-sub-plain')).toBeNull();
   });
 

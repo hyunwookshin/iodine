@@ -31,6 +31,10 @@ The parent never sees the instruction, which keeps its prompt small. With 6 role
 
 The client sends the list with every chat request as `subagentConfig.roles`. The server re-validates it with `sanitizeSubagentRoles` (`server/src/services/subagents/types.ts`), using `parseSubagentRole` from `conversationStore.ts`: well-formed roles only, first occurrence of each ID, at most 20.
 
+## Avatars
+
+`RoleAvatar` (`client/src/components/settings/RoleAvatar.tsx`) draws each role as a single-color person silhouette (`currentColor`), so it follows the theme. Built-in roles hold an item that hints at the role: a magnifying glass (Code Reviewer), an eye (UX Reviewer), a columned building (Architecture Reviewer), circular arrows (Refactoring), a clipboard checklist (Planning) and a flask (Test Writer). Any other role gets a plain silhouette; no icons are generated. The avatar appears on the role cards in Settings and in the role badge on subagent rows in the conversation list, looked up by the role's ID.
+
 ## How the parent uses roles
 
 `buildParentSubagentGuidance` adds a **Roles (optional)** section listing each role as:

@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { areSettingValuesEqual } from '../../settings/schema';
+import { RoleAvatar } from './RoleAvatar';
 import {
   DEFAULT_SUBAGENT_ROLES,
   MAX_ROLE_DESCRIPTION_LENGTH,
@@ -145,6 +146,9 @@ export function SubagentRolesEditor({
             >
               <span aria-hidden="true" style={{ fontSize: 10, width: 10, color: 'var(--color-text-secondary)' }}>
                 {expanded ? '▾' : '▸'}
+              </span>
+              <span style={{ color: 'var(--color-text-secondary)' }}>
+                <RoleAvatar roleId={role.id} size={18} />
               </span>
               <span style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {role.title || 'Untitled role'}

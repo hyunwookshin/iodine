@@ -175,7 +175,8 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
     expect(screen.getByText('assistant.subagentRoles')).toBeTruthy();
     for (const id of ['code-reviewer', 'ux-reviewer', 'architecture-reviewer', 'refactoring', 'planning', 'test-writer']) {
-      expect(screen.getByTestId(`subagent-role-${id}`)).toBeTruthy();
+      const card = screen.getByTestId(`subagent-role-${id}`);
+      expect(card.querySelector('svg')?.getAttribute('data-role-avatar')).toBe(id);
     }
 
     // Expand a built-in role: it can be edited and renamed (keeping its ID) but not deleted.
@@ -189,7 +190,7 @@ describe('SettingsPage', () => {
 
     // Add a role, rename it, and make it able to edit.
     fireEvent.click(screen.getByRole('button', { name: '+ Add role' }));
-    expect(screen.getByTestId('subagent-role-new-role')).toBeTruthy();
+    expect(screen.getByTestId('subagent-role-new-role').querySelector('svg')?.getAttribute('data-role-avatar')).toBe('generic');
     expect(screen.getByText('A role needs a title and an instruction before the parent agent can use it.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Role title'), { target: { value: 'Timer Agent' } });
     fireEvent.change(screen.getByLabelText('Role instruction'), { target: { value: 'Track elapsed time.' } });
