@@ -6,7 +6,8 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "sync-models": "tsx scripts/syncModelCatalog.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.111.0",

@@ -30,6 +30,7 @@ import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
   normalizeDelegationLevel,
+  lowestRankedModel,
   sanitizeSubagentRoles,
   type SubagentConfig,
 } from '../services/subagents/types';
@@ -156,8 +157,8 @@ router.post('/agent/chat', async (req, res) => {
     return res.status(400).json({ error: 'Unsupported or oversized attachment' });
   }
 
-  const selectedModel = model || 'claude-sonnet-4-6';
   const selectedProvider = provider || 'anthropic';
+  const selectedModel = model || lowestRankedModel(selectedProvider);
 
   const rootConversationId = isValidId(conversationId) ? conversationId : randomUUID();
   const clampInt = (v: unknown, min: number, max: number, fallback: number): number => {
@@ -265,8 +266,8 @@ router.post('/system-graph/generate', async (req, res) => {
     return res.status(400).json({ error: `Workspace has too many files (${fileCount}+) for graph generation. Limit is ${GRAPH_FILE_LIMIT}.` });
   }
 
-  const selectedModel    = model      || 'claude-sonnet-4-6';
   const selectedProvider = providerId || 'anthropic';
+  const selectedModel    = model      || lowestRankedModel(selectedProvider);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

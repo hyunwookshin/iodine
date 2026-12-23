@@ -10,6 +10,7 @@ import { rootPath } from '../state';
 import { loadApiKey } from '../services/anthropicAgent';
 import { loadOpenAIKey } from '../services/openaiAgent';
 import { loadGeminiKey } from '../services/geminiAgent';
+import { lowestRankedModel } from '../services/subagents/types';
 
 const router = Router();
 
@@ -139,7 +140,7 @@ router.post('/build-config/generate', async (req, res) => {
 
   const projectInfo     = probeWorkspace(rootPath);
   const selectedProvider = providerId || 'anthropic';
-  const selectedModel   = model || 'claude-sonnet-4-6';
+  const selectedModel   = model || lowestRankedModel(selectedProvider);
   const userMsg         = makeUserPrompt(type, projectInfo);
 
   const push = (text: string) => {

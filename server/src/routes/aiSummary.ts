@@ -13,6 +13,7 @@ import { loadOpenAIKey } from '../services/openaiAgent';
 import { loadGeminiKey } from '../services/geminiAgent';
 import { SUMMARY_SYSTEM_PROMPT } from '../prompts/summarySystem';
 import { DIRECTORY_SUMMARY_SYSTEM_PROMPT } from '../prompts/directorySummarySystem';
+import { lowestRankedModel } from '../services/subagents/types';
 
 const router = Router();
 
@@ -104,7 +105,7 @@ router.post('/ai-summary/generate', async (req, res) => {
   try { graphText = await fs.promises.readFile(graphPath, 'utf-8'); } catch { /* no graph */ }
 
   const selectedProvider = providerId || 'anthropic';
-  const selectedModel    = model      || 'claude-sonnet-4-6';
+  const selectedModel    = model      || lowestRankedModel(selectedProvider);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
@@ -324,7 +325,7 @@ router.post('/ai-directory-summary/generate', async (req, res) => {
   const sfp = dirSummaryFilePath(dir, contentsHash);
 
   const selectedProvider = providerId || 'anthropic';
-  const selectedModel    = model      || 'claude-sonnet-4-6';
+  const selectedModel    = model      || lowestRankedModel(selectedProvider);
 
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');

@@ -22,6 +22,14 @@ Examples of correct usage:
 
 The display label string (e.g. `'Iogram'`) is the only place the marketing name appears.
 
+### Skills
+
+Project skills live in `.claude/skills/`. Use them for changes that touch many files:
+
+| Skill | Use when |
+|-------|----------|
+| [`update-models`](.claude/skills/update-models/SKILL.md) | Adding, renaming, re-ranking or deprecating an LLM model. Covers the main picker, subagent catalog and defaults, sophistication tiers, Claude Code / Antigravity mapping, per-provider request handling, and how to deprecate without resetting users' settings. |
+
 ## Client Architecture
 
 ### Shared UI Behavior

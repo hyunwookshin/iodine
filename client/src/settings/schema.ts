@@ -329,6 +329,18 @@ export function areSettingValuesEqual(a: unknown, b: unknown): boolean {
   return false;
 }
 
+/**
+ * Adjusts a persisted value before validation so a removed option doesn't discard the rest:
+ * a multiselect keeps the options that still exist and drops the ones that don't (e.g. a
+ * model removed from providers.ts rolls off the allowed subagent models).
+ */
+export function normalizePersistedValue(def: SettingDefinition, value: unknown): unknown {
+  if (def.type === 'multiselect' && Array.isArray(value)) {
+    return value.filter(v => typeof v === 'string' && def.options.some(o => o.value === v));
+  }
+  return value;
+}
+
 /** Guards against stale or hand-edited persisted values. */
 export function isValidSettingValue(def: SettingDefinition, value: unknown): boolean {
   switch (def.type) {

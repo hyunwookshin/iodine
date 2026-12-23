@@ -7,6 +7,7 @@ import {
   SETTINGS,
   SETTING_KEYS,
   DEFAULT_SUBAGENT_ROLES,
+  FALLBACK_SUBAGENT_MODEL,
   SettingsProvider,
   areSettingValuesEqual,
   getDefaultSettings,
@@ -163,6 +164,25 @@ describe('SettingsProvider', () => {
     const filled = withDefaults(stale);
     expect(filled['assistant.subagentRoles']).toEqual(SETTINGS['assistant.subagentRoles'].default);
     expect(filled['editor.vimMode']).toBe(true);
+  });
+
+  it('drops a removed model from the saved subagent models and keeps the rest', () => {
+    const { result } = renderHook(() => useSetting('assistant.subagentModels'), {
+      wrapper: wrapperWith(memoryStorage({ 'assistant.subagentModels': ['claude-opus-5-5', 'claude-retired-1-0', 'claude-code'] })),
+    });
+    expect(result.current[0]).toEqual(['claude-opus-5-5', 'claude-code']);
+
+    // Only removed models: the list is empty, and subagents use the fallback model.
+    const { result: onlyRemoved } = renderHook(() => useSetting('assistant.subagentModels'), {
+      wrapper: wrapperWith(memoryStorage({ 'assistant.subagentModels': ['claude-retired-1-0'] })),
+    });
+    expect(onlyRemoved.current[0]).toEqual([]);
+  });
+
+  it('only checks real models by default', () => {
+    const options = new Set(SETTINGS['assistant.subagentModels'].options.map(o => o.value));
+    for (const id of SETTINGS['assistant.subagentModels'].default) expect(options.has(id)).toBe(true);
+    expect(options.has(FALLBACK_SUBAGENT_MODEL)).toBe(true);
   });
 
   it('persists only values that differ from defaults', () => {

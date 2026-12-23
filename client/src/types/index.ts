@@ -75,8 +75,3 @@ export interface HistoryMessage {
   attachments?: ChatAttachment[];
 }
 
-export const SONNET_MODELS = [
-  { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-  { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5' },
-  { id: 'claude-3-7-sonnet-20250219', label: 'Claude Sonnet 3.7' },
-] as const;

@@ -9,6 +9,7 @@ import type {
   SubagentTaskUpdate,
 } from '../conversationStore';
 import type { ToolResult } from '../fileTools';
+import { PROVIDER_MODEL_CATALOG } from '../modelCatalog.generated';
 import type { CliQuotaSnapshot } from './quota';
 
 export type { SubagentForkContext, SubagentRole, SubagentRuntimeKind, SubagentSophistication, SubagentStatus, SubagentTaskUpdate };
@@ -97,21 +98,15 @@ export const FALLBACK_SUBAGENT_MODEL: SubagentModelSpec = {
   label: 'Gemini 4 Hydrogen',
 };
 
-/** Full catalog of root-level models matching client/src/providers.ts plus headless CLI agents. */
+/** Every chat model in client/src/providers.ts (via the generated catalog), plus the headless CLI agents. */
 export const SUBAGENT_MODEL_CATALOG: readonly SubagentModelSpec[] = [
-  { provider: 'anthropic', model: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
-  { provider: 'anthropic', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
-  { provider: 'anthropic', model: 'claude-fable-5-2', label: 'Claude Fable 5.2' },
-  { provider: 'openai', model: 'gpt-6-luna', label: 'GPT-6 Luna' },
-  { provider: 'openai', model: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
-  { provider: 'openai', model: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
-  { provider: 'openai', model: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
-  { provider: 'google', model: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen' },
-  { provider: 'google', model: 'gemini-4-helium', label: 'Gemini 4 Helium' },
-  { provider: 'google', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+  ...PROVIDER_MODEL_CATALOG
+    .filter((m): m is typeof m & { provider: 'anthropic' | 'openai' | 'google' } =>
+      m.provider === 'anthropic' || m.provider === 'openai' || m.provider === 'google')
+    .map(m => ({ provider: m.provider, model: m.model, label: m.label })),
   CLAUDE_CODE_MODEL_SPEC,
   ANTIGRAVITY_MODEL_SPEC,
-];
+]
 
 const MODEL_BY_ID = new Map<string, SubagentModelSpec>(
   SUBAGENT_MODEL_CATALOG.map(spec => [spec.model, spec]),
@@ -171,6 +166,22 @@ const SOPHISTICATION_RULES: ReadonlyArray<readonly [RegExp, SubagentSophisticati
 
 export function modelSophistication(modelId: string): SubagentSophistication {
   return SOPHISTICATION_RULES.find(([re]) => re.test(modelId))?.[1] ?? 'standard';
+}
+
+/**
+ * Model to use when a request names a provider but no model: that provider's lowest-ranked
+ * model in client/src/providers.ts (first in picker order on a tie). Unknown providers fall
+ * back to the first provider's list. Throws only if the catalog is empty.
+ */
+export function lowestRankedModel(provider: string): string {
+  const own = PROVIDER_MODEL_CATALOG.filter(m => m.provider === provider);
+  const pool = own.length > 0 ? own : PROVIDER_MODEL_CATALOG.filter(m => m.provider === PROVIDER_MODEL_CATALOG[0]?.provider);
+  let best = pool[0];
+  if (!best) throw new Error('The model catalog is empty; run `npm run sync-models --workspace=server`.');
+  for (const m of pool) {
+    if (SOPHISTICATION_RANK[modelSophistication(m.model)] < SOPHISTICATION_RANK[modelSophistication(best.model)]) best = m;
+  }
+  return best.model;
 }
 
 /**

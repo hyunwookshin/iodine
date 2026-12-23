@@ -5,6 +5,7 @@ import {
   areSettingValuesEqual,
   getDefaultSettings,
   isValidSettingValue,
+  normalizePersistedValue,
   type SettingKey,
   type SettingValue,
   type SettingsValues,
@@ -24,8 +25,9 @@ const SettingsContext = createContext<SettingsContextValue | null>(null);
 function hydrate(raw: Record<string, unknown>): SettingsValues {
   const values = getDefaultSettings() as Record<SettingKey, unknown>;
   for (const key of SETTING_KEYS) {
-    if (key in raw && isValidSettingValue(SETTINGS[key], raw[key])) {
-      const val = raw[key];
+    if (!(key in raw)) continue;
+    const val = normalizePersistedValue(SETTINGS[key], raw[key]);
+    if (isValidSettingValue(SETTINGS[key], val)) {
       values[key] = Array.isArray(val) ? [...val] : val;
     }
   }
