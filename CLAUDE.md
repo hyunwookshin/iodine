@@ -349,7 +349,7 @@ The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a sp
 
 #### Wake-up Timers
 
-The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `⏰ Timer fired (<duration>): <note>` message.
+The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `Timer fired (<duration>): <note>` message.
 
 | File | Role |
 |------|------|

@@ -525,7 +525,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     workspacePath,
     paused: !!meetingActive,
     onFire: timer => {
-      enqueueMessage(`⏰ Timer fired (${formatTimerDuration(timer.seconds)}): ${timer.note}`, activeFilePath, null, undefined, isTutorMode);
+      enqueueMessage(`Timer fired (${formatTimerDuration(timer.seconds)}): ${timer.note}`, activeFilePath, null, undefined, isTutorMode);
     },
   });
 
@@ -1095,7 +1095,6 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
                 title={`Fires at ${new Date(timer.firesAt).toLocaleTimeString()}: ${timer.note}`}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 6, maxWidth: '100%', border: '1px solid var(--color-border)', borderRadius: 999, padding: '2px 4px 2px 8px', fontSize: 11, color: 'var(--color-text-secondary)' }}
               >
-                <span aria-hidden="true">⏰</span>
                 <span style={{ fontFamily: 'var(--font-mono, monospace)', color: 'var(--color-text-primary)' }}>{formatCountdown(timer.firesAt - timerNow)}</span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{timer.note}</span>
                 <button

@@ -1,6 +1,6 @@
 /**
  * Wake-up timers for the root agent. Instead of blocking its turn with `sleep`, the agent calls
- * `set_timer` and ends its turn; the client counts down and sends a "⏰ Timer" message into the
+ * `set_timer` and ends its turn; the client counts down and sends a "Timer" message into the
  * conversation when it fires, which starts the agent's next turn. The server only validates and
  * announces the timer — the client owns it, because turns are started by the client.
  */

@@ -438,7 +438,7 @@ export const TOOL_SCHEMAS = {
   set_timer: {
     description:
       'Wait without blocking the conversation. Use this instead of `sleep` whenever you need to wait more than a few seconds (a deploy, CI, a build, a cooldown, or a time the user asked for). ' +
-      'After calling it, end your turn and briefly tell the user what you are waiting for. When the timer fires, the conversation receives a message starting with "⏰ Timer fired" that repeats your note, and you continue from there.',
+      'After calling it, end your turn and briefly tell the user what you are waiting for. When the timer fires, the conversation receives a message starting with "Timer fired" that repeats your note, and you continue from there.',
     parameters: {
       type: 'object' as const,
       properties: {

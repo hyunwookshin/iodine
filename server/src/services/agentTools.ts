@@ -117,7 +117,7 @@ async function executeAgentToolRaw(
     res.write(`event: timer_set\ndata: ${JSON.stringify({ id, seconds: request.seconds, note: request.note })}\n\n`);
     const duration = formatDuration(request.seconds);
     return {
-      content: `Timer set for ${duration}. End your turn now: briefly tell the user what you are waiting for. When it fires you will receive a message starting with "⏰ Timer fired" and can continue from there. The user can cancel it.`,
+      content: `Timer set for ${duration}. End your turn now: briefly tell the user what you are waiting for. When it fires you will receive a message starting with "Timer fired" and can continue from there. The user can cancel it.`,
       preview: `Timer set for ${duration}: ${request.note}`,
       error: false,
     };
