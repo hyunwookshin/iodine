@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef, KeyboardEvent } from 'react';
 import { diffRows } from '../../utils/editDiff';
+import { useViewScrollMemory } from '../../hooks/useViewScrollMemory';
 import ReactMarkdown from 'react-markdown';
 import { parseQuestions, PlanningQuestions } from './PlanningQuestions';
 import remarkGfm from 'remark-gfm';
@@ -491,7 +492,18 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   }, [workspacePath, conversationSaveRevision]);
   useEffect(() => { fetch(`${API_BASE}/api/agent/status`, { method: 'GET' }).then(r => r.json()).then(data => setProviderStatus(data.providers ?? { anthropic: data.configured })).catch(() => setProviderStatus({})); }, []);
   const handleSetWorkspace = async () => { if (!wsInput.trim()) return; setWsOpening(true); setWsError(null); try { const result = await openWorkspace(wsInput.trim()); if (result.path) { onWorkspaceOpen(result.path); setWsInput(''); } } catch (err) { setWsError(err instanceof Error ? err.message : 'Failed to open folder'); } finally { setWsOpening(false); } };
-  useEffect(() => { if (!showConversations && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [uiMessages, showConversations]);
+  // Follow new parent messages, but not while a subagent's conversation is on screen.
+  // viewingSubagentId is left out of the deps on purpose: returning to the parent should
+  // restore its saved position (below), not jump to the bottom.
+  useEffect(() => { if (!showConversations && !viewingSubagentId && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [uiMessages, showConversations]);
+
+  // Each view (parent chat, each subagent) keeps its own scroll position, so going back to the
+  // parent returns to where you were instead of wherever the shorter subagent view left it.
+  const scrollViewKey = showConversations ? '__conversations__' : (viewingSubagentId ?? `root:${activeConversationId ?? ''}`);
+  const handleChatScroll = useViewScrollMemory(scrollRef, scrollViewKey, {
+    enabled: !showConversations,
+    startAtBottom: viewingSubagentId !== null,
+  });
   useEffect(() => { if (meetingActive) setShowConversations(false); }, [meetingActive]);
   const handleAttachFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -983,7 +995,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
           )}
         </div>
       )}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', padding: showConversations || (!viewingSubagent && uiMessages.length === 0) ? '0' : '12px 10px' }}>
+      <div ref={scrollRef} onScroll={handleChatScroll} style={{ flex: 1, overflowY: 'auto', padding: showConversations || (!viewingSubagent && uiMessages.length === 0) ? '0' : '12px 10px' }}>
         {showConversations || (!viewingSubagent && uiMessages.length === 0 && rootConversationCount > 0) ? (
           <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px 8px', flexShrink: 0 }}>
