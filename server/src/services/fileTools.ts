@@ -392,7 +392,7 @@ export const TOOL_SCHEMAS = {
         },
         context: { type: 'string', description: 'Optional background context or pass-down notes from the parent' },
         model: { type: 'string', description: 'Optional model ID chosen from the user\'s allowed subagent models list' },
-        runtime: { type: 'string', description: 'Execution runtime: "local" (default), "claude-code" (headless Claude Code CLI when enabled in settings), "ssh", or "docker"' },
+        runtime: { type: 'string', description: 'Execution runtime: "local" (default), "claude-code" (headless Claude Code CLI when enabled in settings), "antigravity" (headless Antigravity `agy` CLI when enabled in settings), "ssh", or "docker"' },
         wait: { type: 'boolean', description: 'If true (default), wait inline for the subagent to finish. If false, run in parallel and collect via wait_subagent.' },
       },
       required: ['summary', 'task'],

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 
+export type ExternalSessionProvider = 'claude-code' | 'antigravity';
+
 interface ClaudeSessionIdDialogProps {
   sessionId: string;
+  provider?: ExternalSessionProvider;
   summary?: string;
   workspacePath?: string | null;
   onClose: () => void;
@@ -12,24 +15,38 @@ function shellSingleQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-export function buildClaudeResumeCommand(sessionId: string, workspacePath?: string | null): string {
+export function buildClaudeResumeCommand(
+  sessionId: string,
+  workspacePath?: string | null,
+  provider: ExternalSessionProvider = 'claude-code',
+): string {
+  const baseCmd = provider === 'antigravity'
+    ? `agy --conversation ${sessionId}`
+    : `claude --resume ${sessionId}`;
   const trimmedWorkspace = workspacePath?.trim();
   if (trimmedWorkspace) {
-    return `cd ${shellSingleQuote(trimmedWorkspace)} && claude --resume ${sessionId}`;
+    return `cd ${shellSingleQuote(trimmedWorkspace)} && ${baseCmd}`;
   }
-  return `claude --resume ${sessionId}`;
+  return baseCmd;
 }
 
 export function ClaudeSessionIdDialog({
   sessionId,
+  provider = 'claude-code',
   summary,
   workspacePath,
   onClose,
   onOpenInTerminal,
 }: ClaudeSessionIdDialogProps) {
   const [copiedField, setCopiedField] = useState<'id' | 'cmd' | null>(null);
-  const terminalCommand = `claude --resume ${sessionId}`;
-  const resumeCommand = buildClaudeResumeCommand(sessionId, workspacePath);
+  const isAgy = provider === 'antigravity';
+  const colorVar = isAgy ? 'var(--color-antigravity)' : 'var(--color-claude-code)';
+  const bgVar = isAgy ? 'var(--color-antigravity-bg)' : 'var(--color-claude-code-bg)';
+  const borderVar = isAgy ? 'var(--color-antigravity-border)' : 'var(--color-claude-code-border)';
+  const providerLabel = isAgy ? 'Antigravity CLI' : 'Claude Code';
+  const idLabel = isAgy ? 'Conversation ID' : 'Session ID';
+  const terminalCommand = isAgy ? `agy --conversation ${sessionId}` : `claude --resume ${sessionId}`;
+  const resumeCommand = buildClaudeResumeCommand(sessionId, workspacePath, provider);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -63,7 +80,7 @@ export function ClaudeSessionIdDialog({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Claude Code Resume Session"
+      aria-label={`${providerLabel} Resume Session`}
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -82,8 +99,8 @@ export function ClaudeSessionIdDialog({
           width: '100%',
           maxWidth: 480,
           background: 'var(--color-bg-panel)',
-          border: '1px solid var(--color-claude-code-border)',
-          borderTop: '3px solid var(--color-claude-code)',
+          border: `1px solid ${borderVar}`,
+          borderTop: `3px solid ${colorVar}`,
           borderRadius: 'var(--radius-lg, 12px)',
           boxShadow: 'var(--shadow-lg)',
           padding: '16px 18px',
@@ -104,14 +121,14 @@ export function ClaudeSessionIdDialog({
                 borderRadius: 999,
                 fontSize: 11,
                 fontWeight: 700,
-                background: 'var(--color-claude-code-bg)',
-                border: '1px solid var(--color-claude-code-border)',
-                color: 'var(--color-claude-code)',
+                background: bgVar,
+                border: `1px solid ${borderVar}`,
+                color: colorVar,
                 flexShrink: 0,
               }}
             >
-              <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--color-claude-code)' }} />
-              Claude Code
+              <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: '50%', background: colorVar }} />
+              {providerLabel}
             </span>
             <span style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {summary || 'Resume Session'}
@@ -136,7 +153,7 @@ export function ClaudeSessionIdDialog({
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)' }}>Session ID</div>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-secondary)' }}>{idLabel}</div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <code
               data-testid="claude-session-id-value"
@@ -193,7 +210,7 @@ export function ClaudeSessionIdDialog({
                 background: 'var(--color-bg-sidebar)',
                 border: '1px solid var(--color-border)',
                 fontSize: 12,
-                color: 'var(--color-claude-code)',
+                color: colorVar,
                 userSelect: 'all',
               }}
             >
@@ -205,9 +222,9 @@ export function ClaudeSessionIdDialog({
               style={{
                 padding: '6px 10px',
                 borderRadius: 'var(--radius-sm, 6px)',
-                border: '1px solid var(--color-claude-code-border)',
-                background: 'var(--color-claude-code-bg)',
-                color: 'var(--color-claude-code)',
+                border: `1px solid ${borderVar}`,
+                background: bgVar,
+                color: colorVar,
                 fontSize: 11,
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -220,7 +237,9 @@ export function ClaudeSessionIdDialog({
         </div>
 
         <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-          Resume this session in Claude Code console or IDE. When you return to Iodine, new messages from that session are automatically picked up here.
+          {isAgy
+            ? 'Resume or audit this session interactively in the Antigravity CLI (`agy`) terminal (separate from Antigravity IDE). When you return to Iodine, new messages from that session are automatically picked up here.'
+            : 'Resume this session in Claude Code console or IDE. When you return to Iodine, new messages from that session are automatically picked up here.'}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 2 }}>
@@ -234,15 +253,15 @@ export function ClaudeSessionIdDialog({
               style={{
                 padding: '6px 12px',
                 borderRadius: 'var(--radius-sm, 6px)',
-                border: '1px solid var(--color-claude-code-border)',
-                background: 'var(--color-claude-code)',
+                border: `1px solid ${borderVar}`,
+                background: colorVar,
                 color: '#ffffff',
                 fontSize: 12,
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
             >
-              Open in Terminal
+              {isAgy ? 'Open in agy Terminal' : 'Open in Terminal'}
             </button>
           )}
           <button

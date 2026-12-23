@@ -728,6 +728,7 @@ export function WorkbenchLayout() {
             meetingMuted={liveMeeting.isMuted}
             onMeetingMuteToggle={liveMeeting.toggleMute}
             joinedRight={showRightPanel}
+            onRunInTerminal={runCommandInTerminal}
           />
 
           <div

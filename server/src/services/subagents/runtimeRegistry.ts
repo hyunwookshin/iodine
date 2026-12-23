@@ -1,3 +1,4 @@
+import { AntigravitySubagentRuntime } from './antigravity';
 import { ClaudeCodeSubagentRuntime } from './claudeCode';
 import { LocalProcessSubagentRuntime } from './localProcessRuntime';
 import {
@@ -32,6 +33,7 @@ export class SubagentRuntimeRegistry {
   constructor() {
     this.register(new LocalProcessSubagentRuntime());
     this.register(new ClaudeCodeSubagentRuntime());
+    this.register(new AntigravitySubagentRuntime());
     this.register(new PlannedSubagentRuntime(
       'ssh',
       RUNTIME_CAPABILITIES.ssh,

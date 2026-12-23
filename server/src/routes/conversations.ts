@@ -15,6 +15,7 @@ import {
   isSubagentActivelyRunning,
 } from '../services/subagents/subagentManager';
 import { syncClaudeCodeSessionRecord } from '../services/subagents/claudeCode';
+import { syncAntigravitySessionRecord } from '../services/subagents/antigravity';
 
 export type { ConversationRecord };
 
@@ -23,6 +24,8 @@ interface ConversationRouterOptions {
   cacheRoot?: string;
   /** Override ~/.claude/projects for isolated Claude Code transcript sync tests. */
   claudeProjectsDir?: string;
+  /** Override ~/.gemini/antigravity-cli/brain for isolated Antigravity transcript sync tests. */
+  antigravityBrainDirs?: readonly string[];
 }
 
 function errorMessage(error: unknown): string {
@@ -33,6 +36,23 @@ export function createConversationsRouter(options: ConversationRouterOptions = {
   const router = Router();
   const cacheRoot = options.cacheRoot;
   const claudeProjectsDir = options.claudeProjectsDir;
+  const antigravityBrainDirs = options.antigravityBrainDirs;
+
+  const syncExternalRecord = (workspacePath: string, record: ConversationRecord, redactSecrets: boolean): ConversationRecord => {
+    const isLiveRunning = isSubagentActivelyRunning(workspacePath, record.id);
+    const afterClaude = syncClaudeCodeSessionRecord(workspacePath, record, {
+      cacheRoot,
+      claudeProjectsDir,
+      redactSecrets,
+      isLiveRunning,
+    });
+    return syncAntigravitySessionRecord(workspacePath, afterClaude, {
+      cacheRoot,
+      brainDirs: antigravityBrainDirs,
+      redactSecrets,
+      isLiveRunning,
+    });
+  };
 
   router.get('/conversations', (req, res) => {
     const workspacePath = typeof req.query.workspacePath === 'string' ? req.query.workspacePath : undefined;
@@ -41,12 +61,7 @@ export function createConversationsRouter(options: ConversationRouterOptions = {
 
     try {
       const records = listConversations(workspacePath, cacheRoot).map(record =>
-        syncClaudeCodeSessionRecord(workspacePath, record, {
-          cacheRoot,
-          claudeProjectsDir,
-          redactSecrets,
-          isLiveRunning: isSubagentActivelyRunning(workspacePath, record.id),
-        }),
+        syncExternalRecord(workspacePath, record, redactSecrets),
       );
       return res.json(records);
     } catch (error) {
@@ -63,13 +78,7 @@ export function createConversationsRouter(options: ConversationRouterOptions = {
     const redactSecrets = req.query.redactSecrets !== 'false';
     const record = readConversation(workspacePath, id, cacheRoot);
     if (!record) return res.status(404).json({ error: 'Conversation not found' });
-    const synced = syncClaudeCodeSessionRecord(workspacePath, record, {
-      cacheRoot,
-      claudeProjectsDir,
-      redactSecrets,
-      isLiveRunning: isSubagentActivelyRunning(workspacePath, record.id),
-    });
-    return res.json(synced);
+    return res.json(syncExternalRecord(workspacePath, record, redactSecrets));
   });
 
   router.post('/conversations', (req, res) => {

@@ -3,7 +3,13 @@ import { SETTINGS_SECTIONS, SETTING_KEYS, getSettingDefinition, type SettingsSec
 import { SettingRow } from './SettingRow';
 
 /** Settings editor tab. Sections and rows are generated from the settings schema. */
-export function SettingsPage() {
+export function SettingsPage({
+  workspacePath,
+  onRunInTerminal,
+}: {
+  workspacePath?: string | null;
+  onRunInTerminal?: (cmd: string) => void;
+} = {}) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(SETTINGS_SECTIONS[0].id);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -61,7 +67,14 @@ export function SettingsPage() {
         <h2 style={{ fontSize: 18, fontWeight: 600, margin: '20px 0 8px' }}>{heading}</h2>
         {visibleKeys.length === 0
           ? <p style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>No settings found.</p>
-          : visibleKeys.map(key => <SettingRow key={key} settingKey={key} />)}
+          : visibleKeys.map(key => (
+            <SettingRow
+              key={key}
+              settingKey={key}
+              workspacePath={workspacePath}
+              onRunInTerminal={onRunInTerminal}
+            />
+          ))}
       </div>
     </div>
   );

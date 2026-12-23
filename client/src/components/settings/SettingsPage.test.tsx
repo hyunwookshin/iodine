@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SettingsProvider, type SettingsStorage } from '../../settings';
 import { SettingsPage } from './SettingsPage';
 
@@ -11,11 +11,15 @@ const storage: SettingsStorage = {
   save: overrides => { saved = overrides; },
 };
 
-const renderPage = () => render(<SettingsProvider storage={storage}><SettingsPage /></SettingsProvider>);
+const renderPage = (props?: { workspacePath?: string | null; onRunInTerminal?: (cmd: string) => void }) =>
+  render(<SettingsProvider storage={storage}><SettingsPage {...props} /></SettingsProvider>);
 const vimCheckbox = () => screen.getByRole('checkbox', { name: /vim/i }) as HTMLInputElement;
 
 beforeEach(() => { saved = {}; });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe('SettingsPage', () => {
   it('renders sections and settings from the schema', () => {
@@ -57,10 +61,12 @@ describe('SettingsPage', () => {
     // Uncheck every checked model inside assistant.subagentModels
     const modelsRow = document.querySelector('[data-setting-key="assistant.subagentModels"]')!;
     const checkboxes = Array.from(modelsRow.querySelectorAll('input[type="checkbox"]')) as HTMLInputElement[];
-    expect(checkboxes.length).toBeGreaterThanOrEqual(11);
-    // Orange Claude Code option is available next to models
+    expect(checkboxes.length).toBeGreaterThanOrEqual(12);
+    // Orange Claude Code & indigo Antigravity CLI options are available next to models
     const claudeOption = modelsRow.querySelector('[data-claude-code-option="true"]')!;
     expect(claudeOption).toBeTruthy();
+    const agyOption = modelsRow.querySelector('[data-antigravity-option="true"]')!;
+    expect(agyOption).toBeTruthy();
     const claudeCheckbox = claudeOption.querySelector('input[type="checkbox"]') as HTMLInputElement;
     expect(claudeCheckbox.checked).toBe(false);
     fireEvent.click(claudeCheckbox);
@@ -72,6 +78,51 @@ describe('SettingsPage', () => {
     }
     expect(screen.getByText(/fall back to Gemini 4 Hydrogen/i)).toBeTruthy();
     expect(saved['assistant.subagentModels']).toEqual([]);
+  });
+
+  it('guides the user through Antigravity CLI setup including off-PATH detection, agy usage, and verified test run', async () => {
+    const onRunInTerminal = vi.fn();
+    let statusCall = 0;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/api/antigravity/status')) {
+        statusCall += 1;
+        const body = statusCall === 1
+          ? { installed: false, executablePath: null, onPath: false, version: null, authenticated: false, authDetail: 'Not installed' }
+          : { installed: true, executablePath: '/Users/me/.gemini/bin/agy', onPath: false, version: 'agy 0.9.1', authenticated: true, authDetail: 'Signed in' };
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/antigravity/test-run')) {
+        return new Response(
+          JSON.stringify({ ok: true, conversationId: 'agy-conv-verified-1', response: 'AGY_OK' }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    renderPage({ workspacePath: '/Users/me/repo', onRunInTerminal });
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+    fireEvent.click(screen.getByTestId('open-antigravity-setup'));
+
+    // Step 1 shows docs guidance when not found
+    await waitFor(() => expect(screen.getByText(/Not detected on PATH or in ~\/\.gemini\/bin/i)).toBeTruthy());
+
+    // Re-check detects ~/.gemini/bin/agy off PATH -> marks done, offers optional Add to PATH, and uses full path for `agy usage`
+    fireEvent.click(screen.getByRole('button', { name: /Re-check/i }));
+    await waitFor(() => expect(screen.getByText(/Found at \/Users\/me\/\.gemini\/bin\/agy.*using it directly/i)).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add to PATH' }));
+    expect(onRunInTerminal).toHaveBeenCalledWith('/Users/me/.gemini/bin/agy install');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check Quota' }));
+    expect(onRunInTerminal).toHaveBeenCalledWith('/Users/me/.gemini/bin/agy usage');
+
+    fireEvent.click(screen.getByTestId('agy-run-test-btn'));
+    await waitFor(() => expect(screen.getByTestId('agy-test-result').textContent).toContain('AGY_OK'));
+    expect(screen.getByTestId('agy-test-result').textContent).toContain('agy-conv-verified-1');
+    expect(saved['assistant.subagentModels']).toContain('antigravity');
+    expect(fetchMock).toHaveBeenCalled();
   });
 
   it('grays out the delegation slider with a prerequisite notice until auto-approve is enabled', () => {

@@ -56,6 +56,16 @@ export function isClaudeCodeConversation(conv: Pick<ConversationRecord, 'runtime
   return conv.runtime === 'claude-code' || conv.model === 'claude-code' || conv.provider === 'claude-code';
 }
 
+export function isAntigravityConversation(conv: Pick<ConversationRecord, 'runtime' | 'model' | 'provider'>): boolean {
+  return conv.runtime === 'antigravity' || conv.model === 'antigravity' || conv.provider === 'antigravity';
+}
+
+export function externalSessionIdOf(conv: Pick<ConversationRecord, 'claudeSessionId' | 'antigravityConversationId' | 'runtime' | 'model' | 'provider'>): string | null {
+  if (isClaudeCodeConversation(conv)) return conv.claudeSessionId ?? null;
+  if (isAntigravityConversation(conv)) return conv.antigravityConversationId ?? null;
+  return null;
+}
+
 /**
  * Displays the ancestry trail: "⌄ grandparent  ⌄ parent  • child" (chevrons are CaretIcon)
  * Ancestors are clickable to navigate back up the hierarchy.
@@ -112,7 +122,11 @@ export function AncestryBreadcrumb({
               <span
                 aria-hidden="true"
                 style={{
-                  color: isClaudeCodeConversation(node) ? 'var(--color-claude-code)' : '#4ec9b0',
+                  color: isClaudeCodeConversation(node)
+                    ? 'var(--color-claude-code)'
+                    : isAntigravityConversation(node)
+                      ? 'var(--color-antigravity)'
+                      : '#4ec9b0',
                   fontSize: 11,
                 }}
               >
@@ -274,13 +288,20 @@ export function ConversationTreeList({
 
           const title = conversationLabel(conv, formatDate);
           const isClaudeCode = isClaudeCodeConversation(conv);
+          const isAntigravity = isAntigravityConversation(conv);
+          const isExternalCli = isClaudeCode || isAntigravity;
+          const externalId = externalSessionIdOf(conv);
           const isFailed = conv.status === 'error' || conv.status === 'aborted';
+          const cliColor = isClaudeCode ? 'var(--color-claude-code)' : 'var(--color-antigravity)';
+          const cliBg = isClaudeCode ? 'var(--color-claude-code-bg)' : 'var(--color-antigravity-bg)';
+          const cliBorder = isClaudeCode ? 'var(--color-claude-code-border)' : 'var(--color-antigravity-border)';
+          const cliLabel = isClaudeCode ? 'Claude Code' : 'Antigravity';
           const statusColor = conv.status === 'running'
             ? '#e7c547'
             : isFailed
               ? 'var(--color-error)'
-              : isClaudeCode
-                ? 'var(--color-claude-code)'
+              : isExternalCli
+                ? cliColor
                 : '#4ec9b0';
 
           return (
@@ -288,6 +309,7 @@ export function ConversationTreeList({
               key={conv.id}
               data-conversation-id={conv.id}
               data-claude-code={isClaudeCode ? 'true' : 'false'}
+              data-antigravity={isAntigravity ? 'true' : 'false'}
               data-status={conv.status ?? ''}
               data-dimmed={inScope ? 'false' : 'true'}
               data-in-scope={inScope ? 'true' : 'false'}
@@ -296,8 +318,8 @@ export function ConversationTreeList({
                 display: 'flex',
                 alignItems: 'stretch',
                 borderTop: '1px solid var(--color-border)',
-                borderLeft: isClaudeCode
-                  ? `3px solid ${isFailed ? 'var(--color-error)' : 'var(--color-claude-code)'}`
+                borderLeft: isExternalCli
+                  ? `3px solid ${isFailed ? 'var(--color-error)' : cliColor}`
                   : isFocusedParent
                     ? '3px solid var(--color-accent, #0e639c)'
                     : isFocusedChild
@@ -358,14 +380,14 @@ export function ConversationTreeList({
                 onMouseLeave={e => (e.currentTarget.style.background = 'none')}
               >
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                  {isClaudeCode && (
+                  {isExternalCli && (
                     <span
                       aria-hidden="true"
                       style={{
                         width: 7,
                         height: 7,
                         borderRadius: '50%',
-                        background: 'var(--color-claude-code)',
+                        background: cliColor,
                         flexShrink: 0,
                       }}
                     />
@@ -373,7 +395,7 @@ export function ConversationTreeList({
                   <span style={{ fontSize: 12, color: 'var(--color-text-primary)', fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {title}
                   </span>
-                  {isSubagent && isClaudeCode ? (
+                  {isSubagent && isExternalCli ? (
                     <>
                       <span
                         style={{
@@ -381,15 +403,15 @@ export function ConversationTreeList({
                           fontWeight: 700,
                           padding: '1px 6px',
                           borderRadius: 999,
-                          border: '1px solid var(--color-claude-code-border)',
-                          color: 'var(--color-claude-code)',
-                          background: 'var(--color-claude-code-bg)',
+                          border: `1px solid ${cliBorder}`,
+                          color: cliColor,
+                          background: cliBg,
                           flexShrink: 0,
                           textTransform: 'uppercase',
                           letterSpacing: '0.03em',
                         }}
                       >
-                        Claude Code
+                        {cliLabel}
                       </span>
                       {conv.status === 'running' && (
                         <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 999, border: '1px solid #e7c54766', color: '#e7c547', background: '#e7c5471c', flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
@@ -431,9 +453,9 @@ export function ConversationTreeList({
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {conv.summary ? `${formatDate(conv.timestamp)} · ` : ''}
                     {`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}
-                    {isSubagent && conv.model && !isClaudeCode ? ` · ${conv.model}` : ''}
+                    {isSubagent && conv.model && !isExternalCli ? ` · ${conv.model}` : ''}
                   </span>
-                  {isClaudeCode && conv.claudeSessionId && onGetClaudeSessionId && (
+                  {isExternalCli && externalId && onGetClaudeSessionId && (
                     <span
                       role="button"
                       tabIndex={0}
@@ -448,14 +470,14 @@ export function ConversationTreeList({
                           onGetClaudeSessionId(conv);
                         }
                       }}
-                      title="Copy Claude Code session ID or resume command"
+                      title={`Copy ${cliLabel} ID or resume command`}
                       style={{
                         marginLeft: 'auto',
                         padding: '1px 6px',
                         borderRadius: 4,
-                        border: '1px solid var(--color-claude-code-border)',
-                        background: 'var(--color-claude-code-bg)',
-                        color: 'var(--color-claude-code)',
+                        border: `1px solid ${cliBorder}`,
+                        background: cliBg,
+                        color: cliColor,
                         fontSize: 9,
                         fontWeight: 700,
                         letterSpacing: '0.04em',

@@ -202,5 +202,34 @@ describe('ClaudeSessionIdDialog', () => {
     expect(onOpenInTerminal).toHaveBeenCalledWith('claude --resume cc-session-abc-123');
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('supports Antigravity CLI sessions with agy --conversation resume command and Open in agy Terminal', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const onClose = vi.fn();
+    const onOpenInTerminal = vi.fn();
+
+    render(
+      <ClaudeSessionIdDialog
+        sessionId="agy-conv-789"
+        provider="antigravity"
+        summary="Audit routes"
+        workspacePath="/Users/hshin/wses/iodine"
+        onClose={onClose}
+        onOpenInTerminal={onOpenInTerminal}
+      />,
+    );
+
+    const expectedCmd = `cd '/Users/hshin/wses/iodine' && agy --conversation agy-conv-789`;
+    expect(screen.getByTestId('claude-session-id-value').textContent).toBe('agy-conv-789');
+    expect(screen.getByTestId('claude-resume-command-value').textContent).toBe(expectedCmd);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Command' }));
+    expect(writeText).toHaveBeenCalledWith(expectedCmd);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in agy Terminal' }));
+    expect(onOpenInTerminal).toHaveBeenCalledWith('agy --conversation agy-conv-789');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
 

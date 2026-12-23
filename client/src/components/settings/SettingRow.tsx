@@ -1,7 +1,8 @@
-import type React from 'react';
-import { getSettingDefinition, useSettings, type SettingDefinition, type SettingKey, type SettingsValues } from '../../settings';
+import { useState, type CSSProperties } from 'react';
+import { ANTIGRAVITY_MODEL_ID, getSettingDefinition, useSettings, type SettingDefinition, type SettingKey, type SettingsValues } from '../../settings';
+import { AntigravitySetupDialog } from './AntigravitySetupDialog';
 
-const inputStyle: React.CSSProperties = {
+const inputStyle: CSSProperties = {
   background: 'var(--color-bg-sidebar)',
   color: 'var(--color-text-primary)',
   border: '1px solid var(--color-border)',
@@ -17,10 +18,11 @@ interface ControlProps {
   value: unknown;
   disabled?: boolean;
   onChange: (value: unknown) => void;
+  onOpenAntigravitySetup?: () => void;
 }
 
 /** One renderer per setting type — add a case here when adding a new type to the schema. */
-function SettingControl({ id, def, value, disabled = false, onChange }: ControlProps) {
+function SettingControl({ id, def, value, disabled = false, onChange, onOpenAntigravitySetup }: ControlProps) {
   switch (def.type) {
     case 'boolean':
       return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={e => onChange(e.currentTarget.checked)} />;
@@ -68,7 +70,12 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
       return (
         <div id={id} style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
           {Array.from(groups.entries()).map(([groupName, items]) => {
-            const isClaudeGroup = items.some(item => item.badgeVariant === 'claude-code');
+            const groupVariant = items.find(item => item.badgeVariant)?.badgeVariant;
+            const groupAccent = groupVariant === 'claude-code'
+              ? 'var(--color-claude-code)'
+              : groupVariant === 'antigravity'
+                ? 'var(--color-antigravity)'
+                : undefined;
             return (
               <div key={groupName} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {groupName && (
@@ -79,19 +86,19 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
                       gap: 6,
                       fontSize: 11,
                       fontWeight: 600,
-                      color: isClaudeGroup ? 'var(--color-claude-code)' : 'var(--color-text-secondary)',
+                      color: groupAccent ?? 'var(--color-text-secondary)',
                       textTransform: 'uppercase',
                       letterSpacing: '0.04em',
                     }}
                   >
-                    {isClaudeGroup && (
+                    {groupAccent && (
                       <span
                         aria-hidden="true"
                         style={{
                           width: 7,
                           height: 7,
                           borderRadius: '50%',
-                          background: 'var(--color-claude-code)',
+                          background: groupAccent,
                           display: 'inline-block',
                         }}
                       />
@@ -102,65 +109,92 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, paddingLeft: groupName ? 6 : 0 }}>
                   {items.map(item => {
                     const isClaude = item.badgeVariant === 'claude-code';
+                    const isAgy = item.badgeVariant === 'antigravity';
+                    const isSpecial = isClaude || isAgy;
+                    const colorVar = isClaude ? 'var(--color-claude-code)' : 'var(--color-antigravity)';
+                    const bgVar = isClaude ? 'var(--color-claude-code-bg)' : 'var(--color-antigravity-bg)';
+                    const borderVar = isClaude ? 'var(--color-claude-code-border)' : 'var(--color-antigravity-border)';
                     return (
-                      <div key={item.value} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <label
-                          data-claude-code-option={isClaude ? 'true' : undefined}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 7,
-                            fontSize: 12,
-                            cursor: disabled ? 'not-allowed' : 'pointer',
-                            color: 'var(--color-text-primary)',
-                            ...(isClaude ? {
-                              padding: '5px 8px',
-                              borderRadius: 'var(--radius-xs, 4px)',
-                              background: 'var(--color-claude-code-bg)',
-                              border: '1px solid var(--color-claude-code-border)',
-                              alignSelf: 'flex-start',
-                            } : {}),
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            disabled={disabled}
-                            checked={selectedSet.has(item.value)}
-                            onChange={e => toggle(item.value, e.currentTarget.checked)}
-                            style={isClaude ? { accentColor: 'var(--color-claude-code)' } : undefined}
-                          />
-                          {isClaude && (
-                            <span
-                              aria-hidden="true"
-                              style={{
-                                width: 7,
-                                height: 7,
-                                borderRadius: '50%',
-                                background: 'var(--color-claude-code)',
-                                flexShrink: 0,
-                              }}
+                      <div key={item.value} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <label
+                            data-claude-code-option={isClaude ? 'true' : undefined}
+                            data-antigravity-option={isAgy ? 'true' : undefined}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 7,
+                              fontSize: 12,
+                              cursor: disabled ? 'not-allowed' : 'pointer',
+                              color: 'var(--color-text-primary)',
+                              ...(isSpecial ? {
+                                padding: '5px 8px',
+                                borderRadius: 'var(--radius-xs, 4px)',
+                                background: bgVar,
+                                border: `1px solid ${borderVar}`,
+                                alignSelf: 'flex-start',
+                              } : {}),
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              disabled={disabled}
+                              checked={selectedSet.has(item.value)}
+                              onChange={e => toggle(item.value, e.currentTarget.checked)}
+                              style={isSpecial ? { accentColor: colorVar } : undefined}
                             />
-                          )}
-                          <span style={isClaude ? { fontWeight: 600 } : undefined}>{item.label}</span>
-                          {item.badge && (
-                            <span
+                            {isSpecial && (
+                              <span
+                                aria-hidden="true"
+                                style={{
+                                  width: 7,
+                                  height: 7,
+                                  borderRadius: '50%',
+                                  background: colorVar,
+                                  flexShrink: 0,
+                                }}
+                              />
+                            )}
+                            <span style={isSpecial ? { fontWeight: 600 } : undefined}>{item.label}</span>
+                            {item.badge && (
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 600,
+                                  padding: '1px 6px',
+                                  borderRadius: 999,
+                                  color: colorVar,
+                                  border: `1px solid ${borderVar}`,
+                                  background: 'var(--color-bg-editor)',
+                                }}
+                              >
+                                {item.badge}
+                              </span>
+                            )}
+                            <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
+                          </label>
+                          {isAgy && onOpenAntigravitySetup && (
+                            <button
+                              type="button"
+                              data-testid="open-antigravity-setup"
+                              onClick={onOpenAntigravitySetup}
                               style={{
-                                fontSize: 10,
+                                padding: '4px 10px',
+                                borderRadius: 'var(--radius-xs, 4px)',
+                                border: '1px solid var(--color-antigravity-border)',
+                                background: 'var(--color-bg-sidebar)',
+                                color: 'var(--color-antigravity)',
+                                fontSize: 11,
                                 fontWeight: 600,
-                                padding: '1px 6px',
-                                borderRadius: 999,
-                                color: 'var(--color-claude-code)',
-                                border: '1px solid var(--color-claude-code-border)',
-                                background: 'var(--color-bg-editor)',
+                                cursor: 'pointer',
                               }}
                             >
-                              {item.badge}
-                            </span>
+                              Setup &amp; Verify…
+                            </button>
                           )}
-                          <code style={{ fontSize: 10, color: 'var(--color-text-secondary)', opacity: 0.75 }}>{item.value}</code>
-                        </label>
+                        </div>
                         {item.note && (
-                          <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', paddingLeft: isClaude ? 4 : 20 }}>
+                          <div style={{ fontSize: 11, color: 'var(--color-text-secondary)', paddingLeft: isSpecial ? 4 : 20 }}>
                             {item.note}
                           </div>
                         )}
@@ -285,8 +319,17 @@ function SettingControl({ id, def, value, disabled = false, onChange }: ControlP
   }
 }
 
-export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
+export function SettingRow({
+  settingKey,
+  workspacePath,
+  onRunInTerminal,
+}: {
+  settingKey: SettingKey;
+  workspacePath?: string | null;
+  onRunInTerminal?: (cmd: string) => void;
+}) {
   const { values, setSetting, resetSetting, isModified } = useSettings();
+  const [showAntigravitySetup, setShowAntigravitySetup] = useState(false);
   const def = getSettingDefinition(settingKey);
   const modified = isModified(settingKey);
   const id = `setting-${settingKey}`;
@@ -294,6 +337,13 @@ export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
   const onChange = (value: unknown) => {
     if (prerequisiteUnmet) return;
     setSetting(settingKey, value as SettingsValues[SettingKey]);
+  };
+
+  const enableAntigravityInSettings = () => {
+    const current = values['assistant.subagentModels'];
+    if (!current.includes(ANTIGRAVITY_MODEL_ID)) {
+      setSetting('assistant.subagentModels', [...current, ANTIGRAVITY_MODEL_ID]);
+    }
   };
 
   const description = def.description && (
@@ -362,8 +412,24 @@ export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
           {description}
           {prerequisiteNotice}
-          <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
+          <SettingControl
+            id={id}
+            def={def}
+            value={values[settingKey]}
+            disabled={prerequisiteUnmet}
+            onChange={onChange}
+            onOpenAntigravitySetup={settingKey === 'assistant.subagentModels' ? () => setShowAntigravitySetup(true) : undefined}
+          />
         </div>
+      )}
+      {showAntigravitySetup && (
+        <AntigravitySetupDialog
+          workspacePath={workspacePath}
+          isEnabledInSettings={values['assistant.subagentModels'].includes(ANTIGRAVITY_MODEL_ID)}
+          onEnableInSettings={enableAntigravityInSettings}
+          onRunInTerminal={onRunInTerminal}
+          onClose={() => setShowAntigravitySetup(false)}
+        />
       )}
     </div>
   );

@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { type ChatMessage, isValidAttachmentList } from './chatAttachments';
 
-export type SubagentRuntimeKind = 'local' | 'claude-code' | 'ssh' | 'docker';
+export type SubagentRuntimeKind = 'local' | 'claude-code' | 'antigravity' | 'ssh' | 'docker';
 export type SubagentStatus = 'running' | 'idle' | 'completed' | 'error' | 'aborted';
 
 export interface SubagentForkContext {
@@ -42,6 +42,10 @@ export interface ConversationRecord {
   claudeSessionId?: string;
   /** Last synced mtime (ms) of the external Claude Code JSONL transcript. */
   claudeSyncedAt?: number;
+  /** Antigravity CLI conversation ID for headless resume (`agy --conversation <id>`). */
+  antigravityConversationId?: string;
+  /** Last synced mtime (ms) of the external Antigravity transcript.jsonl. */
+  antigravitySyncedAt?: number;
 }
 
 export const MAX_ID_LENGTH = 128;
@@ -49,7 +53,7 @@ export const MAX_CONVERSATIONS_SHOWN = 6;
 export const MAX_MESSAGES = 10_000;
 export const MAX_CONTENT_LENGTH = 1_000_000;
 const ID_PATTERN = /^[A-Za-z0-9_-]+$/;
-const RUNTIMES = new Set<string>(['local', 'claude-code', 'ssh', 'docker']);
+const RUNTIMES = new Set<string>(['local', 'claude-code', 'antigravity', 'ssh', 'docker']);
 const STATUSES = new Set<string>(['running', 'idle', 'completed', 'error', 'aborted']);
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -209,6 +213,12 @@ export function parseConversationRecord(value: unknown): ConversationRecord | nu
   }
   if (typeof value.claudeSyncedAt === 'number' && Number.isFinite(value.claudeSyncedAt) && value.claudeSyncedAt >= 0) {
     record.claudeSyncedAt = value.claudeSyncedAt;
+  }
+  if (isValidId(value.antigravityConversationId)) {
+    record.antigravityConversationId = value.antigravityConversationId;
+  }
+  if (typeof value.antigravitySyncedAt === 'number' && Number.isFinite(value.antigravitySyncedAt) && value.antigravitySyncedAt >= 0) {
+    record.antigravitySyncedAt = value.antigravitySyncedAt;
   }
 
   return record;

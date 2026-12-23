@@ -60,7 +60,7 @@ export interface MultiSelectOption {
   label: string;
   group?: string;
   badge?: string;
-  badgeVariant?: 'claude-code';
+  badgeVariant?: 'claude-code' | 'antigravity';
   note?: string;
 }
 
@@ -133,6 +133,7 @@ export const SUBAGENT_DELEGATION_STOPS: ReadonlyArray<SliderStop> = [
 
 export const FALLBACK_SUBAGENT_MODEL = 'gemini-4-hydrogen';
 export const CLAUDE_CODE_MODEL_ID = 'claude-code';
+export const ANTIGRAVITY_MODEL_ID = 'antigravity';
 
 const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<MultiSelectOption> = [
   ...PROVIDERS.flatMap(provider =>
@@ -149,6 +150,14 @@ const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<MultiSelectOption> = [
     badge: 'Claude Code',
     badgeVariant: 'claude-code',
     note: 'Headless CLI agent · uses your Claude Code login quota · saves session ID for console resume · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what Claude Code sends directly to Anthropic.',
+  },
+  {
+    value: ANTIGRAVITY_MODEL_ID,
+    label: 'Antigravity CLI',
+    group: 'Antigravity CLI',
+    badge: 'Antigravity',
+    badgeVariant: 'antigravity',
+    note: 'Headless `agy` CLI agent · uses your signed-in Google/Workspace Antigravity account quota (strips GEMINI_API_KEY) · saves conversation ID to audit or resume in `agy` terminal · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what `agy` sends directly to Google.',
   },
 ];
 
@@ -235,7 +244,7 @@ export const SETTINGS = {
     section: 'assistant',
     label: 'Allowed subagent models',
     description:
-      'Models (and headless Claude Code) the parent agent may choose from when forking subagents. If none are checked, Gemini 4 Hydrogen is used as the fallback default.',
+      'Models (and headless CLI agents like Claude Code and Antigravity CLI) the parent agent may choose from when forking subagents. If none are checked, Gemini 4 Hydrogen is used as the fallback default.',
     emptyNote: 'No models selected — subagents will fall back to Gemini 4 Hydrogen.',
     options: ALL_ROOT_MODEL_OPTIONS,
     default: DEFAULT_SUBAGENT_MODELS,

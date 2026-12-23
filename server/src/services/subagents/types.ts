@@ -36,6 +36,15 @@ export const RUNTIME_CAPABILITIES: Record<SubagentRuntimeKind, SubagentCapabilit
     canFork: false,
     canUpdatePlanTask: false,
   },
+  // Headless Antigravity CLI (`agy`) agent: uses signed-in Google account quota, persists conversation ID, cannot fork children.
+  antigravity: {
+    canEditFiles: true,
+    canWriteFiles: true,
+    canReadFiles: true,
+    canRunCommands: true,
+    canFork: false,
+    canUpdatePlanTask: false,
+  },
   // Future remote SSH terminal runtime: read files and run remote terminal commands only (no file edits/writes).
   ssh: {
     canEditFiles: false,
@@ -57,7 +66,7 @@ export const RUNTIME_CAPABILITIES: Record<SubagentRuntimeKind, SubagentCapabilit
 };
 
 export interface SubagentModelSpec {
-  provider: 'anthropic' | 'openai' | 'google' | 'claude-code';
+  provider: 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity';
   model: string;
   label: string;
 }
@@ -70,13 +79,21 @@ export const CLAUDE_CODE_MODEL_SPEC: SubagentModelSpec = {
   label: 'Claude Code',
 };
 
+export const ANTIGRAVITY_MODEL_ID = 'antigravity';
+
+export const ANTIGRAVITY_MODEL_SPEC: SubagentModelSpec = {
+  provider: 'antigravity',
+  model: ANTIGRAVITY_MODEL_ID,
+  label: 'Antigravity CLI',
+};
+
 export const FALLBACK_SUBAGENT_MODEL: SubagentModelSpec = {
   provider: 'google',
   model: 'gemini-4-hydrogen',
   label: 'Gemini 4 Hydrogen',
 };
 
-/** Full catalog of root-level models matching client/src/providers.ts plus headless Claude Code. */
+/** Full catalog of root-level models matching client/src/providers.ts plus headless CLI agents. */
 export const SUBAGENT_MODEL_CATALOG: readonly SubagentModelSpec[] = [
   { provider: 'anthropic', model: 'claude-sonnet-5-6', label: 'Claude Sonnet 5.6' },
   { provider: 'anthropic', model: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
@@ -89,6 +106,7 @@ export const SUBAGENT_MODEL_CATALOG: readonly SubagentModelSpec[] = [
   { provider: 'google', model: 'gemini-4-helium', label: 'Gemini 4 Helium' },
   { provider: 'google', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
   CLAUDE_CODE_MODEL_SPEC,
+  ANTIGRAVITY_MODEL_SPEC,
 ];
 
 const MODEL_BY_ID = new Map<string, SubagentModelSpec>(
@@ -99,6 +117,7 @@ export function inferModelSpec(modelId: string): SubagentModelSpec | null {
   const known = MODEL_BY_ID.get(modelId);
   if (known) return known;
   if (modelId === CLAUDE_CODE_MODEL_ID) return CLAUDE_CODE_MODEL_SPEC;
+  if (modelId === ANTIGRAVITY_MODEL_ID) return ANTIGRAVITY_MODEL_SPEC;
   if (modelId.startsWith('claude-')) return { provider: 'anthropic', model: modelId, label: modelId };
   if (modelId.startsWith('gemini-')) return { provider: 'google', model: modelId, label: modelId };
   if (modelId.startsWith('gpt-') || /^o[134]/.test(modelId)) return { provider: 'openai', model: modelId, label: modelId };
@@ -205,6 +224,7 @@ export interface ExistingSubagentSummary {
   relevantFiles?: string[];
   taskUpdatesCount: number;
   claudeSessionId?: string;
+  antigravityConversationId?: string;
 }
 
 export const SUBAGENT_PLAN_PROGRESS_TOOLS = new Set<string>([
@@ -250,6 +270,7 @@ export interface SubagentTurnResult {
   history: ChatMessage[];
   uiMessages: unknown[];
   claudeSessionId?: string;
+  antigravityConversationId?: string;
 }
 
 export type SubagentRpcHandler = (toolName: string, input: Record<string, unknown>) => Promise<ToolResult>;
@@ -261,7 +282,7 @@ export interface SubagentSpawnParams {
   depth: number;
   summary: string;
   workspacePath: string;
-  provider: 'anthropic' | 'openai' | 'google' | 'claude-code';
+  provider: 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity';
   model: string;
   systemPrompt: string;
   allowedTools: string[];
@@ -270,6 +291,7 @@ export interface SubagentSpawnParams {
   initialHistory?: ChatMessage[];
   initialUiMessages?: unknown[];
   claudeSessionId?: string;
+  antigravityConversationId?: string;
   onRpc: SubagentRpcHandler;
 }
 

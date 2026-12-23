@@ -2,7 +2,7 @@ import type { UIMessage, HistoryMessage } from '../types';
 
 const API_BASE = import.meta.env.DEV ? 'http://localhost:3001' : '';
 
-export type SubagentRuntimeKind = 'local' | 'claude-code' | 'ssh' | 'docker';
+export type SubagentRuntimeKind = 'local' | 'claude-code' | 'antigravity' | 'ssh' | 'docker';
 export type SubagentStatus = 'running' | 'idle' | 'completed' | 'error' | 'aborted';
 
 export interface SubagentForkContext {
@@ -40,6 +40,10 @@ export interface ConversationRecord {
   claudeSessionId?: string;
   /** Last synced mtime (ms) of the external Claude Code JSONL transcript. */
   claudeSyncedAt?: number;
+  /** Antigravity CLI conversation ID for headless resume (`agy --conversation <id>`). */
+  antigravityConversationId?: string;
+  /** Last synced mtime (ms) of the external Antigravity transcript.jsonl. */
+  antigravitySyncedAt?: number;
 }
 
 export async function fetchConversations(workspacePath: string, redactSecrets = true): Promise<ConversationRecord[]> {

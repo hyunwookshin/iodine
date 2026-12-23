@@ -13,9 +13,12 @@ import {
 import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import type { ToolResult } from '../fileTools';
 import { syncClaudeCodeSessionRecord } from './claudeCode';
+import { syncAntigravitySessionRecord } from './antigravity';
 import { buildSubagentSystemPrompt } from './subagentPrompt';
 import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
 import {
+  ANTIGRAVITY_MODEL_ID,
+  ANTIGRAVITY_MODEL_SPEC,
   CLAUDE_CODE_MODEL_ID,
   CLAUDE_CODE_MODEL_SPEC,
   computeAllowedSubagentTools,
@@ -46,6 +49,7 @@ export interface SubagentManagerOptions {
   registry?: SubagentRuntimeRegistry;
   cacheRoot?: string;
   claudeProjectsDir?: string;
+  antigravityBrainDirs?: readonly string[];
   onSubagentUpdate?: (record: ConversationRecord) => void;
   onPlanUpdated?: (plan: { body: string; revision: string; focus: boolean }) => void;
 }
@@ -169,11 +173,18 @@ export class SubagentManager {
 
       for (const rawRec of all) {
         if (belongsToRoot(rawRec)) {
-          const rec = syncClaudeCodeSessionRecord(this.options.workspacePath, rawRec, {
+          const isLiveRunning = isSubagentActivelyRunning(this.options.workspacePath, rawRec.id);
+          let rec = syncClaudeCodeSessionRecord(this.options.workspacePath, rawRec, {
             cacheRoot: this.options.cacheRoot,
             claudeProjectsDir: this.options.claudeProjectsDir,
             redactSecrets: this.options.redactSecrets,
-            isLiveRunning: isSubagentActivelyRunning(this.options.workspacePath, rawRec.id),
+            isLiveRunning,
+          });
+          rec = syncAntigravitySessionRecord(this.options.workspacePath, rec, {
+            cacheRoot: this.options.cacheRoot,
+            brainDirs: this.options.antigravityBrainDirs,
+            redactSecrets: this.options.redactSecrets,
+            isLiveRunning,
           });
           const lastAssistant = [...rec.history].reverse().find(m => m.role === 'assistant');
           this.sessions.set(rec.id, {
@@ -214,6 +225,7 @@ export class SubagentManager {
           : {}),
         taskUpdatesCount: session.record.taskUpdates?.length ?? 0,
         ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
+        ...(session.record.antigravityConversationId ? { antigravityConversationId: session.record.antigravityConversationId } : {}),
       });
     }
     return out;
@@ -274,6 +286,13 @@ export class SubagentManager {
         redactSecrets: this.options.redactSecrets,
         isLiveRunning: session.activeTurn !== null,
       });
+    } else if (runtimeKind === 'antigravity' && session.record.antigravityConversationId) {
+      session.record = syncAntigravitySessionRecord(this.options.workspacePath, session.record, {
+        cacheRoot: this.options.cacheRoot,
+        brainDirs: this.options.antigravityBrainDirs,
+        redactSecrets: this.options.redactSecrets,
+        isLiveRunning: session.activeTurn !== null,
+      });
     }
 
     const depth = session.record.depth ?? 1;
@@ -309,7 +328,7 @@ export class SubagentManager {
         depth,
         summary: session.record.summary ?? 'Subagent',
         workspacePath: this.options.workspacePath,
-        provider: (session.record.provider as 'anthropic' | 'openai' | 'google' | 'claude-code') ?? 'google',
+        provider: (session.record.provider as 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity') ?? 'google',
         model: session.record.model ?? 'gemini-4-hydrogen',
         systemPrompt,
         allowedTools,
@@ -318,6 +337,7 @@ export class SubagentManager {
         initialHistory: session.record.history,
         initialUiMessages: session.record.uiMessages,
         claudeSessionId: session.record.claudeSessionId,
+        antigravityConversationId: session.record.antigravityConversationId,
         onRpc: (toolName, input) => this.handleSubagentRpc(session.record.id, toolName, input),
       });
 
@@ -345,6 +365,10 @@ export class SubagentManager {
           }
           if (typeof evt.data.claudeSessionId === 'string' && isValidId(evt.data.claudeSessionId) && evt.data.claudeSessionId !== session.record.claudeSessionId) {
             session.record.claudeSessionId = evt.data.claudeSessionId;
+            sessionIdUpdated = true;
+          }
+          if (typeof evt.data.antigravityConversationId === 'string' && isValidId(evt.data.antigravityConversationId) && evt.data.antigravityConversationId !== session.record.antigravityConversationId) {
+            session.record.antigravityConversationId = evt.data.antigravityConversationId;
             sessionIdUpdated = true;
           }
           if (sessionIdUpdated) {
@@ -537,12 +561,26 @@ export class SubagentManager {
       }
       runtimeKind = 'claude-code';
       modelSpec = CLAUDE_CODE_MODEL_SPEC;
+    } else if (input.runtime === 'antigravity') {
+      if (!this.options.config.allowedModels.includes(ANTIGRAVITY_MODEL_ID)) {
+        return {
+          content: 'Antigravity CLI subagent runtime is not enabled. Enable "Antigravity CLI" in Settings → Assistant → Allowed subagent models first.',
+          preview: 'Antigravity CLI subagent disabled in settings',
+          error: true,
+        };
+      }
+      runtimeKind = 'antigravity';
+      modelSpec = ANTIGRAVITY_MODEL_SPEC;
     } else if (input.runtime === 'ssh' || input.runtime === 'docker') {
       runtimeKind = input.runtime;
       modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
     } else {
       modelSpec = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
-      runtimeKind = modelSpec.model === CLAUDE_CODE_MODEL_ID ? 'claude-code' : 'local';
+      runtimeKind = modelSpec.model === CLAUDE_CODE_MODEL_ID
+        ? 'claude-code'
+        : modelSpec.model === ANTIGRAVITY_MODEL_ID
+          ? 'antigravity'
+          : 'local';
     }
 
     const runtime = this.registry.get(runtimeKind);
@@ -646,6 +684,9 @@ export class SubagentManager {
       if (result.claudeSessionId && isValidId(result.claudeSessionId)) {
         session.record.claudeSessionId = result.claudeSessionId;
       }
+      if (result.antigravityConversationId && isValidId(result.antigravityConversationId)) {
+        session.record.antigravityConversationId = result.antigravityConversationId;
+      }
       session.lastResponse = result.text;
       session.lastError = result.error;
       const status: SubagentStatus = result.error
@@ -684,6 +725,7 @@ export class SubagentManager {
       status: session.record.status,
       ...(resurrected ? { resurrected: true } : {}),
       ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
+      ...(session.record.antigravityConversationId ? { antigravityConversationId: session.record.antigravityConversationId } : {}),
       response: session.lastResponse,
       ...(session.lastError ? { error: session.lastError } : {}),
       ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
@@ -737,9 +779,15 @@ export class SubagentManager {
 
     // Allow optionally overriding the model when resurrecting a stopped local subprocess (before spawning).
     const requestedModel = typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined;
-    if (session.handle === null && session.pendingHandle === null && requestedModel && session.record.runtime !== 'claude-code') {
+    if (
+      session.handle === null
+      && session.pendingHandle === null
+      && requestedModel
+      && session.record.runtime !== 'claude-code'
+      && session.record.runtime !== 'antigravity'
+    ) {
       const resolved = resolveSubagentModel(requestedModel, this.options.config.allowedModels);
-      if (resolved.model !== CLAUDE_CODE_MODEL_ID) {
+      if (resolved.model !== CLAUDE_CODE_MODEL_ID && resolved.model !== ANTIGRAVITY_MODEL_ID) {
         session.record.provider = resolved.provider;
         session.record.model = resolved.model;
       }
@@ -826,6 +874,7 @@ export class SubagentManager {
       depth: session.record.depth,
       status: session.record.status,
       ...(session.record.claudeSessionId ? { claudeSessionId: session.record.claudeSessionId } : {}),
+      ...(session.record.antigravityConversationId ? { antigravityConversationId: session.record.antigravityConversationId } : {}),
       response: session.lastResponse,
       ...(session.lastError ? { error: session.lastError } : {}),
       ...(session.record.taskUpdates?.length ? { taskUpdates: session.record.taskUpdates } : {}),
