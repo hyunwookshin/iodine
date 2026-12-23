@@ -554,7 +554,7 @@ export class SubagentManager {
       quota: snapshot,
       recommendation,
       policy:
-        'Prefer subscription-backed CLI subagents (antigravity / claude-code) first when their remaining quota is healthy to minimize API token spend. ' +
+        'Prefer subscription-backed CLI subagents (antigravity / claude-code) first when their remaining quota is healthy AND the subtask fits a CLI runtime (no nested forking, plan updates, or Iodine edit snapshots/Revert needed). ' +
         'If remaining subscription quota is insufficient or risky for the task: pad or overflow with 1+ API-billed local subagents. ' +
         'If the user explicitly requested Claude Code or Antigravity despite low/risky/exhausted quota, stop and confirm with the user first.',
     };

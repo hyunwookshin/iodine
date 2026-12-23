@@ -893,7 +893,7 @@ export function buildQuotaRecommendation(snapshot: CliQuotaSnapshot): string {
     } else if (r.risk === 'moderate') {
       notes.push(`${name} subscription quota is MODERATE (${r.minRemainingPercent}% remaining) — prefer it for small/focused subtasks to save API tokens, and pad with 1 or more local subagents for large multi-step tasks (confirm if the user explicitly requested ${name} for heavy work).`);
     } else if (r.risk === 'healthy') {
-      notes.push(`${name} subscription quota is HEALTHY (${r.minRemainingPercent !== null ? `${r.minRemainingPercent}%` : 'allowed'}) — prefer delegating here first before spending API tokens on local subagents.`);
+      notes.push(`${name} subscription quota is HEALTHY (${r.minRemainingPercent !== null ? `${r.minRemainingPercent}%` : 'allowed'}) — prefer delegating here first when the subtask fits a CLI runtime (no nested forking, plan updates, or Iodine edit snapshots/Revert needed).`);
     } else {
       notes.push(`${name} subscription quota is UNKNOWN (${r.detail ?? 'no telemetry yet'}) — avoid relying solely on it for heavy tasks without padding with local subagents or confirming with the user if explicitly requested.`);
     }

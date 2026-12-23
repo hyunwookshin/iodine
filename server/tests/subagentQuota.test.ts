@@ -436,6 +436,8 @@ describe('Parent prompt guidance & check_cli_quota tool', () => {
     expect(promptOn).toContain('Optimize Subscription Usage');
     expect(promptOn).toMatch(/minimize pay-as-you-go API token spend/i);
     expect(promptOn).toMatch(/prefer delegating to the subscription CLI subagent/i);
+    expect(promptOn).toMatch(/when the subtask fits a CLI runtime/i);
+    expect(promptOn).toMatch(/no nested subagent forking, no direct plan step updates/i);
     expect(promptOn).toContain('15% min remaining');
     expect(promptOn).toContain('85% min remaining');
     expect(promptOn).toMatch(/1 or more API-billed `local` subagents/i);
