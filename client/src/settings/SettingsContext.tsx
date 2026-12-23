@@ -40,6 +40,23 @@ function toOverrides(values: SettingsValues): Record<string, unknown> {
   return overrides;
 }
 
+/**
+ * Fills keys missing from `values` with their defaults. State created before a setting was
+ * added (a hot reload in development keeps the old state) would otherwise read as undefined.
+ * Returns the same object when nothing is missing.
+ */
+export function withDefaults(values: Partial<SettingsValues>): SettingsValues {
+  if (SETTING_KEYS.every(key => values[key] !== undefined)) return values as SettingsValues;
+  const filled = { ...values } as Record<SettingKey, unknown>;
+  for (const key of SETTING_KEYS) {
+    if (filled[key] === undefined) {
+      const def = SETTINGS[key].default;
+      filled[key] = Array.isArray(def) ? [...def] : def;
+    }
+  }
+  return filled as SettingsValues;
+}
+
 interface SettingsProviderProps {
   children: ReactNode;
   /** Swap in a different backend (e.g. file storage, or an in-memory stub for tests). */
@@ -47,7 +64,8 @@ interface SettingsProviderProps {
 }
 
 export function SettingsProvider({ children, storage = localStorageSettingsStorage }: SettingsProviderProps) {
-  const [values, setValues] = useState<SettingsValues>(() => hydrate(storage.load()));
+  const [rawValues, setValues] = useState<SettingsValues>(() => hydrate(storage.load()));
+  const values = useMemo(() => withDefaults(rawValues), [rawValues]);
 
   useEffect(() => {
     storage.save(toOverrides(values));

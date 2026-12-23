@@ -17,6 +17,7 @@ import {
   useSettings,
   type SettingsStorage,
 } from './index';
+import { withDefaults } from './SettingsContext';
 
 const STORAGE_KEY = 'iodine-settings';
 
@@ -152,6 +153,16 @@ describe('SettingsProvider', () => {
     act(() => result.current.setSetting('assistant.subagentRoles', edited));
     expect(result.current.isModified('assistant.subagentRoles')).toBe(true);
     expect((storage.data()['assistant.subagentRoles'] as typeof edited)[0].sophistication).toBe('basic');
+  });
+
+  it('fills settings missing from older state with their defaults', () => {
+    const complete = getDefaultSettings();
+    expect(withDefaults(complete)).toBe(complete);
+
+    const { ['assistant.subagentRoles']: _dropped, ...stale } = { ...complete, 'editor.vimMode': true };
+    const filled = withDefaults(stale);
+    expect(filled['assistant.subagentRoles']).toEqual(SETTINGS['assistant.subagentRoles'].default);
+    expect(filled['editor.vimMode']).toBe(true);
   });
 
   it('persists only values that differ from defaults', () => {
