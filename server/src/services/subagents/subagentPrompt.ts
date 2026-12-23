@@ -3,6 +3,7 @@ import {
   CLAUDE_CODE_MODEL_ID,
   DEFAULT_SUBAGENT_DELEGATION_LEVEL,
   FALLBACK_SUBAGENT_MODEL,
+  RUNTIME_CAPABILITIES,
   inferModelSpec,
   normalizeDelegationLevel,
   type ExistingSubagentSummary,
@@ -176,6 +177,11 @@ export function buildSubagentSystemPrompt(params: {
           ? 'You are running as a headless Antigravity CLI (`agy`) subagent filling the role of a local agent in this workspace. Do not directly edit plan files under ~/.iodine; report completed work clearly back to your parent so it can update shared plan steps.'
           : 'You are running as an isolated local child-process subagent in the workspace.';
 
+  // External CLI runtimes have no plan tools, so don't tell them they can update the plan.
+  const planProgressRule = RUNTIME_CAPABILITIES[runtime].canUpdatePlanTask
+    ? `You CAN update existing plan task progress using \`set_plan_step\` and \`append_plan_note\` when those tools are enabled and appropriate. Whenever you update a task, clearly note your signature ("${summary}" / ${id}) and which step you updated in your response back to your parent so the parent can track progress.`
+    : 'You CANNOT update plan task progress yourself (`set_plan_step` and `append_plan_note` are unavailable in this runtime). When you finish a planned step, say so clearly in your final report so your parent can mark it.';
+
   return `You are a child subagent forked by a parent coding agent.
 Subagent ID: ${id}
 Subagent Summary / Signature: "${summary}"
@@ -189,7 +195,7 @@ Strict operating rules:
 - ${policy.childGuidance}
 - You communicate ONLY with your parent agent. Your final message will be returned directly to your parent.
 - You CANNOT enter or modify planning mode and CANNOT open files in the user's editor (\`open_file\`, \`invoke_summary\`, \`switch_project\`, \`git_commit_compose\`, \`enter_planning_mode\`, \`exit_planning_mode\`, \`draft_plan\` are disabled).
-- You CAN update existing plan task progress using \`set_plan_step\` and \`append_plan_note\` when those tools are enabled and appropriate. Whenever you update a task, clearly note your signature ("${summary}" / ${id}) and which step you updated in your response back to your parent so the parent can track progress.
+- ${planProgressRule}
 - Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files (when editing is permitted). Never use placeholder comments like "// rest of file unchanged".
 - Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}`;
 }

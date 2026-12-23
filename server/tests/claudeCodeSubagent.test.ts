@@ -185,6 +185,8 @@ describe('Claude Code headless subagent runtime', () => {
       allowedModels: ['claude-code'],
     });
     expect(childPrompt).toMatch(/headless Claude Code/i);
+    expect(childPrompt).toMatch(/CANNOT update plan task progress yourself/);
+    expect(childPrompt).not.toMatch(/You CAN update existing plan task progress/);
     expect(childPrompt).toMatch(/CANNOT fork further child subagents/i);
   });
 
