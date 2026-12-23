@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationRecord } from '../../api/conversations';
 import { ConversationTreeList } from './ConversationTreeList';
 import { ClaudeSessionIdDialog } from './ClaudeSessionIdDialog';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function conv(overrides: Partial<ConversationRecord> & { id: string }): ConversationRecord {
   return {
@@ -204,6 +207,7 @@ describe('ClaudeSessionIdDialog', () => {
   });
 
   it('supports Antigravity CLI sessions with agy --conversation resume command and Open in agy Terminal', () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     const onClose = vi.fn();
@@ -230,6 +234,35 @@ describe('ClaudeSessionIdDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open in agy Terminal' }));
     expect(onOpenInTerminal).toHaveBeenCalledWith('agy --conversation agy-conv-789');
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the absolute agy path in resume commands when agy is installed but not on PATH', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      installed: true,
+      executablePath: '/Users/me/.gemini/bin/agy',
+      onPath: false,
+      version: '1.6.2',
+      authenticated: true,
+      authDetail: 'Signed in',
+    })));
+    const onOpenInTerminal = vi.fn();
+
+    render(
+      <ClaudeSessionIdDialog
+        sessionId="agy-conv-789"
+        provider="antigravity"
+        workspacePath="/Users/hshin/wses/iodine"
+        onClose={vi.fn()}
+        onOpenInTerminal={onOpenInTerminal}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('claude-resume-command-value').textContent)
+        .toBe(`cd '/Users/hshin/wses/iodine' && '/Users/me/.gemini/bin/agy' --conversation agy-conv-789`);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Open in agy Terminal' }));
+    expect(onOpenInTerminal).toHaveBeenCalledWith(`'/Users/me/.gemini/bin/agy' --conversation agy-conv-789`);
   });
 });
 

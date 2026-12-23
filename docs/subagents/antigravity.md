@@ -93,7 +93,7 @@ Additional flags depend on delegation level, session resume state, and prompt si
 | Condition | Flags Added | Notes |
 |-----------|-------------|-------|
 | Delegation levels `1` or `2` | `--settings <JSON>` | Built by `buildAntigravitySessionSettings(level)` (see table below). |
-| Delegation level `1` | `--sandbox` | Restricts execution to sandboxed read-only research mode. |
+| Delegation level `1` | `--sandbox` | Runs `agy` with its terminal restrictions enabled (the CLI's own description). It is not a read-only guarantee. |
 | Resuming existing session | `--conversation <id>` | Added when `conversationId` is present and passes `isValidId`. |
 | Prompt `<= 16 KB` (`MAX_INLINE_PROMPT_BYTES`) | `-p <prompt>` | Passed inline; `stdinPayload` is `null`. |
 | Prompt `> 16 KB` | `-p "Follow the instructions provided on standard input."` | Full prompt is written to `child.stdin` to stay below OS `argv` limits. A no-op `error` listener on `child.stdin` prevents uncaught `EPIPE` if `agy` exits early. |
@@ -149,7 +149,7 @@ Process cleanup and shutdown safety:
 
 ## No-Nested-Fork Enforcement
 
-Antigravity CLI subagents cannot fork child subagents. Iodine enforces this across three layers:
+Antigravity CLI subagents cannot fork child subagents. Only the runtime stream guard (item 3) actually stops `agy`: items 1 and 2 shape Iodine's own tools and prompts, and `agy` uses its own built-in tools regardless.
 
 1. **Capabilities & tool filtering (`server/src/services/subagents/types.ts`)**:
    `RUNTIME_CAPABILITIES.antigravity` sets `canFork: false` and `canUpdatePlanTask: false` (while `canReadFiles`, `canEditFiles`, `canWriteFiles`, and `canRunCommands` are `true`). `computeAllowedSubagentTools` removes `SUBAGENT_ORCHESTRATION_TOOLS` (`fork_subagent`, `wait_subagent`, `message_subagent`, `list_subagents`) and `SUBAGENT_PLAN_PROGRESS_TOOLS` (`set_plan_step`, `append_plan_note`).
@@ -165,6 +165,10 @@ Antigravity CLI subagents cannot fork child subagents. Iodine enforces this acro
 
    the runtime immediately terminates the child process (`killChild(activeChild)`) and fails the turn with:
    `Antigravity subagent attempted to fork a nested subagent (<tool>), which is not permitted. Terminated immediately.`
+
+   Caveats, verified against `agy` 1.6.2:
+   - The guard reacts to the first subagent step, so Antigravity has already created the child conversation (an empty folder under `brain/`) by the time the process is killed. In testing the child never ran a step.
+   - Killing the process only stops the agent when `agy` runs it in-process. If a shared CLI server is running (`agy server start`), the CLI attaches to it and the agent may outlive the client.
 
 ---
 
@@ -202,7 +206,7 @@ From either `ConversationTreeList` or the read-only subagent header in `CodingAs
   ```sh
   cd '<workspacePath>' && agy --conversation <conversationId>
   ```
-- Provides **Open in agy Terminal**, which launches `agy --conversation <conversationId>` directly inside Iodine's integrated terminal tray (`runCommandInTerminal`).
+- Provides **Open in agy Terminal**, which launches `agy --conversation <conversationId>` (using the absolute path, such as `'~/.gemini/bin/agy'`, when `GET /api/antigravity/status` reports `onPath: false`) directly inside Iodine's integrated terminal tray (`runCommandInTerminal`).
 - Note that `agy` CLI terminal sessions are separate from Antigravity IDE. Any new turns made in the terminal are automatically synced back into Iodine when you return.
 
 ---
@@ -216,9 +220,8 @@ Implemented in `server/src/services/subagents/antigravity/transcript.ts` and wir
 - `defaultAgyBrainDirs()` searches in order:
   1. `~/.gemini/antigravity-cli/brain`
   2. `~/.gemini/antigravity/brain`
-- `findAgyTranscriptJsonl(conversationId, brainDirs?)` checks both layouts inside each brain dir:
-  1. `<brainDir>/<conversationId>/transcript.jsonl`
-  2. `<brainDir>/<conversationId>/.system_generated/logs/transcript.jsonl`
+- `findAgyTranscriptJsonl(conversationId, brainDirs?)` checks `<brainDir>/<conversationId>/` and then `<brainDir>/<conversationId>/.system_generated/logs/`, preferring `transcript_full.jsonl` over `transcript.jsonl` in each.
+- `transcript.jsonl` cuts long entries in the middle (`<truncated N bytes>`), which can remove the closing `</subagent_instructions>` tag. `transcript_full.jsonl` has the same format with complete entries. Records already synced from the truncated file (first user message still starting with `<subagent_instructions>`) are re-parsed on the next sync even if the file is not newer.
 
 ### Parsing Real Antigravity Transcripts (`parseAgyTranscriptJsonl`)
 

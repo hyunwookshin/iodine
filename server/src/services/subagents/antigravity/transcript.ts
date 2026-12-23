@@ -33,8 +33,11 @@ export function defaultAgyBrainDirs(): string[] {
 }
 
 /**
- * Locates Antigravity's persisted `transcript.jsonl` for `conversationId`.
- * Checks both `<brainDir>/<id>/transcript.jsonl` and `<brainDir>/<id>/.system_generated/logs/transcript.jsonl`.
+ * Locates Antigravity's persisted transcript for `conversationId`, checking both
+ * `<brainDir>/<id>/` and `<brainDir>/<id>/.system_generated/logs/`.
+ * Prefers `transcript_full.jsonl`: the plain `transcript.jsonl` cuts long entries in the
+ * middle (`<truncated N bytes>`), which can drop the closing `</subagent_instructions>`
+ * tag and leave Iodine's hidden preamble visible as the first user message.
  */
 export function findAgyTranscriptJsonl(
   conversationId: string,
@@ -43,10 +46,12 @@ export function findAgyTranscriptJsonl(
   if (!isValidId(conversationId)) return null;
 
   for (const dir of brainDirs) {
-    const direct = path.join(dir, conversationId, 'transcript.jsonl');
-    if (fs.existsSync(direct)) return direct;
-    const nested = path.join(dir, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
-    if (fs.existsSync(nested)) return nested;
+    for (const logDir of [path.join(dir, conversationId), path.join(dir, conversationId, '.system_generated', 'logs')]) {
+      for (const name of ['transcript_full.jsonl', 'transcript.jsonl']) {
+        const candidate = path.join(logDir, name);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+    }
   }
 
   return null;
@@ -407,7 +412,11 @@ export function syncAntigravitySessionRecord(
   }
 
   const mtimeMs = Math.floor(stat.mtimeMs);
-  if (!isStaleRunning && record.antigravitySyncedAt !== undefined && mtimeMs <= record.antigravitySyncedAt && record.history.length > 0) {
+  // Records synced from the truncated transcript.jsonl can still show the hidden preamble;
+  // re-parse those even when the file is not newer so they heal from transcript_full.jsonl.
+  const firstUser = record.history.find(m => m.role === 'user');
+  const needsRepair = Boolean(firstUser?.content.trimStart().startsWith('<subagent_instructions>'));
+  if (!isStaleRunning && !needsRepair && record.antigravitySyncedAt !== undefined && mtimeMs <= record.antigravitySyncedAt && record.history.length > 0) {
     return record;
   }
 
@@ -429,7 +438,7 @@ export function syncAntigravitySessionRecord(
   }
 
   const hasNewerFile = record.antigravitySyncedAt === undefined || mtimeMs > record.antigravitySyncedAt;
-  if (!isStaleRunning && !hasNewerFile && parsed.history.length <= record.history.length) {
+  if (!isStaleRunning && !needsRepair && !hasNewerFile && parsed.history.length <= record.history.length) {
     return record;
   }
 

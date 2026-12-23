@@ -13,6 +13,7 @@ import {
   buildAntigravityArgs,
   buildAntigravitySessionSettings,
   extractCleanAgyUserMessage,
+  findAgyTranscriptJsonl,
   parseAgyTranscriptJsonl,
   probeAgyStatus,
   resolveAgyExecutable,
@@ -222,6 +223,8 @@ describe('Antigravity CLI (agy) headless subagent runtime', () => {
       allowedModels: ['antigravity'],
     });
     expect(childPrompt).toMatch(/headless Antigravity CLI/i);
+    expect(childPrompt).toMatch(/CANNOT update plan task progress yourself/);
+    expect(childPrompt).not.toMatch(/You CAN update existing plan task progress/);
     expect(childPrompt).toMatch(/CANNOT fork further child subagents/i);
 
     const small = buildAntigravityArgs({ prompt: 'short prompt', delegationLevel: 1 });
@@ -424,6 +427,45 @@ describe('Antigravity CLI (agy) headless subagent runtime', () => {
     expect(recovered.status).toBe('completed');
     expect(recovered.history).toHaveLength(2);
     expect(JSON.stringify(recovered)).not.toContain(ghToken);
+  });
+
+  it('syncs from transcript_full.jsonl so mid-entry truncation never leaks the hidden preamble, and repairs records synced from the truncated file', () => {
+    const userStep = (content: string) => JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', content });
+    const replyStep = JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'Docs written.' });
+    // Real agy truncation cuts the middle of long entries, dropping the closing tag.
+    const truncated = `<USER_REQUEST>\n<subagent_instructions>\nYou are a child subagent…\n<truncated 2384 bytes>\nWrite the docs.\n</USER_REQUEST>`;
+    const full = `<USER_REQUEST>\n<subagent_instructions>\nYou are a child subagent…\n</subagent_instructions>\n\nWrite the docs.\n</USER_REQUEST>`;
+
+    const logsDir = path.join(tmpBrainDir, 'agy-trunc-conv', '.system_generated', 'logs');
+    fs.mkdirSync(logsDir, { recursive: true });
+    fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), [userStep(truncated), replyStep].join('\n'), 'utf-8');
+    fs.writeFileSync(path.join(logsDir, 'transcript_full.jsonl'), [userStep(full), replyStep].join('\n'), 'utf-8');
+
+    expect(findAgyTranscriptJsonl('agy-trunc-conv', [tmpBrainDir])).toBe(path.join(logsDir, 'transcript_full.jsonl'));
+
+    // A record previously synced from the truncated file, already marked as up to date.
+    const leaked = {
+      id: 'sub-agy-trunc',
+      parentId: 'root-t',
+      rootId: 'root-t',
+      depth: 1,
+      runtime: 'antigravity' as const,
+      provider: 'antigravity',
+      model: 'antigravity',
+      status: 'completed' as const,
+      antigravityConversationId: 'agy-trunc-conv',
+      antigravitySyncedAt: Date.now() + 60_000,
+      timestamp: 1000,
+      history: [
+        { role: 'user' as const, content: '<subagent_instructions>\nYou are a child subagent…\n<truncated 2384 bytes>\nWrite the docs.' },
+        { role: 'assistant' as const, content: 'Docs written.' },
+      ],
+      uiMessages: [],
+    };
+
+    const repaired = syncAntigravitySessionRecord(tmpDir, leaked, { cacheRoot: tmpCacheRoot, brainDirs: [tmpBrainDir] });
+    expect(repaired.history[0]).toEqual({ role: 'user', content: 'Write the docs.' });
+    expect(JSON.stringify(repaired.uiMessages)).not.toContain('subagent_instructions');
   });
 
   it('parses real Antigravity transcript.jsonl: attaches GENERIC tool output to PLANNER_RESPONSE tool_calls and strips hidden prompt wrappers', () => {

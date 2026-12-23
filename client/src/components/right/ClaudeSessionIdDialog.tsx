@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { fetchAntigravityStatus } from '../../api/antigravity';
 
 export type ExternalSessionProvider = 'claude-code' | 'antigravity';
 
@@ -19,9 +20,10 @@ export function buildClaudeResumeCommand(
   sessionId: string,
   workspacePath?: string | null,
   provider: ExternalSessionProvider = 'claude-code',
+  agyBin = 'agy',
 ): string {
   const baseCmd = provider === 'antigravity'
-    ? `agy --conversation ${sessionId}`
+    ? `${agyBin} --conversation ${sessionId}`
     : `claude --resume ${sessionId}`;
   const trimmedWorkspace = workspacePath?.trim();
   if (trimmedWorkspace) {
@@ -45,8 +47,23 @@ export function ClaudeSessionIdDialog({
   const borderVar = isAgy ? 'var(--color-antigravity-border)' : 'var(--color-claude-code-border)';
   const providerLabel = isAgy ? 'Antigravity CLI' : 'Claude Code';
   const idLabel = isAgy ? 'Conversation ID' : 'Session ID';
-  const terminalCommand = isAgy ? `agy --conversation ${sessionId}` : `claude --resume ${sessionId}`;
-  const resumeCommand = buildClaudeResumeCommand(sessionId, workspacePath, provider);
+  // `agy` is often installed in ~/.gemini/bin without being on PATH; the server resolves it,
+  // so use its absolute path in that case or both commands fail with "command not found".
+  const [agyBin, setAgyBin] = useState('agy');
+  useEffect(() => {
+    if (!isAgy) return;
+    let cancelled = false;
+    fetchAntigravityStatus()
+      .then(status => {
+        if (!cancelled && status.installed && status.executablePath && status.onPath === false) {
+          setAgyBin(shellSingleQuote(status.executablePath));
+        }
+      })
+      .catch(() => { /* keep bare `agy` */ });
+    return () => { cancelled = true; };
+  }, [isAgy]);
+  const terminalCommand = isAgy ? `${agyBin} --conversation ${sessionId}` : `claude --resume ${sessionId}`;
+  const resumeCommand = buildClaudeResumeCommand(sessionId, workspacePath, provider, agyBin);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
