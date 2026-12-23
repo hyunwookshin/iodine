@@ -58,11 +58,12 @@ type UIMessage =
   | { id: string; role: 'user'; content: string; timestamp: number }
   | { id: string; role: 'assistant'; blocks: UIBlock[]; isStreaming: boolean; timestamp: number };
 
-const RPC_TOOLS = new Set<string>([
+export const RPC_TOOLS = new Set<string>([
   'fork_subagent',
   'wait_subagent',
   'message_subagent',
   'list_subagents',
+  'check_cli_quota',
   'set_plan_step',
   'append_plan_note',
 ]);

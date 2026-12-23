@@ -434,6 +434,24 @@ export const TOOL_SCHEMAS = {
       properties: {},
     },
   },
+  check_cli_quota: {
+    description:
+      'Check remaining subscription quota for Antigravity CLI (`agy`) and Claude Code (`claude`) before delegating work. ' +
+      'Use this to optimize subscription usage (preferring healthy subscription quota before spending API tokens on local subagents), decide whether to pad/overflow with 1 or more local subagents when quota is low or risky, or confirm with the user when they explicitly requested Claude Code or Antigravity despite low/risky quota.',
+    parameters: {
+      type: 'object' as const,
+      properties: {
+        provider: {
+          type: 'string',
+          description: 'Which CLI quota to inspect: "all" (default, checks enabled CLI runtimes), "antigravity", or "claude-code".',
+        },
+        force_refresh: {
+          type: 'boolean',
+          description: 'If true, bypasses the short Antigravity cache and runs `agy usage --json` fresh (never burns Claude Code tokens).',
+        },
+      },
+    },
+  },
   web_fetch: {
     description:
       'Fetch a known public HTTPS URL (such as documentation, API references, or README pages) and return its readable content (HTML converted to Markdown; plain text and Markdown preserved). ' +

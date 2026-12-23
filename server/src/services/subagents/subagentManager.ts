@@ -14,6 +14,13 @@ import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import type { ToolResult } from '../fileTools';
 import { syncClaudeCodeSessionRecord } from './claudeCode';
 import { syncAntigravitySessionRecord } from './antigravity';
+import {
+  buildQuotaRecommendation,
+  checkAntigravityQuota,
+  checkClaudeCodeQuota,
+  collectEnabledCliQuotas,
+  type CliQuotaSnapshot,
+} from './quota';
 import { buildSubagentSystemPrompt } from './subagentPrompt';
 import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
 import {
@@ -52,6 +59,11 @@ export interface SubagentManagerOptions {
   cacheRoot?: string;
   claudeProjectsDir?: string;
   antigravityBrainDirs?: readonly string[];
+  quotaOptions?: {
+    agyExecutable?: string;
+    claudeExecutable?: string;
+    cacheRoot?: string;
+  };
   onSubagentUpdate?: (record: ConversationRecord) => void;
   onPlanUpdated?: (plan: { body: string; revision: string; focus: boolean }) => void;
 }
@@ -318,6 +330,8 @@ export class SubagentManager {
       workspacePath: this.options.workspacePath,
       forkContext: session.record.forkContext ?? { task: '' },
       allowedModels: this.options.config.allowedModels,
+      optimizeSubscriptionUsage: this.options.config.optimizeSubscriptionUsage,
+      cliQuota: this.options.config.cliQuota,
       existingChildren: this.getDirectChildrenSummaries(session.record.id),
       totalSubagentsUsed: this.sessions.size,
     });
@@ -418,6 +432,9 @@ export class SubagentManager {
     if (toolName === 'list_subagents') {
       return this.listSubagents(callerId);
     }
+    if (toolName === 'check_cli_quota') {
+      return this.checkCliQuota(input);
+    }
     if (toolName === 'set_plan_step' || toolName === 'append_plan_note') {
       return this.handleSignedTaskUpdate(caller, toolName, input);
     }
@@ -485,7 +502,78 @@ export class SubagentManager {
     if (toolName === 'list_subagents') {
       return this.listSubagents(callerId);
     }
+    if (toolName === 'check_cli_quota') {
+      return this.checkCliQuota(input);
+    }
     return { content: `Unknown subagent tool: ${toolName}`, preview: 'Unknown tool', error: true };
+  }
+
+  async checkCliQuota(input: Record<string, unknown>): Promise<ToolResult> {
+    const providerArg = typeof input.provider === 'string' ? input.provider.trim().toLowerCase() : 'all';
+    const forceRefresh = input.force_refresh === true;
+    const opts = this.options.quotaOptions ?? {};
+    const cacheRoot = opts.cacheRoot ?? this.options.cacheRoot;
+
+    let snapshot: CliQuotaSnapshot;
+    if (providerArg === 'antigravity' || providerArg === 'agy') {
+      snapshot = {
+        antigravity: await checkAntigravityQuota({
+          forceRefresh,
+          executable: opts.agyExecutable,
+        }),
+      };
+    } else if (providerArg === 'claude-code' || providerArg === 'claude' || providerArg === 'cc') {
+      snapshot = {
+        claudeCode: await checkClaudeCodeQuota({
+          forceProbe: false,
+          executable: opts.claudeExecutable,
+          cacheRoot,
+        }),
+      };
+    } else {
+      const targetModels = this.options.config.allowedModels.includes(ANTIGRAVITY_MODEL_ID)
+        || this.options.config.allowedModels.includes(CLAUDE_CODE_MODEL_ID)
+        ? this.options.config.allowedModels
+        : [ANTIGRAVITY_MODEL_ID, CLAUDE_CODE_MODEL_ID];
+      snapshot = await collectEnabledCliQuotas(targetModels, {
+        forceRefreshAntigravity: forceRefresh,
+        probeClaudeCode: false,
+        agyExecutable: opts.agyExecutable,
+        claudeExecutable: opts.claudeExecutable,
+        cacheRoot,
+      });
+    }
+
+    const recommendation = buildQuotaRecommendation(snapshot);
+    const payload = {
+      optimizeSubscriptionUsageEnabled: this.options.config.optimizeSubscriptionUsage === true,
+      enabledCliRuntimes: [
+        ...(this.options.config.allowedModels.includes(ANTIGRAVITY_MODEL_ID) ? ['antigravity'] : []),
+        ...(this.options.config.allowedModels.includes(CLAUDE_CODE_MODEL_ID) ? ['claude-code'] : []),
+      ],
+      quota: snapshot,
+      recommendation,
+      policy:
+        'Prefer subscription-backed CLI subagents (antigravity / claude-code) first when their remaining quota is healthy to minimize API token spend. ' +
+        'If remaining subscription quota is insufficient or risky for the task: pad or overflow with 1+ API-billed local subagents. ' +
+        'If the user explicitly requested Claude Code or Antigravity despite low/risky/exhausted quota, stop and confirm with the user first.',
+    };
+
+    const previewParts: string[] = [];
+    if (snapshot.antigravity) {
+      const pct = snapshot.antigravity.minRemainingPercent !== null ? `${snapshot.antigravity.minRemainingPercent}%` : snapshot.antigravity.risk;
+      previewParts.push(`agy: ${pct} (${snapshot.antigravity.risk})`);
+    }
+    if (snapshot.claudeCode) {
+      const pct = snapshot.claudeCode.minRemainingPercent !== null ? `${snapshot.claudeCode.minRemainingPercent}%` : snapshot.claudeCode.risk;
+      previewParts.push(`claude-code: ${pct} (${snapshot.claudeCode.risk})`);
+    }
+
+    return {
+      content: JSON.stringify(payload, null, 2),
+      preview: previewParts.length > 0 ? `CLI quota — ${previewParts.join(', ')}` : 'CLI quota checked',
+      error: false,
+    };
   }
 
   listSubagents(callerId: string): ToolResult {

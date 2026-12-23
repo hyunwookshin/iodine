@@ -12,6 +12,7 @@ import {
   type SubagentForkContext,
   type SubagentRuntimeKind,
 } from './types';
+import { formatQuotaReportLine } from './quota';
 
 interface DelegationPolicy {
   label: string;
@@ -111,15 +112,50 @@ export function buildParentSubagentGuidance(
     ).join('\n')}\n  Prefer reusing an existing subagent with \`message_subagent\` whenever a task is a follow-up or overlaps with its prior context, instead of consuming quota with \`fork_subagent\`.`
     : '\n- You can also inspect your existing direct child subagents and remaining quota at any time with `list_subagents`, and resurrect/reuse any prior child with `message_subagent` (reusing prior context in a fresh subprocess without consuming a new subagent slot).';
 
+  const cliRuntimesEnabled = config.allowedModels.includes(ANTIGRAVITY_MODEL_ID)
+    || config.allowedModels.includes(CLAUDE_CODE_MODEL_ID);
+  const localModels = enabledSpecs
+    .filter(s => s.model !== CLAUDE_CODE_MODEL_ID && s.model !== ANTIGRAVITY_MODEL_ID)
+    .map(s => `\`${s.model}\``);
+  const localPoolLabel = localModels.length > 0
+    ? localModels.join(', ')
+    : `\`${FALLBACK_SUBAGENT_MODEL.model}\``;
+
+  let cliQuotaSection = '';
+  if (config.optimizeSubscriptionUsage && cliRuntimesEnabled) {
+    const quotaLines: string[] = [];
+    if (config.cliQuota?.antigravity) {
+      quotaLines.push(`  - ${formatQuotaReportLine(config.cliQuota.antigravity)}`);
+    }
+    if (config.cliQuota?.claudeCode) {
+      quotaLines.push(`  - ${formatQuotaReportLine(config.cliQuota.claudeCode)}`);
+    }
+    const snapshotBlock = quotaLines.length > 0 ? `\n${quotaLines.join('\n')}` : '';
+
+    const enabledCliNames = [
+      ...(config.allowedModels.includes(ANTIGRAVITY_MODEL_ID) ? ['`antigravity` (`agy`)'] : []),
+      ...(config.allowedModels.includes(CLAUDE_CODE_MODEL_ID) ? ['`claude-code` (`cc`)'] : []),
+    ].join(' and ');
+
+    cliQuotaSection = `
+- **Optimize Subscription Usage (${enabledCliNames} — ENABLED):**${snapshotBlock}
+  - Your goal is to **minimize pay-as-you-go API token spend** by utilizing enabled subscription-backed CLI subagents (${enabledCliNames}) **first** whenever they have comfortable remaining quota, before falling back to API-billed \`local\` subagents (${localPoolLabel}).
+  - Before delegating work via \`fork_subagent\` (or resuming a CLI subagent via \`message_subagent\`), you **MUST** call \`check_cli_quota\` first to inspect current remaining subscription quota and reset times (skip calling \`check_cli_quota\` if you are not delegating to any subagent on this turn).
+  - **Strategize delegation from the quota reading:**
+    1. **Comfortable subscription quota** (\`healthy\`, or \`moderate\` for small/focused subtasks): **prefer delegating to the subscription CLI subagent(s) first** (choosing whichever enabled CLI runtime has more headroom / earlier reset) rather than spending API tokens on \`local\` subagents.
+    2. **Insufficient or risky subscription quota** (\`exhausted\`, \`low\` ≤25% remaining or warning, \`moderate\` ≤50% for a large/multi-step task, or \`unknown\` for heavy work) when the user did **NOT** explicitly request Claude Code or Antigravity: do not risk mid-task quota exhaustion. **Pad or overflow the work with 1 or more API-billed \`local\` subagents** (${localPoolLabel}) — e.g. split research/tests/auxiliary work onto local subagent(s), or move the task entirely to local subagent(s) when subscription quota is exhausted/too low.
+    3. **User explicitly requested Claude Code (\`cc\`) or Antigravity (\`agy\`)** while its quota is low, risky, exhausted, or uncertain for the task size: **STOP and confirm with the user first** about the quota concern before spawning or resuming that CLI subagent. State the remaining quota percentage / risk level (and reset time if known) and ask whether they want to proceed with Claude Code / Antigravity anyway, pad/split the task with 1 or more \`local\` subagents, or run it on local subagent(s).`;
+  }
+
   return `
 ## Subagents
-You can delegate focused work to child subagents using \`fork_subagent\`, inspect existing direct children with \`list_subagents\`, resurrect or follow up with direct children via \`message_subagent\`, and wait for parallel children via \`wait_subagent\`.
+You can delegate focused work to child subagents using \`fork_subagent\`, inspect existing direct children with \`list_subagents\`, resurrect or follow up with direct children via \`message_subagent\`, wait for parallel children via \`wait_subagent\`, and check Antigravity / Claude Code subscription quota with \`check_cli_quota\`.
 - **Delegation policy (${policy.label}):** ${policy.parentGuidance(totalSubagentsUsed, config.maxSubagents)}
 - ${approvalClause}
 - Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
 - You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers before concluding your reply. Use \`wait: true\` (default) to wait inline for a single subagent.
-- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}
+- Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}${cliQuotaSection}
 - Choose the most appropriate model for each subagent from the user's allowed subagent models:
 ${modelList}
 `;
@@ -136,6 +172,8 @@ export function buildSubagentSystemPrompt(params: {
   workspacePath: string;
   forkContext: SubagentForkContext;
   allowedModels: string[];
+  optimizeSubscriptionUsage?: boolean;
+  cliQuota?: SubagentConfig['cliQuota'];
   existingChildren?: readonly ExistingSubagentSummary[];
   totalSubagentsUsed?: number;
 }): string {
@@ -150,6 +188,8 @@ export function buildSubagentSystemPrompt(params: {
     workspacePath,
     forkContext,
     allowedModels,
+    optimizeSubscriptionUsage,
+    cliQuota,
     existingChildren = [],
     totalSubagentsUsed = existingChildren.length,
   } = params;
@@ -172,6 +212,8 @@ export function buildSubagentSystemPrompt(params: {
       maxSubagents,
       allowedModels,
       autoApproveAll: true,
+      optimizeSubscriptionUsage,
+      cliQuota,
     }, depth, existingChildren, totalSubagentsUsed)
     : runtime === 'claude-code'
       ? '\n- You are running in headless Claude Code mode: you CANNOT fork further child subagents beneath you.'

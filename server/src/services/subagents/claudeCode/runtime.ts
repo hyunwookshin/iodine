@@ -2,6 +2,7 @@ import { ChildProcess, spawn } from 'child_process';
 import type { ChatMessage } from '../../chatAttachments';
 import { isValidId } from '../../conversationStore';
 import { redactSecrets } from '../../redactSecrets';
+import { recordClaudeCodeRateLimit, recordClaudeCodeRateLimitError } from '../quota';
 import {
   extractToolResultPreview,
   type ClaudeUiBlock,
@@ -41,6 +42,8 @@ function ensureShutdownHooks() {
 export interface ClaudeCodeRuntimeOptions {
   /** Override the `claude` binary path (useful for tests or custom installs). */
   executable?: string;
+  /** Override the cache root for persisted Claude Code quota telemetry (useful for tests). */
+  quotaCacheRoot?: string;
 }
 
 /**
@@ -115,14 +118,17 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
   readonly kind = CLAUDE_CODE_MODEL_ID;
   readonly capabilities = RUNTIME_CAPABILITIES['claude-code'];
   private readonly executableOverride?: string;
+  private readonly quotaCacheRoot?: string;
 
   constructor(options: ClaudeCodeRuntimeOptions = {}) {
     this.executableOverride = options.executable;
+    this.quotaCacheRoot = options.quotaCacheRoot;
   }
 
   async spawn(params: SubagentSpawnParams): Promise<SubagentHandle> {
     ensureShutdownHooks();
     const executableOverride = this.executableOverride;
+    const quotaCacheRoot = this.quotaCacheRoot;
 
     const listeners = new Set<(event: SubagentRuntimeEvent) => void>();
     let history: ChatMessage[] = Array.isArray(params.initialHistory) ? [...params.initialHistory] : [];
@@ -303,6 +309,10 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
               maybeEmitSnapshot(true);
             }
 
+            if (evt.type === 'rate_limit_event' || 'rate_limit_info' in evt || 'rate_limits' in evt || 'rateLimits' in evt) {
+              recordClaudeCodeRateLimit(evt, quotaCacheRoot);
+            }
+
             if (evt.type === 'assistant' && evt.message && typeof evt.message === 'object') {
               const content = (evt.message as Record<string, unknown>).content;
               if (Array.isArray(content)) {
@@ -373,6 +383,7 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
                   ? evt.errors.filter((e): e is string => typeof e === 'string').join('; ')
                   : '';
                 resultError = errors || (typeof evt.result === 'string' && evt.result.trim()) || 'Claude Code returned an error.';
+                recordClaudeCodeRateLimitError(resultError, quotaCacheRoot);
               }
             }
           };
@@ -427,6 +438,7 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
               finish(resultError);
             } else if (code !== 0) {
               const detail = stderrBuf.trim() || `exit code ${code ?? 'null'}${signal ? ` (signal ${signal})` : ''}`;
+              recordClaudeCodeRateLimitError(detail, quotaCacheRoot);
               finish(`Claude Code exited with error: ${detail}`);
             } else {
               finish();
@@ -435,7 +447,7 @@ export class ClaudeCodeSubagentRuntime implements SubagentRuntime {
 
           // Swallow async EPIPE/broken-pipe errors if `claude` exits before draining a large prompt;
           // the `close` / `error` handlers above already report the failure cleanly.
-          child.stdin?.on('error', () => {});
+          child.stdin?.on('error', () => { });
           try {
             child.stdin?.write(message);
             child.stdin?.end();

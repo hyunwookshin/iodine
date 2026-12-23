@@ -249,6 +249,14 @@ export const SETTINGS = {
     options: ALL_ROOT_MODEL_OPTIONS,
     default: DEFAULT_SUBAGENT_MODELS,
   },
+  'assistant.optimizeSubscriptionUsage': {
+    type: 'boolean',
+    section: 'assistant',
+    label: 'Optimize Subscription Usage',
+    description:
+      'Prefer subscription-backed Antigravity CLI (agy) and Claude Code subagents first to minimize API token spend, checking remaining subscription quota before delegating. When remaining quota is insufficient or risky for the task, the parent agent pads or overflows work to 1 or more API-billed local subagents — or pauses to confirm with you first if you explicitly requested Claude Code or Antigravity.',
+    default: false,
+  },
   'proactive.churnDetection': {
     type: 'boolean',
     section: 'assistant',

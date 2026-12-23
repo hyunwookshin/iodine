@@ -42,6 +42,7 @@ describe('settings schema', () => {
     expect(defaults['assistant.subagentMaxDepth']).toBe(2);
     expect(defaults['assistant.subagentMaxCount']).toBe(10);
     expect(Array.isArray(defaults['assistant.subagentModels'])).toBe(true);
+    expect(defaults['assistant.optimizeSubscriptionUsage']).toBe(false);
   });
 
   it('validates values by setting type', () => {

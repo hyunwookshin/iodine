@@ -2,6 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { ANTIGRAVITY_MODEL_ID, CLAUDE_CODE_MODEL_ID, getSettingDefinition, useSettings, type SettingDefinition, type SettingKey, type SettingsValues } from '../../settings';
 import { AntigravitySetupDialog } from './AntigravitySetupDialog';
 import { ClaudeCodeSetupDialog } from './ClaudeCodeSetupDialog';
+import { CliQuotaStatusPanel } from './CliQuotaStatusPanel';
 
 const inputStyle: CSSProperties = {
   background: 'var(--color-bg-sidebar)',
@@ -426,10 +427,13 @@ export function SettingRow({
       </div>
 
       {def.type === 'boolean' ? (
-        <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: prerequisiteUnmet ? 'not-allowed' : 'pointer' }}>
-          <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
-          {description}
-        </label>
+        <>
+          <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: prerequisiteUnmet ? 'not-allowed' : 'pointer' }}>
+            <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
+            {description}
+          </label>
+          {settingKey === 'assistant.optimizeSubscriptionUsage' && <CliQuotaStatusPanel />}
+        </>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
           {description}

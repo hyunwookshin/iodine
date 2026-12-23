@@ -140,6 +140,8 @@ router.post('/agent/chat', async (req, res) => {
       maxDepth?: unknown;
       maxSubagents?: unknown;
       allowedModels?: unknown;
+      optimizeSubscriptionUsage?: unknown;
+      checkCliQuota?: unknown;
     };
   };
   // Firewall defaults on; only an explicit `false` from the client disables it.
@@ -168,6 +170,7 @@ router.post('/agent/chat', async (req, res) => {
       ? rawSubagentConfig.allowedModels.filter((m): m is string => typeof m === 'string')
       : [...DEFAULT_SUBAGENT_CONFIG.allowedModels],
     autoApproveAll: autoApproveAll === true,
+    optimizeSubscriptionUsage: rawSubagentConfig?.optimizeSubscriptionUsage === true || rawSubagentConfig?.checkCliQuota === true,
   };
 
   res.setHeader('Content-Type', 'text/event-stream');

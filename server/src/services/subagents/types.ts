@@ -6,6 +6,7 @@ import type {
   SubagentTaskUpdate,
 } from '../conversationStore';
 import type { ToolResult } from '../fileTools';
+import type { CliQuotaSnapshot } from './quota';
 
 export type { SubagentForkContext, SubagentRuntimeKind, SubagentStatus, SubagentTaskUpdate };
 
@@ -212,6 +213,10 @@ export interface SubagentConfig {
   allowedModels: string[];
   /** True only when all terminal commands are pre-approved (required to fork subagents). */
   autoApproveAll: boolean;
+  /** When true, prefer subscription CLI quota (agy / Claude Code) first to minimize API token spend, checking quota and padding/confirming when risky. */
+  optimizeSubscriptionUsage?: boolean;
+  /** Optional pre-fetched CLI quota snapshot. */
+  cliQuota?: CliQuotaSnapshot;
 }
 
 export const DEFAULT_SUBAGENT_CONFIG: SubagentConfig = {
@@ -226,6 +231,7 @@ export const DEFAULT_SUBAGENT_CONFIG: SubagentConfig = {
     'gemini-4-helium',
   ],
   autoApproveAll: false,
+  optimizeSubscriptionUsage: false,
 };
 
 /** Tools that are ALWAYS forbidden for subagents (distracting UI actions & planning mode control). */
@@ -245,6 +251,7 @@ export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([
   'wait_subagent',
   'message_subagent',
   'list_subagents',
+  'check_cli_quota',
 ]);
 
 export interface ExistingSubagentSummary {

@@ -117,6 +117,7 @@ export function useCodingAssistant(
   const [subagentMaxDepth] = useSetting('assistant.subagentMaxDepth');
   const [subagentMaxCount] = useSetting('assistant.subagentMaxCount');
   const [subagentModels] = useSetting('assistant.subagentModels');
+  const [optimizeSubscriptionUsage] = useSetting('assistant.optimizeSubscriptionUsage');
   // An existing stream must respect permission changes before the next command.
   const globalApproval = useRef(autoApproveCommands);
   useLayoutEffect(() => {
@@ -127,12 +128,14 @@ export function useCodingAssistant(
     maxDepth: subagentMaxDepth,
     maxSubagents: subagentMaxCount,
     allowedModels: subagentModels,
+    optimizeSubscriptionUsage,
   });
   subagentConfigRef.current = {
     delegationLevel: subagentDelegationLevel,
     maxDepth: subagentMaxDepth,
     maxSubagents: subagentMaxCount,
     allowedModels: subagentModels,
+    optimizeSubscriptionUsage,
   };
   const sessionGenerationRef = useRef(0);
   const previousWorkspacePathRef = useRef(workspacePath);

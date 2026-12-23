@@ -105,11 +105,12 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
     fireEvent.click(screen.getByTestId('open-antigravity-setup'));
 
-    // Step 1 shows docs guidance when not found
+    // Step 1 shows docs guidance when not found; wait for initial probe to finish (Re-check button enabled)
     await waitFor(() => expect(screen.getByText(/Not detected on PATH or in ~\/\.gemini\/bin/i)).toBeTruthy());
+    const recheckBtn = await screen.findByRole('button', { name: /Re-check/i });
 
     // Re-check detects ~/.gemini/bin/agy off PATH -> marks done, offers optional Add to PATH, and uses full path for `agy usage`
-    fireEvent.click(screen.getByRole('button', { name: /Re-check/i }));
+    fireEvent.click(recheckBtn);
     await waitFor(() => expect(screen.getByText(/Found at \/Users\/me\/\.gemini\/bin\/agy.*using it directly/i)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Add to PATH' }));
@@ -154,7 +155,8 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Install in Terminal' }));
     expect(onRunInTerminal).toHaveBeenCalledWith('curl -fsSL https://claude.ai/install.sh | bash');
 
-    fireEvent.click(screen.getByRole('button', { name: /Re-check/i }));
+    const recheckBtn = await screen.findByRole('button', { name: /Re-check/i });
+    fireEvent.click(recheckBtn);
     await waitFor(() => expect(screen.getByText(/Found at \/Users\/me\/\.local\/bin\/claude.*using it directly/i)).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Check Auth' }));
@@ -212,5 +214,61 @@ describe('SettingsPage', () => {
     fireEvent.click(sliderRow.querySelector('button[title="Reset to default"]')!);
     expect(slider.value).toBe('3');
     expect(saved['assistant.subagentDelegationLevel']).toBeUndefined();
+  });
+
+  it('toggles Optimize Subscription Usage and displays live Antigravity & Claude Code quota status', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.includes('/api/subagents/quota/refresh')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { probeClaudeCode?: boolean };
+        return new Response(JSON.stringify({
+          antigravity: {
+            provider: 'antigravity',
+            available: true,
+            risk: 'low',
+            minRemainingPercent: 18,
+            summary: 'Antigravity CLI (agy): LOW (18% min remaining)',
+            windows: [{ id: 'g5h', label: 'Gemini 5h', remainingPercent: 18, resetAt: '2026-12-22T23:00:00Z' }],
+            source: 'live',
+            checkedAt: Date.now(),
+          },
+          claudeCode: {
+            provider: 'claude-code',
+            available: true,
+            risk: body.probeClaudeCode ? 'healthy' : 'unknown',
+            minRemainingPercent: body.probeClaudeCode ? 82 : null,
+            summary: body.probeClaudeCode
+              ? 'Claude Code CLI: HEALTHY (82% min remaining)'
+              : 'Claude Code CLI: UNKNOWN (no recent rate-limit telemetry yet)',
+            windows: body.probeClaudeCode
+              ? [{ id: '5h', label: 'five hour', remainingPercent: 82 }]
+              : [],
+            source: body.probeClaudeCode ? 'live' : 'unavailable',
+            checkedAt: Date.now(),
+            detail: body.probeClaudeCode ? undefined : 'No telemetry yet',
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+
+    const quotaCheckbox = screen.getByRole('checkbox', { name: /optimize subscription usage/i }) as HTMLInputElement;
+    expect(quotaCheckbox.checked).toBe(false);
+    fireEvent.click(quotaCheckbox);
+    expect(quotaCheckbox.checked).toBe(true);
+    expect(saved['assistant.optimizeSubscriptionUsage']).toBe(true);
+
+    // Check Quota Now (without probing Claude Code)
+    fireEvent.click(screen.getByTestId('check-cli-quota-btn'));
+    await waitFor(() => expect(screen.getByTestId('quota-card-antigravity').textContent).toContain('Low · 18%'));
+    expect(screen.getByTestId('quota-card-claude-code').textContent).toContain('Unknown');
+
+    // Probe Claude Code Quota
+    fireEvent.click(screen.getByTestId('probe-claude-quota-btn'));
+    await waitFor(() => expect(screen.getByTestId('quota-card-claude-code').textContent).toContain('Healthy · 82%'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
