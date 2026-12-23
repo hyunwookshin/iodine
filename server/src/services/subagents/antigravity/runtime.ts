@@ -13,7 +13,7 @@ import {
   type SubagentSpawnParams,
   type SubagentTurnResult,
 } from '../types';
-import { buildSanitizedAgyEnv, resolveAgyExecutable } from './binary';
+import { buildSanitizedAgyEnv, listAgyModels, matchAgyModelId, resolveAgyExecutable } from './binary';
 import { extractAgyPreview, type AgyUiBlock, type AgyUiMessage } from './transcript';
 
 const activeAgyProcesses = new Set<ChildProcess>();
@@ -82,6 +82,8 @@ export function buildAntigravityArgs(params: {
   conversationId?: string;
   prompt: string;
   delegationLevel?: SubagentDelegationLevel;
+  /** agy's model ID (already mapped from Iodine's Gemini ID). Sent on every turn so resumes keep it. */
+  agyModel?: string;
 }): { args: string[]; stdinPayload: string | null } {
   const level = normalizeDelegationLevel(params.delegationLevel);
   const sessionSettings = buildAntigravitySessionSettings(level);
@@ -97,6 +99,10 @@ export function buildAntigravityArgs(params: {
 
   if (level === 1) {
     args.push('--sandbox');
+  }
+
+  if (params.agyModel) {
+    args.push('--model', params.agyModel);
   }
 
   if (params.conversationId && isValidId(params.conversationId)) {
@@ -190,7 +196,7 @@ export class AntigravitySubagentRuntime implements SubagentRuntime {
       id: params.id,
       kind: 'antigravity',
 
-      sendTurn(message: string): Promise<SubagentTurnResult> {
+      async sendTurn(message: string): Promise<SubagentTurnResult> {
         if (disposed) {
           return Promise.resolve({
             text: '',
@@ -213,6 +219,33 @@ export class AntigravitySubagentRuntime implements SubagentRuntime {
         }
 
         aborted = false;
+
+        // Map Iodine's Gemini model ID (chosen from the approved pool) to agy's model ID.
+        // Records from before model selection carry 'antigravity' and keep agy's default.
+        let agyModel: string | undefined;
+        if (params.model.startsWith('gemini-')) {
+          const failTurn = (error: string): SubagentTurnResult => ({
+            text: '',
+            error,
+            history,
+            uiMessages,
+            ...(antigravityConversationId ? { antigravityConversationId } : {}),
+          });
+          let agyIds: string[];
+          try {
+            agyIds = await listAgyModels(executable);
+          } catch (err) {
+            return failTurn(`Could not list Antigravity CLI models to run ${params.model}: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          if (disposed) return failTurn('Antigravity CLI subagent was disposed.');
+          if (aborted) return failTurn('Subagent aborted');
+          const matched = matchAgyModelId(params.model, agyIds);
+          if (!matched) {
+            return failTurn(`Antigravity CLI has no model matching ${params.model}. Available: ${agyIds.filter(id => id.startsWith('gemini-')).join(', ')}`);
+          }
+          agyModel = matched;
+        }
+
         const userMsg: Extract<AgyUiMessage, { role: 'user' }> = {
           id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           role: 'user',
@@ -242,6 +275,7 @@ export class AntigravitySubagentRuntime implements SubagentRuntime {
           conversationId: antigravityConversationId,
           prompt: effectivePrompt,
           delegationLevel: params.delegationLevel,
+          agyModel,
         });
 
         return new Promise<SubagentTurnResult>(resolve => {

@@ -167,3 +167,43 @@ export async function probeAgyStatus(executableOverride?: string): Promise<AgySt
   };
 }
 
+
+const agyModelListCache = new Map<string, Promise<string[]>>();
+
+/** Lists model IDs from `agy models` (first tab-separated column), cached per executable. */
+export function listAgyModels(executable: string): Promise<string[]> {
+  const cached = agyModelListCache.get(executable);
+  if (cached) return cached;
+  const pending = runQuickCommand(executable, ['models'], 20_000).then(res => {
+    const ids = res.stdout
+      .split(/\r?\n/)
+      .map(line => line.split('\t')[0].trim())
+      .filter(id => /^[a-z0-9][a-z0-9._-]*$/.test(id));
+    if (ids.length === 0) {
+      throw new Error((res.stderr || res.stdout).trim() || '`agy models` returned no models.');
+    }
+    return ids;
+  });
+  agyModelListCache.set(executable, pending);
+  // Don't cache failures (e.g. a network blip); the next turn retries.
+  pending.catch(() => { agyModelListCache.delete(executable); });
+  return pending;
+}
+
+/**
+ * Maps an Iodine Gemini model ID (e.g. `gemini-4-neon`) to agy's model ID.
+ * agy IDs carry an effort suffix (`gemini-4-neon-high`) and sometimes drop the version
+ * (`gemini-helium-high` for `gemini-4-helium`). Tries the exact ID first, then
+ * `<id>-high` (agy's own default effort), then any `<id>-*`, then the same without
+ * the version number. Returns null when nothing matches.
+ */
+export function matchAgyModelId(iodineModelId: string, agyModelIds: readonly string[]): string | null {
+  const candidates = [iodineModelId, iodineModelId.replace(/^gemini-\d+(?:\.\d+)?-/, 'gemini-')];
+  for (const base of candidates) {
+    if (agyModelIds.includes(base)) return base;
+    if (agyModelIds.includes(`${base}-high`)) return `${base}-high`;
+    const variant = agyModelIds.find(id => id.startsWith(`${base}-`));
+    if (variant) return variant;
+  }
+  return null;
+}

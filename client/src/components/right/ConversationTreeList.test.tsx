@@ -118,6 +118,26 @@ describe('ConversationTreeList', () => {
     expect(screen.queryByLabelText('Conversation ancestry')).toBeNull();
   });
 
+  it('shows the Gemini model an Antigravity subagent runs, but not the legacy "antigravity" placeholder', () => {
+    render(
+      <ConversationTreeList
+        conversations={[
+          conv({ id: 'root-agy', timestamp: 5000, summary: 'Docs pass' }),
+          conv({ id: 'sub-agy', parentId: 'root-agy', rootId: 'root-agy', depth: 1, runtime: 'antigravity', provider: 'antigravity', model: 'gemini-4-neon', status: 'completed', antigravityConversationId: 'agy-1', timestamp: 5100, summary: 'Write agy docs' }),
+          conv({ id: 'sub-agy-old', parentId: 'root-agy', rootId: 'root-agy', depth: 1, runtime: 'antigravity', provider: 'antigravity', model: 'antigravity', status: 'completed', antigravityConversationId: 'agy-0', timestamp: 5050, summary: 'Older agy run' }),
+        ]}
+        formatDate={() => 'Today'}
+        onSelectConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Expand subagents of Docs pass/i }));
+
+    const row = (id: string) => document.querySelector(`[data-conversation-id="${id}"]`)?.textContent ?? '';
+    expect(row('sub-agy')).toContain('· gemini-4-neon');
+    expect(row('sub-agy-old')).not.toContain('· antigravity');
+  });
+
   it('marks Claude Code subagents in orange, shows clear error badges on failure, and opens GET ID without selecting the row', () => {
     const onSelect = vi.fn();
     const onGetId = vi.fn();

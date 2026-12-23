@@ -98,6 +98,17 @@ Additional flags depend on delegation level, session resume state, and prompt si
 | Prompt `<= 16 KB` (`MAX_INLINE_PROMPT_BYTES`) | `-p <prompt>` | Passed inline; `stdinPayload` is `null`. |
 | Prompt `> 16 KB` | `-p "Follow the instructions provided on standard input."` | Full prompt is written to `child.stdin` to stay below OS `argv` limits. A no-op `error` listener on `child.stdin` prevents uncaught `EPIPE` if `agy` exits early. |
 
+### Model Selection
+
+An Antigravity subagent runs a Gemini model chosen **only from the Gemini models approved** in **Settings → Assistant → Allowed subagent models**:
+
+- `SubagentManager.forkSubagent` calls `resolveAntigravityGeminiModel(requestedModel, allowedModels)` (`types.ts`): the requested model if it is an approved Gemini model, otherwise the first approved Gemini model, otherwise the Settings fallback `gemini-4-hydrogen`. A requested non-Gemini model is never used.
+- The record stores Iodine's own ID (`model: 'gemini-4-neon'`, with `runtime` and `provider` still `'antigravity'`), so the ID matches the Settings pool.
+- Each turn, the runtime maps that ID to agy's with `matchAgyModelId` against `agy models` (cached per executable): exact ID, then `<id>-high` (agy's default effort), then any `<id>-*`, then the same without the version number. That last step covers `gemini-4-helium` → `gemini-helium-high`. `--model` is passed on every turn, including resumes.
+- If no agy model matches, the turn fails with the list of agy's Gemini models instead of running something outside the pool.
+- The parent's guidance lists the approved Gemini IDs it may pass as `model` with `runtime: "antigravity"`.
+- Records created before model selection keep `model: 'antigravity'`, and their turns get no `--model`, so agy's default is used.
+
 ### Delegation Level Mapping (`buildAntigravitySessionSettings`)
 
 Antigravity's `--settings` flag accepts `permissions.deny` rules using its supported permission categories (`write_file` and `command`):

@@ -14,6 +14,7 @@ import {
   buildAntigravitySessionSettings,
   extractCleanAgyUserMessage,
   findAgyTranscriptJsonl,
+  matchAgyModelId,
   parseAgyTranscriptJsonl,
   probeAgyStatus,
   resolveAgyExecutable,
@@ -23,6 +24,7 @@ import {
   ANTIGRAVITY_MODEL_ID,
   RUNTIME_CAPABILITIES,
   computeAllowedSubagentTools,
+  resolveAntigravityGeminiModel,
   resolveSubagentModel,
 } from '../src/services/subagents/types';
 
@@ -45,6 +47,14 @@ import path from 'path';
 const args = process.argv.slice(2);
 if (args[0] === '--version') {
   process.stdout.write('agy 0.9.1\\n');
+  process.exit(0);
+}
+if (args[0] === 'models') {
+  // Mirrors real agy 1.6.2 output: effort suffixes, and Helium without the "4".
+  process.stderr.write('Fetching available models...\\n');
+  for (const id of ['gemini-4-neon-high', 'gemini-4-neon-low', 'gemini-helium-high', 'gemini-helium-low', 'gemini-4-hydrogen-high', 'gemini-4-hydrogen-low', 'claude-opus-5-5-high']) {
+    process.stdout.write(id + '\\tLabel\\n');
+  }
   process.exit(0);
 }
 if (args[0] === 'login' && args[1] === '--status') {
@@ -278,7 +288,8 @@ describe('Antigravity CLI (agy) headless subagent runtime', () => {
       expect(forked.error).toBe(false);
       const parsedFork = JSON.parse(forked.content);
       expect(parsedFork.runtime).toBe('antigravity');
-      expect(parsedFork.model).toBe('antigravity');
+      // No Gemini model approved, so the Settings fallback is used.
+      expect(parsedFork.model).toBe('gemini-4-hydrogen');
       expect(parsedFork.antigravityConversationId).toBe('agy-conv-055a398f-db14');
       expect(parsedFork.response).toContain('Initial agy:');
 
@@ -343,12 +354,60 @@ describe('Antigravity CLI (agy) headless subagent runtime', () => {
       expect(invocations[0].args).not.toContain('--conversation');
       expect(invocations[1].args).toContain('--conversation');
       expect(invocations[1].args).toContain('agy-conv-055a398f-db14');
+      // The mapped agy model is passed on the first turn and again on resume.
+      for (const inv of invocations) {
+        expect(inv.args[inv.args.indexOf('--model') + 1]).toBe('gemini-4-hydrogen-high');
+      }
     } finally {
       if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = prevGemini;
       if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
       else process.env.GOOGLE_API_KEY = prevGoogle;
     }
+  });
+
+  it('runs Antigravity subagents only on approved Gemini models, mapped to agy model IDs', async () => {
+    const registry = new SubagentRuntimeRegistry();
+    registry.register(new AntigravitySubagentRuntime({ executable: fakeAgyScript }));
+    const manager = new SubagentManager({
+      rootConversationId: 'root-agy-models',
+      workspacePath: tmpDir,
+      config: {
+        delegationLevel: 3 as const,
+        maxDepth: 2,
+        maxSubagents: 5,
+        allowedModels: [ANTIGRAVITY_MODEL_ID, 'gemini-4-neon', 'gemini-4-helium', 'claude-opus-5-5'],
+        autoApproveAll: true,
+      },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+      antigravityBrainDirs: [tmpBrainDir],
+    });
+
+    const fork = async (model: string) => {
+      const res = await manager.forkSubagent('root-agy-models', 0, { summary: `Use ${model}`, task: 'Say hi', runtime: 'antigravity', model });
+      expect(res.error).toBe(false);
+      return JSON.parse(res.content).model as string;
+    };
+
+    // Approved Gemini model is honoured; Helium maps to agy's version-less ID.
+    expect(await fork('gemini-4-helium')).toBe('gemini-4-helium');
+    // Unapproved Gemini model and approved non-Gemini model both fall back to the first approved Gemini model.
+    expect(await fork('gemini-4-hydrogen')).toBe('gemini-4-neon');
+    expect(await fork('claude-opus-5-5')).toBe('gemini-4-neon');
+
+    const modelArgs = fs.readFileSync(path.join(tmpDir, '.fake-agy-invocations.jsonl'), 'utf-8')
+      .trim().split('\n')
+      .map(line => (JSON.parse(line) as { args: string[] }).args)
+      .map(args => args[args.indexOf('--model') + 1]);
+    expect(modelArgs).toEqual(['gemini-helium-high', 'gemini-4-neon-high', 'gemini-4-neon-high']);
+
+    expect(matchAgyModelId('gemini-4-neon', ['gemini-4-neon-low', 'gemini-4-neon-high'])).toBe('gemini-4-neon-high');
+    expect(matchAgyModelId('gemini-4-neon', ['gemini-4-neon-low'])).toBe('gemini-4-neon-low');
+    expect(matchAgyModelId('gemini-9-quasar', ['gemini-4-neon-high'])).toBeNull();
+    expect(resolveAntigravityGeminiModel(undefined, [ANTIGRAVITY_MODEL_ID]).model).toBe('gemini-4-hydrogen');
   });
 
   it('survives EPIPE cleanly when agy exits immediately before reading a large piped prompt', async () => {

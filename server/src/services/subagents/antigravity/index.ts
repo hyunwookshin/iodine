@@ -1,6 +1,8 @@
 export {
   buildSanitizedAgyEnv,
   isExecutableOnPath,
+  listAgyModels,
+  matchAgyModelId,
   probeAgyStatus,
   resolveAgyExecutable,
   type AgyStatus,

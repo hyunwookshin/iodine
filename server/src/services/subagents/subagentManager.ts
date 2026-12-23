@@ -23,6 +23,7 @@ import {
   CLAUDE_CODE_MODEL_SPEC,
   computeAllowedSubagentTools,
   normalizeDelegationLevel,
+  resolveAntigravityGeminiModel,
   resolveSubagentModel,
   type ExistingSubagentSummary,
   type SubagentConfig,
@@ -581,6 +582,13 @@ export class SubagentManager {
         : modelSpec.model === ANTIGRAVITY_MODEL_ID
           ? 'antigravity'
           : 'local';
+    }
+
+    // Antigravity runs a Gemini model chosen only from the approved Gemini pool,
+    // stored under Iodine's own model ID (the runtime maps it to agy's ID).
+    if (runtimeKind === 'antigravity') {
+      const gemini = resolveAntigravityGeminiModel(requestedModel, this.options.config.allowedModels);
+      modelSpec = { provider: 'antigravity', model: gemini.model, label: `Antigravity CLI · ${gemini.label}` };
     }
 
     const runtime = this.registry.get(runtimeKind);

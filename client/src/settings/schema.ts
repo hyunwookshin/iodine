@@ -157,7 +157,7 @@ const ALL_ROOT_MODEL_OPTIONS: ReadonlyArray<MultiSelectOption> = [
     group: 'Antigravity CLI',
     badge: 'Antigravity',
     badgeVariant: 'antigravity',
-    note: 'Headless `agy` CLI agent · uses your signed-in Google/Workspace Antigravity account quota (strips GEMINI_API_KEY) · saves conversation ID to audit or resume in `agy` terminal · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what `agy` sends directly to Google.',
+    note: 'Headless `agy` CLI agent · runs one of the Gemini models checked above (Gemini 4 Hydrogen if none) · uses your signed-in Google/Workspace Antigravity account quota (strips GEMINI_API_KEY) · saves conversation ID to audit or resume in `agy` terminal · cannot fork child subagents · Note: Iodine’s secret firewall redacts synced transcripts locally, but cannot intercept what `agy` sends directly to Google.',
   },
 ];
 

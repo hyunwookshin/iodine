@@ -130,6 +130,25 @@ export function inferModelSpec(modelId: string): SubagentModelSpec | null {
  * - If the parent requested a model that is in the allowed list, uses it.
  * - Otherwise picks the first valid model in the allowed list (or fallback).
  */
+/**
+ * Picks the Gemini model an Antigravity CLI subagent runs, strictly from the approved
+ * Gemini models in `allowedModelIds`: the requested one if approved, else the first
+ * approved Gemini model, else the Settings fallback (Gemini 4 Hydrogen).
+ * Returns Iodine's own model ID; the runtime maps it to agy's ID.
+ */
+export function resolveAntigravityGeminiModel(
+  requestedModel: string | undefined,
+  allowedModelIds: readonly string[],
+): SubagentModelSpec {
+  const approvedGemini = allowedModelIds
+    .map(inferModelSpec)
+    .filter((s): s is SubagentModelSpec => s !== null && s.provider === 'google');
+  const requested = requestedModel?.trim();
+  return approvedGemini.find(s => s.model === requested)
+    ?? approvedGemini[0]
+    ?? FALLBACK_SUBAGENT_MODEL;
+}
+
 export function resolveSubagentModel(
   requestedModel: string | undefined,
   allowedModelIds: readonly string[],

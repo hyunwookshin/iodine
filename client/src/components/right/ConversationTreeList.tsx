@@ -453,7 +453,7 @@ export function ConversationTreeList({
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {conv.summary ? `${formatDate(conv.timestamp)} · ` : ''}
                     {`${conv.history.length} message${conv.history.length !== 1 ? 's' : ''}`}
-                    {isSubagent && conv.model && !isExternalCli ? ` · ${conv.model}` : ''}
+                    {isSubagent && conv.model && (!isExternalCli || (isAntigravity && conv.model.startsWith('gemini-'))) ? ` · ${conv.model}` : ''}
                   </span>
                   {isExternalCli && externalId && onGetClaudeSessionId && (
                     <span

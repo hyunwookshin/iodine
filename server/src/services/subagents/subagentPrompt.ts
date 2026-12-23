@@ -79,12 +79,18 @@ export function buildParentSubagentGuidance(
     .map(inferModelSpec)
     .filter((s): s is NonNullable<typeof s> => s !== null);
 
+  // Antigravity runs one of the approved Gemini models; tell the parent which it may pick.
+  const approvedGemini = enabledSpecs.filter(s => s.provider === 'google').map(s => `\`${s.model}\``);
+  const antigravityModelNote = approvedGemini.length > 0
+    ? `to pick its Gemini model, pass \`runtime: "antigravity"\` with \`model\` set to one of ${approvedGemini.join(', ')} (defaults to the first)`
+    : `it runs \`${FALLBACK_SUBAGENT_MODEL.model}\` because no Gemini model is approved`;
+
   const modelList = enabledSpecs.length > 0
     ? enabledSpecs.map(s =>
       s.model === CLAUDE_CODE_MODEL_ID
         ? `  - \`${s.model}\` (${s.label} — headless Claude Code CLI agent in the workspace; saves its own Claude Code session ID for resuming in the Claude Code console; cannot fork further child subagents)`
         : s.model === ANTIGRAVITY_MODEL_ID
-          ? `  - \`${s.model}\` (${s.label} — headless Antigravity CLI \`agy\` agent in the workspace; uses your signed-in Google account quota and saves its conversation ID for auditing/resuming in \`agy\` terminal; cannot fork further child subagents)`
+          ? `  - \`${s.model}\` (${s.label} — headless Antigravity CLI \`agy\` agent in the workspace; uses your signed-in Google account quota and saves its conversation ID for auditing/resuming in \`agy\` terminal; cannot fork further child subagents; ${antigravityModelNote})`
           : `  - \`${s.model}\` (${s.label}, provider: ${s.provider})`,
     ).join('\n')
     : `  - \`${FALLBACK_SUBAGENT_MODEL.model}\` (${FALLBACK_SUBAGENT_MODEL.label}, fallback default)`;
