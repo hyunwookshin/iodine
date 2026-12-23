@@ -34,9 +34,9 @@ On Windows (PowerShell), set the key permanently, then restart your terminal and
 
 Anthropic keys are also auto-detected from `~/.anthropic/api_key` (on Windows: `%USERPROFILE%\.anthropic\api_key`).
 
-Opens in your browser at http://localhost:3001. To use a different port: `PORT=4000 iodine`.
-
-To update: `npm install -g iodine-ide@latest`.
+- **Launch:** Opens in your browser at http://localhost:3001.
+- **Use a different port:** `PORT=4000 iodine`
+- **Update:** `npm install -g iodine-ide@latest`
 
 ## Features
 
