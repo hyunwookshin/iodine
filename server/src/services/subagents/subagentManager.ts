@@ -15,6 +15,7 @@ import { buildSubagentSystemPrompt } from './subagentPrompt';
 import { defaultSubagentRuntimeRegistry, type SubagentRuntimeRegistry } from './runtimeRegistry';
 import {
   computeAllowedSubagentTools,
+  normalizeDelegationLevel,
   resolveSubagentModel,
   type ExistingSubagentSummary,
   type SubagentConfig,
@@ -235,11 +236,13 @@ export class SubagentManager {
     }
 
     const depth = session.record.depth ?? 1;
+    const delegationLevel = normalizeDelegationLevel(this.options.config.delegationLevel);
     const allowedTools = computeAllowedSubagentTools(
       this.options.allToolNames,
       runtime.capabilities,
       depth,
       this.options.config.maxDepth,
+      delegationLevel,
     );
 
     const systemPrompt = buildSubagentSystemPrompt({
@@ -248,6 +251,7 @@ export class SubagentManager {
       depth,
       maxDepth: this.options.config.maxDepth,
       maxSubagents: this.options.config.maxSubagents,
+      delegationLevel,
       runtime: runtimeKind,
       workspacePath: this.options.workspacePath,
       forkContext: session.record.forkContext ?? { task: '' },

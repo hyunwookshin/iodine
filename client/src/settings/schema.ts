@@ -19,11 +19,19 @@ export const SETTINGS_SECTIONS = [
 
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
+export interface SettingPrerequisite {
+  /** Boolean setting key that must be enabled before this setting is active. */
+  key: string;
+  /** Explanation shown while the prerequisite setting is off. */
+  message: string;
+}
+
 interface BaseSetting<T> {
   label: string;
   description?: string;
   section: SettingsSectionId;
   default: T;
+  requires?: SettingPrerequisite;
 }
 
 export interface BooleanSetting extends BaseSetting<boolean> {
@@ -53,7 +61,66 @@ export interface MultiSelectSetting extends BaseSetting<string[]> {
   emptyNote?: string;
 }
 
-export type SettingDefinition = BooleanSetting | NumberSetting | StringSetting | SelectSetting | MultiSelectSetting;
+export interface SliderStop {
+  value: number;
+  label: string;
+  description: string;
+}
+
+export interface SliderSetting extends BaseSetting<number> {
+  type: 'slider';
+  min: number;
+  max: number;
+  step?: number;
+  stops: ReadonlyArray<SliderStop>;
+}
+
+export type SettingDefinition =
+  | BooleanSetting
+  | NumberSetting
+  | StringSetting
+  | SelectSetting
+  | MultiSelectSetting
+  | SliderSetting;
+
+export const SUBAGENT_DELEGATION_STOPS: ReadonlyArray<SliderStop> = [
+  {
+    value: 0,
+    label: 'Off',
+    description:
+      'No subagents unless absolutely needed (or explicitly requested). The parent agent handles work directly.',
+  },
+  {
+    value: 1,
+    label: 'Research',
+    description:
+      'Read-only subagents only — codebase exploration, external research, and searching documentation or websites. No code edits or mutating commands.',
+  },
+  {
+    value: 2,
+    label: 'Verify & Ops',
+    description:
+      'Everything in level 1 plus terminal runs to run tests, validate, review, and deploy or configure remote servers. Code edits remain in the parent agent.',
+  },
+  {
+    value: 3,
+    label: 'Plan Edits',
+    description:
+      'Advanced workflows including code editing and taking up tasks from the shared plan. The parent agent uses the plan more often to coordinate with subagents.',
+  },
+  {
+    value: 4,
+    label: 'Autonomous',
+    description:
+      'More autonomous subagents handling ambiguous tasks from the plan or directly from the parent — exploring, giving suggestions, communicating edit plans, and executing edits with tests.',
+  },
+  {
+    value: 5,
+    label: 'Full Auto',
+    description:
+      'Fully autonomous subagents handling ambiguous problems end-to-end (including remote deployments and testing), except modifying plans or making uncoordinated broad changes. The parent is encouraged to delegate even when it could do the work itself, up to the subagent limit.',
+  },
+];
 
 export const FALLBACK_SUBAGENT_MODEL = 'gemini-4-hydrogen';
 
@@ -105,6 +172,22 @@ export const SETTINGS = {
     label: 'Auto-approve terminal commands in all chats',
     description: 'Run terminal commands without asking for approval in every chat, including new chats. Commands can delete files or expose sensitive data. This setting stays on after reload.',
     default: false,
+  },
+  'assistant.subagentDelegationLevel': {
+    type: 'slider',
+    section: 'assistant',
+    label: 'Subagent delegation level',
+    description:
+      'Controls how eagerly the parent agent forks subagents and what scope of work they may perform (from 0 = none unless needed to 5 = fully autonomous delegation).',
+    requires: {
+      key: 'assistant.autoApproveCommands',
+      message: 'Prerequisite: enable "Auto-approve terminal commands in all chats" above to allow subagent forking and adjust this slider.',
+    },
+    min: 0,
+    max: 5,
+    step: 1,
+    stops: SUBAGENT_DELEGATION_STOPS,
+    default: 3,
   },
   'assistant.subagentMaxDepth': {
     type: 'number',
@@ -160,7 +243,7 @@ export type SettingKey = keyof typeof SETTINGS;
 /** Widened from the definition's `type` (a literal `default: false` still yields `boolean`). */
 type ValueForType<T extends SettingDefinition['type']> =
   T extends 'boolean' ? boolean
-  : T extends 'number' ? number
+  : T extends 'number' | 'slider' ? number
   : T extends 'multiselect' ? string[]
   : string;
 export type SettingValue<K extends SettingKey> = ValueForType<(typeof SETTINGS)[K]['type']>;
@@ -203,5 +286,11 @@ export function isValidSettingValue(def: SettingDefinition, value: unknown): boo
     case 'multiselect':
       return Array.isArray(value)
         && value.every(v => typeof v === 'string' && def.options.some(o => o.value === v));
+    case 'slider':
+      return typeof value === 'number'
+        && Number.isFinite(value)
+        && value >= def.min
+        && value <= def.max
+        && def.stops.some(s => s.value === value);
   }
 }

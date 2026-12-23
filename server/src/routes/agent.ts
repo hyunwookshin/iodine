@@ -29,6 +29,7 @@ import { SubagentManager } from '../services/subagents/subagentManager';
 import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
+  normalizeDelegationLevel,
   type SubagentConfig,
 } from '../services/subagents/types';
 import { isValidId } from '../services/conversationStore';
@@ -135,6 +136,7 @@ router.post('/agent/chat', async (req, res) => {
     conversationId?: string;
     autoApproveAll?: boolean;
     subagentConfig?: {
+      delegationLevel?: unknown;
       maxDepth?: unknown;
       maxSubagents?: unknown;
       allowedModels?: unknown;
@@ -159,6 +161,7 @@ router.post('/agent/chat', async (req, res) => {
     return Math.min(max, Math.max(min, Math.floor(v)));
   };
   const subagentConfig: SubagentConfig = {
+    delegationLevel: normalizeDelegationLevel(rawSubagentConfig?.delegationLevel),
     maxDepth: clampInt(rawSubagentConfig?.maxDepth, 1, 5, DEFAULT_SUBAGENT_CONFIG.maxDepth),
     maxSubagents: clampInt(rawSubagentConfig?.maxSubagents, 1, 50, DEFAULT_SUBAGENT_CONFIG.maxSubagents),
     allowedModels: Array.isArray(rawSubagentConfig?.allowedModels)

@@ -15,18 +15,19 @@ interface ControlProps {
   id: string;
   def: SettingDefinition;
   value: unknown;
+  disabled?: boolean;
   onChange: (value: unknown) => void;
 }
 
 /** One renderer per setting type — add a case here when adding a new type to the schema. */
-function SettingControl({ id, def, value, onChange }: ControlProps) {
+function SettingControl({ id, def, value, disabled = false, onChange }: ControlProps) {
   switch (def.type) {
     case 'boolean':
-      return <input id={id} type="checkbox" checked={value === true} onChange={e => onChange(e.currentTarget.checked)} />;
+      return <input id={id} type="checkbox" disabled={disabled} checked={value === true} onChange={e => onChange(e.currentTarget.checked)} />;
     case 'number':
       return (
         <input
-          id={id} type="number" style={inputStyle}
+          id={id} type="number" style={inputStyle} disabled={disabled}
           value={Number(value)} min={def.min} max={def.max} step={def.step}
           onChange={e => { const n = e.currentTarget.valueAsNumber; if (Number.isFinite(n)) onChange(n); }}
         />
@@ -34,14 +35,14 @@ function SettingControl({ id, def, value, onChange }: ControlProps) {
     case 'string':
       return (
         <input
-          id={id} type="text" style={inputStyle}
+          id={id} type="text" style={inputStyle} disabled={disabled}
           value={String(value)} placeholder={def.placeholder}
           onChange={e => onChange(e.currentTarget.value)}
         />
       );
     case 'select':
       return (
-        <select id={id} style={inputStyle} value={String(value)} onChange={e => onChange(e.currentTarget.value)}>
+        <select id={id} style={inputStyle} disabled={disabled} value={String(value)} onChange={e => onChange(e.currentTarget.value)}>
           {def.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
         </select>
       );
@@ -93,6 +94,111 @@ function SettingControl({ id, def, value, onChange }: ControlProps) {
         </div>
       );
     }
+    case 'slider': {
+      const current = typeof value === 'number' && Number.isFinite(value) ? value : def.default;
+      const activeStop = def.stops.find(s => s.value === current) ?? def.stops[0];
+      const stopCount = def.stops.length;
+      const trackInset = stopCount > 1 ? `calc(50% / ${stopCount})` : '0px';
+
+      return (
+        <div
+          data-disabled={disabled ? 'true' : 'false'}
+          style={{
+            width: '100%',
+            maxWidth: 580,
+            marginTop: 4,
+            opacity: disabled ? 0.45 : 1,
+            filter: disabled ? 'grayscale(1)' : undefined,
+          }}
+        >
+          <div style={{ padding: `0 ${trackInset}` }}>
+            <input
+              id={id}
+              type="range"
+              min={def.min}
+              max={def.max}
+              step={def.step ?? 1}
+              value={current}
+              disabled={disabled}
+              aria-valuetext={activeStop ? `${activeStop.value} — ${activeStop.label}` : String(current)}
+              onChange={e => {
+                if (disabled) return;
+                const n = e.currentTarget.valueAsNumber;
+                if (Number.isFinite(n)) onChange(n);
+              }}
+              style={{
+                width: '100%',
+                margin: 0,
+                cursor: disabled ? 'not-allowed' : 'pointer',
+                accentColor: 'var(--color-accent)',
+              }}
+            />
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: `repeat(${stopCount}, minmax(0, 1fr))`,
+              marginTop: 4,
+              gap: 2,
+            }}
+          >
+            {def.stops.map(stop => {
+              const selected = stop.value === current;
+              return (
+                <button
+                  key={stop.value}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => { if (!disabled) onChange(stop.value); }}
+                  aria-pressed={selected}
+                  title={`Level ${stop.value}: ${stop.label}`}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 2,
+                    padding: '4px 2px',
+                    borderRadius: 'var(--radius-xs, 4px)',
+                    border: selected ? '1px solid var(--color-accent)' : '1px solid transparent',
+                    background: selected ? 'var(--color-bg-selected)' : 'transparent',
+                    color: selected ? 'var(--color-text-active)' : 'var(--color-text-secondary)',
+                    cursor: disabled ? 'not-allowed' : 'pointer',
+                    fontSize: 11,
+                    lineHeight: 1.2,
+                  }}
+                >
+                  <span style={{ fontWeight: 700, fontSize: 12 }}>{stop.value}</span>
+                  <span style={{ textAlign: 'center', fontWeight: selected ? 600 : 400 }}>{stop.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {activeStop && (
+            <div
+              data-testid={`${id}-description`}
+              style={{
+                marginTop: 8,
+                padding: '8px 10px',
+                borderRadius: 'var(--radius-sm, 6px)',
+                background: 'var(--color-bg-sidebar)',
+                border: '1px solid var(--color-border)',
+                borderLeft: '3px solid var(--color-accent)',
+                fontSize: 12,
+                lineHeight: 1.5,
+                color: 'var(--color-text-primary)',
+              }}
+            >
+              <div style={{ fontWeight: 600, marginBottom: 2 }}>
+                Level {activeStop.value} — {activeStop.label}
+              </div>
+              <div style={{ color: 'var(--color-text-secondary)' }}>{activeStop.description}</div>
+            </div>
+          )}
+        </div>
+      );
+    }
   }
 }
 
@@ -101,10 +207,35 @@ export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
   const def = getSettingDefinition(settingKey);
   const modified = isModified(settingKey);
   const id = `setting-${settingKey}`;
-  const onChange = (value: unknown) => setSetting(settingKey, value as SettingsValues[SettingKey]);
+  const prerequisiteUnmet = Boolean(def.requires && values[def.requires.key as SettingKey] !== true);
+  const onChange = (value: unknown) => {
+    if (prerequisiteUnmet) return;
+    setSetting(settingKey, value as SettingsValues[SettingKey]);
+  };
 
   const description = def.description && (
     <span style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>{def.description}</span>
+  );
+
+  const prerequisiteNotice = prerequisiteUnmet && def.requires && (
+    <div
+      role="note"
+      data-testid={`${id}-prerequisite`}
+      style={{
+        width: '100%',
+        maxWidth: 580,
+        boxSizing: 'border-box',
+        padding: '6px 10px',
+        borderRadius: 'var(--radius-sm, 6px)',
+        background: 'var(--color-bg-callout)',
+        border: '1px solid var(--color-border-callout)',
+        color: 'var(--color-text-callout)',
+        fontSize: 12,
+        lineHeight: 1.4,
+      }}
+    >
+      {def.requires.message}
+    </div>
   );
 
   return (
@@ -117,7 +248,16 @@ export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
-        <label htmlFor={id} style={{ fontSize: 13, fontWeight: 600 }}>{def.label}</label>
+        <label
+          htmlFor={id}
+          style={{
+            fontSize: 13,
+            fontWeight: 600,
+            color: prerequisiteUnmet ? 'var(--color-text-secondary)' : undefined,
+          }}
+        >
+          {def.label}
+        </label>
         <code style={{ fontSize: 11, color: 'var(--color-text-secondary)', opacity: 0.7 }}>{settingKey}</code>
         {modified && (
           <button
@@ -131,14 +271,15 @@ export function SettingRow({ settingKey }: { settingKey: SettingKey }) {
       </div>
 
       {def.type === 'boolean' ? (
-        <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
-          <SettingControl id={id} def={def} value={values[settingKey]} onChange={onChange} />
+        <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: prerequisiteUnmet ? 'not-allowed' : 'pointer' }}>
+          <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
           {description}
         </label>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
           {description}
-          <SettingControl id={id} def={def} value={values[settingKey]} onChange={onChange} />
+          {prerequisiteNotice}
+          <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
         </div>
       )}
     </div>

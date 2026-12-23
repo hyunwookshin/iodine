@@ -14,17 +14,20 @@ import {
 } from '../src/services/subagents/subagentManager';
 import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
 import { LocalProcessSubagentRuntime } from '../src/services/subagents/localProcessRuntime';
-import { buildParentSubagentGuidance } from '../src/services/subagents/subagentPrompt';
+import { buildParentSubagentGuidance, buildSubagentSystemPrompt } from '../src/services/subagents/subagentPrompt';
 import {
   appendUserTurnWithAlternation,
   formatAssistantTurnWithTools,
   hydrateHistoryWithUiTools,
 } from '../src/services/subagents/subagentWorker';
 import {
+  DEFAULT_SUBAGENT_DELEGATION_LEVEL,
   FALLBACK_SUBAGENT_MODEL,
   RUNTIME_CAPABILITIES,
   computeAllowedSubagentTools,
+  normalizeDelegationLevel,
   resolveSubagentModel,
+  type SubagentDelegationLevel,
   type SubagentHandle,
   type SubagentRuntime,
   type SubagentSpawnParams,
@@ -765,6 +768,125 @@ describe('SubagentManager orchestration rules', () => {
       process.env.HOME = prevHome;
       fs.rmSync(tempHome, { recursive: true, force: true });
     }
+  });
+});
+
+describe('subagent delegation levels (0-5)', () => {
+  it('normalizes and clamps delegation levels safely', () => {
+    expect(normalizeDelegationLevel(undefined)).toBe(DEFAULT_SUBAGENT_DELEGATION_LEVEL);
+    expect(normalizeDelegationLevel(NaN)).toBe(DEFAULT_SUBAGENT_DELEGATION_LEVEL);
+    expect(normalizeDelegationLevel(-3)).toBe(0);
+    expect(normalizeDelegationLevel(9)).toBe(5);
+    expect(normalizeDelegationLevel(2.9)).toBe(2);
+    expect(normalizeDelegationLevel(0)).toBe(0);
+    expect(normalizeDelegationLevel(5)).toBe(5);
+  });
+
+  it('enforces read-only and non-editing tool limits at levels 1 and 2 while allowing full edits at levels 3-5', () => {
+    const allTools = Object.keys(TOOL_SCHEMAS);
+
+    const lvl1 = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.local, 1, 2, 1);
+    expect(lvl1).toContain('read_file');
+    expect(lvl1).toContain('search_files');
+    expect(lvl1).toContain('list_directory');
+    expect(lvl1).not.toContain('edit_file');
+    expect(lvl1).not.toContain('write_file');
+    expect(lvl1).not.toContain('git_commit');
+    expect(lvl1).not.toContain('git_sync');
+    expect(lvl1).not.toContain('set_plan_step');
+    expect(lvl1).not.toContain('append_plan_note');
+
+    const lvl2 = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.local, 1, 2, 2);
+    expect(lvl2).toContain('read_file');
+    expect(lvl2).toContain('run_terminal_command');
+    expect(lvl2).toContain('append_plan_note');
+    expect(lvl2).not.toContain('edit_file');
+    expect(lvl2).not.toContain('write_file');
+    expect(lvl2).not.toContain('git_commit');
+    expect(lvl2).not.toContain('git_sync');
+    expect(lvl2).not.toContain('set_plan_step');
+
+    for (const level of [0, 3, 4, 5] as SubagentDelegationLevel[]) {
+      const tools = computeAllowedSubagentTools(allTools, RUNTIME_CAPABILITIES.local, 1, 2, level);
+      expect(tools).toContain('edit_file');
+      expect(tools).toContain('write_file');
+      expect(tools).toContain('run_terminal_command');
+      expect(tools).toContain('set_plan_step');
+    }
+  });
+
+  it('tailors parent and child system prompt guidance for each delegation level 0-5', () => {
+    const baseConfig = {
+      maxDepth: 2,
+      maxSubagents: 10,
+      allowedModels: ['gemini-4-hydrogen'],
+      autoApproveAll: true,
+    };
+
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 0 }, 0)).toMatch(/Level 0.*Do NOT fork subagents/i);
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 1 }, 0)).toMatch(/Level 1.*ONLY for read-only/i);
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 2 }, 0)).toMatch(/Level 2.*terminal-driven/i);
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 3 }, 0)).toMatch(/Level 3.*shared plan/i);
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 4 }, 0)).toMatch(/Level 4.*ambiguous tasks/i);
+    expect(buildParentSubagentGuidance({ ...baseConfig, delegationLevel: 5 }, 0, [], 2)).toMatch(/Level 5.*2\/10/i);
+
+    const childLvl1 = buildSubagentSystemPrompt({
+      id: 'sub-1',
+      summary: 'Docs researcher',
+      depth: 1,
+      maxDepth: 2,
+      maxSubagents: 10,
+      delegationLevel: 1,
+      runtime: 'local',
+      workspacePath: tmpDir,
+      forkContext: { task: 'Check docs' },
+      allowedModels: ['gemini-4-hydrogen'],
+    });
+    expect(childLvl1).toContain('Delegation level 1');
+    expect(childLvl1).toContain('Level 1');
+
+    const childLvl5 = buildSubagentSystemPrompt({
+      id: 'sub-5',
+      summary: 'Autonomous worker',
+      depth: 1,
+      maxDepth: 2,
+      maxSubagents: 10,
+      delegationLevel: 5,
+      runtime: 'local',
+      workspacePath: tmpDir,
+      forkContext: { task: 'Solve end-to-end' },
+      allowedModels: ['gemini-4-hydrogen'],
+    });
+    expect(childLvl5).toContain('Delegation level 5');
+    expect(childLvl5).toContain('collide');
+  });
+
+  it('propagates delegationLevel from SubagentManager into spawned subagent tools and prompt', async () => {
+    const registry = new SubagentRuntimeRegistry();
+    const runtime = new FakeLocalRuntime(async () => ({
+      text: 'Read-only findings',
+      history: [{ role: 'user', content: 'Explore' }, { role: 'assistant', content: 'Read-only findings' }],
+      uiMessages: [],
+    }));
+    registry.register(runtime);
+
+    const manager = new SubagentManager({
+      rootConversationId: 'root-lvl1',
+      workspacePath: tmpDir,
+      config: { delegationLevel: 1, maxDepth: 2, maxSubagents: 5, allowedModels: ['gemini-4-hydrogen'], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: true,
+      registry,
+      cacheRoot: tmpCacheRoot,
+    });
+
+    const res = await manager.forkSubagent('root-lvl1', 0, { summary: 'Explore auth', task: 'Read auth files' });
+    expect(res.error).toBe(false);
+    expect(runtime.spawned).toHaveLength(1);
+    expect(runtime.spawned[0].allowedTools).not.toContain('edit_file');
+    expect(runtime.spawned[0].allowedTools).not.toContain('write_file');
+    expect(runtime.spawned[0].systemPrompt).toContain('Delegation level 1');
+    manager.dispose();
   });
 });
 

@@ -113,7 +113,23 @@ export function resolveSubagentModel(
   return validAllowed[0];
 }
 
+export type SubagentDelegationLevel = 0 | 1 | 2 | 3 | 4 | 5;
+
+export const MIN_SUBAGENT_DELEGATION_LEVEL: SubagentDelegationLevel = 0;
+export const MAX_SUBAGENT_DELEGATION_LEVEL: SubagentDelegationLevel = 5;
+export const DEFAULT_SUBAGENT_DELEGATION_LEVEL: SubagentDelegationLevel = 3;
+
+export function normalizeDelegationLevel(value: unknown): SubagentDelegationLevel {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_SUBAGENT_DELEGATION_LEVEL;
+  }
+  const clamped = Math.min(MAX_SUBAGENT_DELEGATION_LEVEL, Math.max(MIN_SUBAGENT_DELEGATION_LEVEL, Math.floor(value)));
+  return clamped as SubagentDelegationLevel;
+}
+
 export interface SubagentConfig {
+  /** Discrete 0–5 delegation eagerness and autonomy level (default 3). */
+  delegationLevel?: SubagentDelegationLevel;
   /** Maximum recursion depth: 1 = child only, 2 = child + grandchild (default 2). */
   maxDepth: number;
   /** Maximum total subagents per root conversation tree (default 10). */
@@ -125,6 +141,7 @@ export interface SubagentConfig {
 }
 
 export const DEFAULT_SUBAGENT_CONFIG: SubagentConfig = {
+  delegationLevel: DEFAULT_SUBAGENT_DELEGATION_LEVEL,
   maxDepth: 2,
   maxSubagents: 10,
   allowedModels: [
@@ -180,7 +197,9 @@ export function computeAllowedSubagentTools(
   capabilities: SubagentCapabilities,
   depth: number,
   maxDepth: number,
+  delegationLevel: SubagentDelegationLevel = DEFAULT_SUBAGENT_DELEGATION_LEVEL,
 ): string[] {
+  const level = normalizeDelegationLevel(delegationLevel);
   return allToolNames.filter(name => {
     if (SUBAGENT_BLOCKED_TOOLS.has(name)) return false;
     if (!capabilities.canEditFiles && name === 'edit_file') return false;
@@ -189,6 +208,13 @@ export function computeAllowedSubagentTools(
     if (!capabilities.canRunCommands && (name === 'run_terminal_command' || name === 'git_commit' || name === 'git_sync')) return false;
     if (!capabilities.canUpdatePlanTask && SUBAGENT_PLAN_PROGRESS_TOOLS.has(name)) return false;
     if ((!capabilities.canFork || depth >= maxDepth) && SUBAGENT_ORCHESTRATION_TOOLS.has(name)) return false;
+    // Level 1 (read-only research) and Level 2 (research + terminal ops) disallow workspace edits, git writes, and plan step completion.
+    if (level === 1 && (name === 'edit_file' || name === 'write_file' || name === 'git_commit' || name === 'git_sync' || SUBAGENT_PLAN_PROGRESS_TOOLS.has(name))) {
+      return false;
+    }
+    if (level === 2 && (name === 'edit_file' || name === 'write_file' || name === 'git_commit' || name === 'git_sync' || name === 'set_plan_step')) {
+      return false;
+    }
     return true;
   });
 }

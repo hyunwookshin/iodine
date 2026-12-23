@@ -10,7 +10,13 @@ export function SettingsPage() {
 
   const visibleKeys = useMemo(() => SETTING_KEYS.filter(key => {
     const def = getSettingDefinition(key);
-    if (q) return [key, def.label, def.description ?? ''].some(s => s.toLowerCase().includes(q));
+    if (q) {
+      const fields = [key, def.label, def.description ?? ''];
+      if (def.type === 'slider') {
+        for (const stop of def.stops) fields.push(stop.label, stop.description);
+      }
+      return fields.some(s => s.toLowerCase().includes(q));
+    }
     return def.section === activeSection;
   }), [q, activeSection]);
 

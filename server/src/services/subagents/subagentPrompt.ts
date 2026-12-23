@@ -1,11 +1,65 @@
 import {
+  DEFAULT_SUBAGENT_DELEGATION_LEVEL,
   FALLBACK_SUBAGENT_MODEL,
   inferModelSpec,
+  normalizeDelegationLevel,
   type ExistingSubagentSummary,
   type SubagentConfig,
+  type SubagentDelegationLevel,
   type SubagentForkContext,
   type SubagentRuntimeKind,
 } from './types';
+
+interface DelegationPolicy {
+  label: string;
+  parentGuidance: (quotaUsed: number, maxSubagents: number) => string;
+  childGuidance: string;
+}
+
+const DELEGATION_POLICIES: Record<SubagentDelegationLevel, DelegationPolicy> = {
+  0: {
+    label: 'Level 0 — Off (Only if needed)',
+    parentGuidance: () =>
+      'Do NOT fork subagents for normal work — handle research, commands, and edits directly yourself. Only fork a subagent if it is absolutely needed (e.g., unavoidable context isolation) or if the user explicitly asks you to use a subagent.',
+    childGuidance:
+      'Delegation level 0 (minimal): stay tightly scoped to the exact task requested by your parent and return a concise report without expanding scope.',
+  },
+  1: {
+    label: 'Level 1 — Read-only Research',
+    parentGuidance: () =>
+      'Fork subagents ONLY for read-only work: codebase exploration, external research, and searching documentation or websites. Do NOT delegate file edits, code changes, builds/tests, git commits, or deployments to subagents — perform all mutations yourself after reviewing their findings.',
+    childGuidance:
+      'Delegation level 1 (read-only research): you are strictly restricted to read-only exploration, external research, and searching documentation or websites. File editing, git writes, and plan step updates are disabled. Only use read/search tools (and strictly read-only lookup commands when needed to fetch public docs/web pages or inspect history); never modify files, run builds/tests, or mutate local or remote state.',
+  },
+  2: {
+    label: 'Level 2 — Verify & Ops (Read-only + Terminal)',
+    parentGuidance: () =>
+      'Fork subagents for read-only research/exploration PLUS terminal-driven operations: running tests, builds, validation checks, code reviews, and deploying or configuring remote servers. Keep local source code editing and git commits in the parent agent.',
+    childGuidance:
+      'Delegation level 2 (research, verification & ops): you may perform read-only codebase/external research and run terminal commands to execute tests, validate changes, conduct code reviews, and deploy or configure remote servers. Local file editing and git write tools are disabled — do not edit workspace source files directly; report actionable findings and recommendations back to your parent.',
+  },
+  3: {
+    label: 'Level 3 — Plan-Guided Edits',
+    parentGuidance: () =>
+      'Fork subagents for more advanced workflows including code editing and taking up tasks from the shared plan. Use the shared plan (`enter_planning_mode` / `draft_plan`) more often to break down work and communicate concrete tasks, boundaries, and progress with child subagents.',
+    childGuidance:
+      'Delegation level 3 (plan-guided code editing): you may explore, edit/write files, run commands/tests, and take up assigned tasks from the shared plan. Mark completed steps via `set_plan_step` and log key progress notes via `append_plan_note`, including your signature in your report back to your parent.',
+  },
+  4: {
+    label: 'Level 4 — Autonomous Tasks',
+    parentGuidance: () =>
+      'Eagerly fork more autonomous subagents for broader or more ambiguous tasks — either from the shared plan or delegated directly by you. Give subagents freedom to explore the problem, offer suggestions, clearly communicate their edit plans, and execute those edit plans including testing.',
+    childGuidance:
+      'Delegation level 4 (autonomous execution): you have freedom to explore ambiguous tasks (from the shared plan or directly from your parent), evaluate trade-offs, suggest improvements, communicate your edit plan clearly, implement the changes, and run tests to verify them before reporting back.',
+  },
+  5: {
+    label: 'Level 5 — Full Autonomy',
+    parentGuidance: (quotaUsed, maxSubagents) =>
+      `Actively prefer delegating work to subagents — even for tasks you could comfortably handle on your own — unless the subagent quota (${quotaUsed}/${maxSubagents}) has been reached (when near or at the limit, resurrect and reuse existing direct children via \`message_subagent\`). Delegate ambiguous, end-to-end work freely (research, design, code edits, testing, and deploying/testing on remote servers) and parallelize independent subtasks with \`wait: false\`. Keep ownership of the shared plan structure (subagents cannot modify plans directly) and coordinate any broad cross-cutting changes across subagents so they do not collide.`,
+    childGuidance:
+      'Delegation level 5 (full autonomy): take full ownership of ambiguous problems end-to-end — explore, design, edit code, run tests, and deploy or test on remote servers as needed. Two strict boundaries apply: (1) you cannot enter planning mode or modify the shared plan structure directly (only update/annotate existing plan steps when appropriate), and (2) before making broad cross-cutting changes outside your assigned area that could collide with other subagents, consult your parent agent first.',
+  },
+};
 
 export function buildParentSubagentGuidance(
   config: SubagentConfig,
@@ -14,6 +68,9 @@ export function buildParentSubagentGuidance(
   totalSubagentsUsed = existingChildren.length,
 ): string {
   if (depth >= config.maxDepth) return '';
+
+  const delegationLevel = normalizeDelegationLevel(config.delegationLevel);
+  const policy = DELEGATION_POLICIES[delegationLevel];
 
   const enabledSpecs = config.allowedModels
     .map(inferModelSpec)
@@ -36,6 +93,7 @@ export function buildParentSubagentGuidance(
   return `
 ## Subagents
 You can delegate focused work to child subagents using \`fork_subagent\`, inspect existing direct children with \`list_subagents\`, resurrect or follow up with direct children via \`message_subagent\`, and wait for parallel children via \`wait_subagent\`.
+- **Delegation policy (${policy.label}):** ${policy.parentGuidance(totalSubagentsUsed, config.maxSubagents)}
 - ${approvalClause}
 - Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
@@ -52,6 +110,7 @@ export function buildSubagentSystemPrompt(params: {
   depth: number;
   maxDepth: number;
   maxSubagents: number;
+  delegationLevel?: SubagentDelegationLevel;
   runtime: SubagentRuntimeKind;
   workspacePath: string;
   forkContext: SubagentForkContext;
@@ -65,6 +124,7 @@ export function buildSubagentSystemPrompt(params: {
     depth,
     maxDepth,
     maxSubagents,
+    delegationLevel = DEFAULT_SUBAGENT_DELEGATION_LEVEL,
     runtime,
     workspacePath,
     forkContext,
@@ -72,6 +132,8 @@ export function buildSubagentSystemPrompt(params: {
     existingChildren = [],
     totalSubagentsUsed = existingChildren.length,
   } = params;
+  const normalizedLevel = normalizeDelegationLevel(delegationLevel);
+  const policy = DELEGATION_POLICIES[normalizedLevel];
   const canForkMore = runtime === 'local' && depth < maxDepth;
 
   const filesSection = forkContext.relevantFiles?.length
@@ -84,6 +146,7 @@ export function buildSubagentSystemPrompt(params: {
 
   const forkSection = canForkMore
     ? buildParentSubagentGuidance({
+      delegationLevel: normalizedLevel,
       maxDepth,
       maxSubagents,
       allowedModels,
@@ -107,10 +170,11 @@ ${filesSection}
 ${contextSection}
 
 Strict operating rules:
+- ${policy.childGuidance}
 - You communicate ONLY with your parent agent. Your final message will be returned directly to your parent.
 - You CANNOT enter or modify planning mode and CANNOT open files in the user's editor (\`open_file\`, \`invoke_summary\`, \`switch_project\`, \`git_commit_compose\`, \`enter_planning_mode\`, \`exit_planning_mode\`, \`draft_plan\` are disabled).
-- You CAN update existing plan task progress using \`set_plan_step\` and \`append_plan_note\` when appropriate. Whenever you update a task, clearly note your signature ("${summary}" / ${id}) and which step you updated in your response back to your parent so the parent can track progress.
-- Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files. Never use placeholder comments like "// rest of file unchanged".
+- You CAN update existing plan task progress using \`set_plan_step\` and \`append_plan_note\` when those tools are enabled and appropriate. Whenever you update a task, clearly note your signature ("${summary}" / ${id}) and which step you updated in your response back to your parent so the parent can track progress.
+- Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files (when editing is permitted). Never use placeholder comments like "// rest of file unchanged".
 - Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}`;
 }
 

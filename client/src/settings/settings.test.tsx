@@ -38,6 +38,7 @@ describe('settings schema', () => {
     const defaults = getDefaultSettings();
     for (const key of SETTING_KEYS) expect(defaults[key]).toEqual(SETTINGS[key].default);
     expect(defaults['editor.vimMode']).toBe(false);
+    expect(defaults['assistant.subagentDelegationLevel']).toBe(3);
     expect(defaults['assistant.subagentMaxDepth']).toBe(2);
     expect(defaults['assistant.subagentMaxCount']).toBe(10);
     expect(Array.isArray(defaults['assistant.subagentModels'])).toBe(true);
@@ -56,6 +57,26 @@ describe('settings schema', () => {
     expect(isValidSettingValue(multi, [])).toBe(true);
     expect(isValidSettingValue(multi, ['a', 'b'])).toBe(true);
     expect(isValidSettingValue(multi, ['a', 'unknown'])).toBe(false);
+    const slider = {
+      type: 'slider' as const,
+      section: 'assistant' as const,
+      label: 'level',
+      default: 2,
+      min: 0,
+      max: 2,
+      step: 1,
+      stops: [
+        { value: 0, label: 'Zero', description: 'None' },
+        { value: 1, label: 'One', description: 'Low' },
+        { value: 2, label: 'Two', description: 'High' },
+      ],
+    };
+    expect(isValidSettingValue(slider, 0)).toBe(true);
+    expect(isValidSettingValue(slider, 2)).toBe(true);
+    expect(isValidSettingValue(slider, 1.5)).toBe(false);
+    expect(isValidSettingValue(slider, 3)).toBe(false);
+    expect(isValidSettingValue(slider, -1)).toBe(false);
+    expect(isValidSettingValue(slider, '1')).toBe(false);
   });
 });
 

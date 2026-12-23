@@ -113,6 +113,7 @@ export function useCodingAssistant(
   // Session-only: never create a project-wide rule for Approve All.
   const approvedChats = useRef(new Set<string>());
   const [autoApproveCommands] = useSetting('assistant.autoApproveCommands');
+  const [subagentDelegationLevel] = useSetting('assistant.subagentDelegationLevel');
   const [subagentMaxDepth] = useSetting('assistant.subagentMaxDepth');
   const [subagentMaxCount] = useSetting('assistant.subagentMaxCount');
   const [subagentModels] = useSetting('assistant.subagentModels');
@@ -121,8 +122,18 @@ export function useCodingAssistant(
   useLayoutEffect(() => {
     globalApproval.current = autoApproveCommands;
   }, [autoApproveCommands]);
-  const subagentConfigRef = useRef({ maxDepth: subagentMaxDepth, maxSubagents: subagentMaxCount, allowedModels: subagentModels });
-  subagentConfigRef.current = { maxDepth: subagentMaxDepth, maxSubagents: subagentMaxCount, allowedModels: subagentModels };
+  const subagentConfigRef = useRef({
+    delegationLevel: subagentDelegationLevel,
+    maxDepth: subagentMaxDepth,
+    maxSubagents: subagentMaxCount,
+    allowedModels: subagentModels,
+  });
+  subagentConfigRef.current = {
+    delegationLevel: subagentDelegationLevel,
+    maxDepth: subagentMaxDepth,
+    maxSubagents: subagentMaxCount,
+    allowedModels: subagentModels,
+  };
   const sessionGenerationRef = useRef(0);
   const previousWorkspacePathRef = useRef(workspacePath);
 
