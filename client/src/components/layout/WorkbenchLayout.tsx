@@ -238,6 +238,7 @@ export function WorkbenchLayout() {
   const bottomTrayRef = useRef<BottomTrayHandle>(null);
 
   const runCommandInTerminal = useCallback((cmd: string) => {
+    setShowBottomTray(true);
     bottomTrayRef.current?.runCommand(cmd);
   }, []);
 
