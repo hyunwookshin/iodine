@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { rankIograms, recentCommitFiles, resolveIogramContext } from '../src/services/iogramMatch';
+import { rankIograms, recentCommitFiles, resolveGitContext, resolveIogramContext } from '../src/services/iogramMatch';
 import {
   deleteIogram,
   graphFiles,
@@ -152,3 +152,89 @@ describe('resolveIogramContext', () => {
     expect((await resolveIogramContext(root, {})).tier).toBe('commits');
   });
 });
+
+describe('resolveGitContext', () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'ignore' });
+  const commit = (cwd: string, message: string) => {
+    git(cwd, 'add', '-A');
+    git(cwd, '-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-q', '-m', message);
+  };
+  const sorted = (context: Awaited<ReturnType<typeof resolveGitContext>>) =>
+    context && { source: context.source, files: [...context.files].sort() };
+
+  it('combines staged, unstaged and new files once each, skipping ignored and deleted files', async () => {
+    git(root, 'init', '-q');
+    write('.gitignore');
+    fs.writeFileSync(path.join(root, '.gitignore'), 'ignored/\n');
+    write('src/staged.ts');
+    write('src/both.ts');
+    write('src/unstaged.ts');
+    write('src/deleted.ts');
+    write('src/untouched.ts');
+    commit(root, 'init');
+
+    fs.appendFileSync(path.join(root, 'src/staged.ts'), 'staged\n');
+    fs.appendFileSync(path.join(root, 'src/both.ts'), 'staged\n');
+    git(root, 'add', 'src/staged.ts', 'src/both.ts');
+    fs.appendFileSync(path.join(root, 'src/both.ts'), 'unstaged\n');
+    fs.appendFileSync(path.join(root, 'src/unstaged.ts'), 'unstaged\n');
+    write('src/new/created.ts');
+    write('ignored/build.ts');
+    fs.rmSync(path.join(root, 'src/deleted.ts'));
+
+    expect(sorted(await resolveGitContext(root))).toEqual({
+      source: 'changes',
+      files: ['src/both.ts', 'src/new/created.ts', 'src/staged.ts', 'src/unstaged.ts'],
+    });
+  });
+
+  it('uses only the last commit when the working tree is clean', async () => {
+    git(root, 'init', '-q');
+    write('a.ts');
+    commit(root, 'first');
+    write('b.ts');
+    write('c/d.ts');
+    commit(root, 'second');
+    fs.rmSync(path.join(root, 'c/d.ts'));
+    commit(root, 'third: delete d');
+    write('e.ts');
+    fs.appendFileSync(path.join(root, 'b.ts'), 'more\n');
+    commit(root, 'fourth');
+
+    expect(sorted(await resolveGitContext(root))).toEqual({ source: 'lastCommit', files: ['b.ts', 'e.ts'] });
+  });
+
+  it('gives nothing when the only change is a deletion, without falling back to the last commit', async () => {
+    git(root, 'init', '-q');
+    write('keep.ts');
+    write('gone.ts');
+    commit(root, 'init');
+    fs.rmSync(path.join(root, 'gone.ts'));
+    expect(await resolveGitContext(root)).toBeNull();
+  });
+
+  it('gives nothing outside a repository, or with no history and nothing new', async () => {
+    expect(await resolveGitContext(root)).toBeNull();
+    git(root, 'init', '-q');
+    expect(await resolveGitContext(root)).toBeNull();
+
+    // Before the first commit, new files are uncommitted changes.
+    write('a.ts');
+    expect(await resolveGitContext(root)).toEqual({ source: 'changes', files: ['a.ts'] });
+  });
+
+  it('returns workspace-relative paths when the workspace is a subfolder of the repository', async () => {
+    git(root, 'init', '-q');
+    write('outside.ts');
+    write('ws/inside.ts');
+    commit(root, 'init');
+    const workspace = path.join(root, 'ws');
+    expect(await resolveGitContext(workspace)).toEqual({ source: 'lastCommit', files: ['inside.ts'] });
+
+    fs.appendFileSync(path.join(root, 'outside.ts'), 'x\n');
+    fs.appendFileSync(path.join(root, 'ws/inside.ts'), 'x\n');
+    write('ws/sub/new.ts');
+    expect(sorted(await resolveGitContext(workspace))).toEqual({ source: 'changes', files: ['inside.ts', 'sub/new.ts'] });
+  });
+});
+

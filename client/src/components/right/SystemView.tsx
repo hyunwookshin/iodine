@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef, type MouseEvent as RMouseEvent } from 'react';
 import Editor from '@monaco-editor/react';
-import type { SystemGraph, GraphNode, GraphEdge, GraphFileRef, IogramContextInput, IogramContextTier, IogramSummary } from '../../api/files';
+import type { SystemGraph, GraphNode, GraphEdge, GraphFileRef, IogramContextInput, IogramContextTier, IogramGitSource, IogramSummary } from '../../api/files';
 import type { Provider } from '../../providers';
 import { SystemGraphCanvas, type SystemGraphCanvasHandle } from './SystemGraphCanvas';
 import { IogramMenu } from './IogramMenu';
@@ -282,6 +282,8 @@ interface SystemViewProps {
   selected: IogramSummary | null;
   suggestion: { id: string; covers: boolean } | null;
   contextTier: IogramContextTier;
+  /** Enables the menu's Git button: generate from uncommitted changes, or the last commit when clean. */
+  gitSource?: IogramGitSource | null;
   /** The files to seed a new iogram with. */
   getContextInput: () => Promise<IogramContextInput>;
   /** Saves a generated graph as a new iogram and shows it. */
@@ -300,7 +302,7 @@ const fileBasename = (p: string) => p.split('/').pop() ?? p;
 export const SystemView = forwardRef<SystemViewHandle, SystemViewProps>(
 function SystemView({
   workspacePath, provider, model, graph: savedGraph, graphLoaded: loaded, saving, saveError, onGraphChange, onSave, onNavigateToLine,
-  graphKey, iograms, selected: selectedIogram, suggestion, contextTier, getContextInput, onCreate, onSelect, onShowMenu, onDelete, onBusyChange,
+  graphKey, iograms, selected: selectedIogram, suggestion, contextTier, gitSource = null, getContextInput, onCreate, onSelect, onShowMenu, onDelete, onBusyChange,
 }, ref) {
 
   const [localGraph, setLocalGraph] = useState<SystemGraph>({ nodes: [], edges: [] });
@@ -383,7 +385,8 @@ function SystemView({
   }, [localGraph, view, jsonText, onGraphChange, onSave]);
 
   // ── Generate graph by exploring the workspace ─────────────────────────────
-  const handleGenerate = useCallback(async (): Promise<SystemGraph | null> => {
+  /** Generates a new iogram from the open files, or from Git when `fromGit` is given. */
+  const handleGenerate = useCallback(async (fromGit?: IogramGitSource): Promise<SystemGraph | null> => {
     if (generating || !workspacePath) return null;
     setGenerating(true);
     setGenActivity('Starting…');
@@ -396,7 +399,7 @@ function SystemView({
       const resp = await fetch(`${API_BASE}/api/system-graph/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, provider: provider.id, ...(await getContextInput()) }),
+        body: JSON.stringify({ model, provider: provider.id, ...(fromGit ? { gitSource: fromGit } : await getContextInput()) }),
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({})) as { error?: string };
@@ -695,7 +698,7 @@ function SystemView({
             opacity: generateDisabled ? 0.45 : 1,
             cursor: generateDisabled ? 'default' : 'pointer',
           }}
-          onClick={handleGenerate}
+          onClick={() => { void handleGenerate(); }}
           disabled={generateDisabled}
           title={workspacePath ? 'Generate a new iogram from the files you have open' : 'Open a workspace first'}
         >
@@ -762,7 +765,8 @@ function SystemView({
         </div>
       ) : !selectedIogram ? (
         <IogramMenu iograms={iograms} suggestion={suggestion} contextTier={contextTier} generating={generating}
-          onSelect={onSelect} onDelete={onDelete} onGenerate={() => { void handleGenerate(); }} />
+          onSelect={onSelect} onDelete={onDelete} onGenerate={() => { void handleGenerate(); }}
+          gitSource={gitSource} onGenerateFromGit={source => { void handleGenerate(source); }} />
       ) : view === 'json' ? (
         /* ── JSON editor ──────────────────────────────────────────────────── */
         <div style={{ flex: 1, overflow: 'hidden' }}>

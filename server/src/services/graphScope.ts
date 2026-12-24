@@ -92,10 +92,10 @@ function isRegularWorkspaceFile(root: string, realRoot: string, rel: string): bo
  * or are refused when there is no valid seed. Gitignored, binary and clutter files neither count
  * toward the limit nor appear in the list.
  */
-export async function selectGraphScope(workspace: string, seedFiles: readonly unknown[]): Promise<GraphScope> {
+export async function selectGraphScope(workspace: string, seedFiles: readonly unknown[], forceFocus = false): Promise<GraphScope> {
   const root = resolve(workspace);
   const filter = await buildFilter(root);
-  if (!exceedsLimit(root, filter)) return { kind: 'full' };
+  if (!forceFocus && !exceedsLimit(root, filter)) return { kind: 'full' };
 
   let realRoot: string;
   try { realRoot = realpathSync(root); } catch { return { kind: 'needs-file' }; }

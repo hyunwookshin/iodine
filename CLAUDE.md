@@ -606,6 +606,7 @@ A workspace can have several iograms, and the System View shows the one that ref
 | `server/src/routes/aiSummary.ts` | File summaries use the iogram that best covers the file as architecture context. |
 | `client/src/hooks/useIograms.ts` | Sends the open tabs (or agent-touched files when none are open), shows the suggestion only when open tabs are covered, otherwise the menu. A pick from the menu sticks until the open files change; unsaved edits or a running generation pause switching. |
 | `client/src/components/right/IogramMenu.tsx`, `SystemView.tsx` | The menu lists iograms with timestamps, the suggestion first, and delete. Generate always adds a new iogram. |
+| `iogramMatch.ts` `resolveGitContext`, `GET /api/iograms/git/context` | The menu's tonal Git button, available even with no file open: **Generate for changes** seeds from staged, unstaged and non-ignored new files (each once), or **Generate for last commit** from HEAD's files when the tree is clean. Deleted files are skipped; it is hidden outside a repository, without history, or when only deletions remain. Generation re-resolves Git and answers 409 if the source changed, and always builds a focused graph from those files. |
 
 #### System View — Auto-open on AI Summary
 

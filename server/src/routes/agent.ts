@@ -31,7 +31,7 @@ import {
 import { isValidId } from '../services/conversationStore';
 
 import { GRAPH_FILE_LIMIT, focusedGraphTools, selectGraphScope } from '../services/graphScope';
-import { parseContextInput, resolveIogramContext } from '../services/iogramMatch';
+import { parseContextInput, resolveGitContext, resolveIogramContext } from '../services/iogramMatch';
 
 const router = Router();
 
@@ -281,10 +281,28 @@ router.post('/system-graph/generate', async (req, res) => {
   const workspace = rootPath;
   if (!workspace) return res.status(400).json({ error: 'No workspace is open' });
 
-  // Seed the graph with what the user is looking at: open tabs, else agent-touched files, else recent commits.
-  const context = await resolveIogramContext(workspace, parseContextInput(req.body));
-  const seeds = context.files.map(file => file.path);
-  const scope = await selectGraphScope(workspace, seeds);
+  // Seed the graph with what the user is looking at (open tabs, else agent-touched files, else
+  // recent commits), or, from the menu's Git button, with uncommitted changes or the last commit.
+  const rawGitSource = (req.body as { gitSource?: unknown } | undefined)?.gitSource;
+  if (rawGitSource !== undefined && rawGitSource !== 'changes' && rawGitSource !== 'lastCommit') {
+    return res.status(400).json({ error: 'gitSource must be "changes" or "lastCommit"' });
+  }
+  const gitSource = rawGitSource;
+  let seeds: string[];
+  let tier: string | null;
+  if (gitSource) {
+    const context = await resolveGitContext(workspace);
+    if (!context || context.source !== gitSource) {
+      return res.status(409).json({ error: 'Git changes have shifted. Check the iogram menu and try again.' });
+    }
+    seeds = context.files;
+    tier = gitSource;
+  } else {
+    const context = await resolveIogramContext(workspace, parseContextInput(req.body));
+    seeds = context.files.map(file => file.path);
+    tier = context.tier;
+  }
+  const scope = await selectGraphScope(workspace, seeds, Boolean(gitSource));
   if (scope.kind === 'needs-file') {
     return res.status(400).json({ error: `This workspace has more than ${GRAPH_FILE_LIMIT} files. Open a workspace file and Generate again to build a focused iogram.` });
   }
@@ -308,7 +326,7 @@ router.post('/system-graph/generate', async (req, res) => {
   const initMessage = focus ? 'Generate the focused architecture diagram in JSON.' : architectureGraphInitMessage;
   const options = scope.kind === 'focused' ? focusedGraphTools(scope) : undefined;
   res.write(`event: graph_scope\ndata: ${JSON.stringify({
-    tier: context.tier,
+    tier,
     seedCount: seeds.length,
     ...(focus ? { anchor: focus.anchor, fileCount: focus.files.length } : {}),
   })}\n\n`);

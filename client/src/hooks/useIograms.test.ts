@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   createIogram: vi.fn(),
   updateIogram: vi.fn(),
   deleteIogram: vi.fn(),
+  fetchIogramGitSource: vi.fn(),
   fetchConversations: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock('../api/files', () => ({
   createIogram: api.createIogram,
   updateIogram: api.updateIogram,
   deleteIogram: api.deleteIogram,
+  fetchIogramGitSource: api.fetchIogramGitSource,
 }));
 vi.mock('../api/conversations', () => ({ fetchConversations: api.fetchConversations }));
 vi.mock('../utils/contextFiles', () => ({
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   api.fetchIogram.mockImplementation(async (id: string) => ({ ...summary(id), graph: graphFor(id) }));
   api.fetchConversations.mockResolvedValue([]);
+  api.fetchIogramGitSource.mockResolvedValue({ source: null, fileCount: 0 });
 });
 
 afterEach(() => {
@@ -72,6 +75,22 @@ describe('useIograms', () => {
     // Only open tabs auto-select; otherwise the suggestion is shown in the menu.
     expect(result.current.selectedId).toBeNull();
     expect(result.current.suggestion).toEqual({ id: 'a', covers: true });
+  });
+
+  it('reports the Git source for the menu, rechecking when the menu opens', async () => {
+    serverAnswers({ match: 'b' });
+    api.fetchIogramGitSource.mockResolvedValue({ source: 'changes', fileCount: 3 });
+    const { result } = renderHook(() => useIograms('/ws', open('/ws/b.ts')));
+    await waitFor(() => expect(result.current.gitSource).toBe('changes'));
+
+    api.fetchIogramGitSource.mockResolvedValue({ source: 'lastCommit', fileCount: 2 });
+    act(() => { result.current.showMenu(); });
+    await waitFor(() => expect(result.current.gitSource).toBe('lastCommit'));
+    expect(result.current.selectedId).toBeNull();
+
+    api.fetchIogramGitSource.mockRejectedValue(new Error('offline'));
+    act(() => { result.current.showMenu(); });
+    await waitFor(() => expect(result.current.gitSource).toBeNull());
   });
 
   it('keeps a manual pick until the open files change', async () => {

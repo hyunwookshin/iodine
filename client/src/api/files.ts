@@ -362,6 +362,13 @@ export interface IogramContextInput {
 /** Which files the server matched on: open tabs, agent-touched files, or recent commits. */
 export type IogramContextTier = 'open' | 'agent' | 'commits' | null;
 
+/** What the menu's Git button generates from: uncommitted changes, or the last commit when clean. */
+export type IogramGitSource = 'changes' | 'lastCommit';
+
+export function fetchIogramGitSource() {
+  return request<{ source: IogramGitSource | null; fileCount: number }>('/api/iograms/git/context');
+}
+
 export interface IogramSelection {
   iograms: IogramSummary[];
   context: { tier: IogramContextTier; fileCount: number };

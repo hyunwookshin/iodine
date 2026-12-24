@@ -122,6 +122,51 @@ describe('Iogram menu', () => {
     expect(screen.queryByText('Suggested')).toBeNull();
   });
 
+  it('offers the Git button even with no file open, and generates from it', async () => {
+    const sse = `event: text_delta\ndata: ${JSON.stringify({ text: JSON.stringify({ nodes: [{ id: 'x', name: 'X' }], edges: [] }) })}\n\nevent: done\ndata: {}\n\n`;
+    const fetchMock = vi.fn(async () => new Response(sse, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const getContextInput = vi.fn(async () => ({ openFiles: [] }));
+    const onCreate = vi.fn(async () => undefined);
+    const { rerender } = render(<SystemView {...systemViewProps()} selected={null} iograms={iograms} contextTier="commits"
+      suggestion={null} gitSource="lastCommit" getContextInput={getContextInput} onCreate={onCreate} />);
+
+    expect(screen.queryByRole('button', { name: 'Generate for open files' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Generate for last commit' }));
+    await waitFor(() => expect(onCreate).toHaveBeenCalled());
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body).toEqual({ model: 'test', provider: PROVIDERS[0].id, gitSource: 'lastCommit' });
+    expect(getContextInput).not.toHaveBeenCalled();
+
+    rerender(<SystemView {...systemViewProps()} selected={null} iograms={iograms} contextTier="commits" suggestion={null} gitSource={null} />);
+    expect(screen.queryByRole('button', { name: /Generate for (changes|last commit)/ })).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps the open-files action next to the Git one, and disables both while analyzing', async () => {
+    let finish!: (response: Response) => void;
+    const fetchMock = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const context = { openFiles: [{ path: '/project/src/a.ts', active: true }] };
+    render(<SystemView {...systemViewProps()} selected={null} iograms={iograms} contextTier="open"
+      suggestion={{ id: 'older', covers: false }} gitSource="changes" getContextInput={async () => context} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate for open files' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.openFiles).toEqual(context.openFiles);
+    expect(body.gitSource).toBeUndefined();
+
+    // The toolbar's Generate and the menu's open-files action both show the analyzing state.
+    const analyzing = screen.getAllByRole('button', { name: '… Analyzing' }) as HTMLButtonElement[];
+    expect(analyzing).toHaveLength(2);
+    expect(analyzing.every(button => button.disabled)).toBe(true);
+    expect((screen.getByRole('button', { name: 'Generate for changes' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { finish(new Response('event: done\ndata: {}\n\n', { status: 200 })); });
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Generate for changes' }) as HTMLButtonElement).disabled).toBe(false));
+    vi.unstubAllGlobals();
+  });
+
   it('shows the selected iogram with a way back to the menu', () => {
     const onShowMenu = vi.fn();
     render(<SystemView {...systemViewProps()} graph={graph} iograms={iograms} selected={iograms[1]} onShowMenu={onShowMenu} />);

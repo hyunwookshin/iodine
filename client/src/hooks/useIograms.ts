@@ -3,9 +3,11 @@ import {
   createIogram,
   deleteIogram,
   fetchIogram,
+  fetchIogramGitSource,
   selectIograms,
   updateIogram,
   type IogramContextInput,
+  type IogramGitSource,
   type IogramSelection,
   type IogramSummary,
   type SystemGraph,
@@ -38,6 +40,8 @@ export function useIograms(
   const [iograms, setIograms] = useState<IogramSummary[]>([]);
   const [selection, setSelection] = useState<Pick<IogramSelection, 'context' | 'suggestion'>>({ context: { tier: null, fileCount: 0 }, suggestion: null });
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** Null hides the menu's Git button (not a repository, no history, or nothing usable). */
+  const [gitSource, setGitSource] = useState<IogramGitSource | null>(null);
   const [graph, setGraph] = useState<SystemGraph>(EMPTY);
   /** Changes whenever a different graph is loaded, so the editor re-initializes. */
   const [graphKey, setGraphKey] = useState(0);
@@ -92,12 +96,16 @@ export function useIograms(
   const refresh = useCallback(async () => {
     const id = ++requestRef.current;
     if (!workspacePath) {
+      setGitSource(null);
       setIograms([]);
       setSelection({ context: { tier: null, fileCount: 0 }, suggestion: null });
       await show(null);
       setLoaded(true);
       return;
     }
+    void fetchIogramGitSource()
+      .then(git => { if (id === requestRef.current) setGitSource(git.source); })
+      .catch(() => { if (id === requestRef.current) setGitSource(null); });
     try {
       const result = await selectIograms(await contextInput());
       if (id !== requestRef.current) return;
@@ -131,11 +139,12 @@ export function useIograms(
     await show(id);
   }, [contextKey, show]);
 
-  /** Opens the menu; it stays until the open files change. */
+  /** Opens the menu; it stays until the open files change. Rechecks Git, which changes as files are saved. */
   const showMenu = useCallback(() => {
     manualContextRef.current = contextKey;
     void show(null);
-  }, [contextKey, show]);
+    void refresh();
+  }, [contextKey, show, refresh]);
 
   const withSaving = useCallback(async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
     setSaving(true);
@@ -185,6 +194,7 @@ export function useIograms(
     selected: iograms.find(i => i.id === selectedId) ?? null,
     contextTier: selection.context.tier,
     suggestion: selection.suggestion,
+    gitSource,
     graph,
     setGraph,
     graphKey,

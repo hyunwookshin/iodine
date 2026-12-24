@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import { toWorkspaceRelative, type IogramSummary } from './iogramStore';
@@ -95,6 +96,36 @@ function existingFiles(root: string, files: Iterable<string>): string[] {
     if (seen.size >= MAX_CONTEXT_FILES) break;
   }
   return [...seen];
+}
+
+const runGit = promisify(execFile);
+
+/**
+ * Seeds for the menu's Git button, separate from the context tiers: uncommitted changes (staged,
+ * unstaged and non-ignored new files, each once), or the last commit's files when the working tree
+ * is clean. Deleted files are skipped. Null outside a repository or without history. A tree whose
+ * only changes are deletions is still dirty, so it gives null rather than falling back to HEAD.
+ */
+export async function resolveGitContext(root: string) {
+  const git = async (...args: string[]) => (await runGit('git', args, {
+    cwd: root, timeout: 10_000, maxBuffer: 4 * 1024 * 1024,
+  })).stdout;
+  try {
+    const status = await git('status', '--porcelain=v1', '-z', '--no-renames', '-uall', '--', '.');
+    let paths: string[];
+    if (status) {
+      // Porcelain paths are repo-relative even when the workspace is a subdirectory.
+      const prefix = (await git('rev-parse', '--show-prefix')).replace(/\n$/, '');
+      paths = status.split('\0').filter(Boolean).map(entry => entry.slice(3 + prefix.length));
+    } else {
+      const head = await git('show', '--first-parent', '--relative', '--name-only', '--format=', '-z', 'HEAD', '--', '.');
+      paths = head.split('\0').filter(Boolean);
+    }
+    const files = existingFiles(root, paths);
+    return files.length ? { source: status ? 'changes' as const : 'lastCommit' as const, files } : null;
+  } catch {
+    return null; // Not a repository, no HEAD, or Git unavailable.
+  }
 }
 
 /** Files changed in the last `count` commits, newest first, that still exist. */

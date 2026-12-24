@@ -1,4 +1,4 @@
-import type { IogramContextTier, IogramSummary } from '../../api/files';
+import type { IogramContextTier, IogramGitSource, IogramSummary } from '../../api/files';
 
 /**
  * The list of saved iograms, shown when no file is open or no iogram covers the open files.
@@ -19,6 +19,8 @@ export function IogramMenu({
   onSelect,
   onDelete,
   onGenerate,
+  gitSource = null,
+  onGenerateFromGit,
 }: {
   iograms: readonly IogramSummary[];
   suggestion: { id: string; covers: boolean } | null;
@@ -27,6 +29,9 @@ export function IogramMenu({
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onGenerate: () => void;
+  /** Shows a Git button when set: generate from uncommitted changes, or the last commit when clean. */
+  gitSource?: IogramGitSource | null;
+  onGenerateFromGit?: (source: IogramGitSource) => void;
 }) {
   const suggestedId = suggestion?.covers ? suggestion.id : null;
   const ordered = suggestedId
@@ -72,6 +77,30 @@ export function IogramMenu({
             }}
           >
             {generating ? '… Analyzing' : contextTier === 'open' ? 'Generate for open files' : 'Generate'}
+          </button>
+        )}
+        {gitSource && onGenerateFromGit && (
+          <button
+            type="button"
+            onClick={() => onGenerateFromGit(gitSource)}
+            disabled={generating}
+            title={gitSource === 'changes'
+              ? 'Generate a new iogram from staged, unstaged and new files'
+              : 'Generate a new iogram from the files in the last commit'}
+            style={{
+              border: 'none',
+              background: generating ? 'var(--tone-neutral-bg)' : 'var(--tone-accent-bg)',
+              borderRadius: 'var(--radius-pill)',
+              color: generating ? 'var(--tone-neutral-fg)' : 'var(--tone-accent-fg)',
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '4px 12px',
+              cursor: generating ? 'default' : 'pointer',
+              opacity: generating ? 0.55 : 1,
+              flexShrink: 0,
+            }}
+          >
+            {gitSource === 'changes' ? 'Generate for changes' : 'Generate for last commit'}
           </button>
         )}
       </div>

@@ -280,6 +280,7 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
           graph={graph} graphKey={iograms.graphKey} graphLoaded={iograms.loaded} saving={iograms.saving} saveError={iograms.saveError}
           onGraphChange={handleGraphChange} onSave={iograms.save} onNavigateToLine={onNavigateToLine}
           iograms={iograms.iograms} selected={iograms.selected} suggestion={iograms.suggestion} contextTier={iograms.contextTier}
+          gitSource={iograms.gitSource}
           getContextInput={iograms.contextInput} onCreate={iograms.create} onSelect={iograms.select}
           onShowMenu={iograms.showMenu} onDelete={iograms.remove} onBusyChange={setSystemViewBusy} />
       </div>

@@ -8,7 +8,7 @@ import { promisify } from 'util';
 import { buildTree, readFileContent, writeFileContent, readExternalFile, writeExternalFile, resolveWorkspacePath, validatePath } from '../services/fileSystem';
 import { rootPath, setRootPath, clearRootPath } from '../state';
 import { deleteIogram, isStoredGraph, listIograms, readIogram, saveIogram } from '../services/iogramStore';
-import { parseContextInput, rankIograms, resolveIogramContext } from '../services/iogramMatch';
+import { parseContextInput, rankIograms, resolveGitContext, resolveIogramContext } from '../services/iogramMatch';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -1042,6 +1042,16 @@ router.post('/iograms/select', async (req, res) => {
     context: { tier: context.tier, fileCount: context.files.length },
     suggestion: best ? { id: best.id, covers: best.covers } : null,
   });
+});
+
+/**
+ * Whether the menu's Git button can generate an iogram, and from what: uncommitted changes
+ * (staged, unstaged and new files), or the last commit when the working tree is clean.
+ */
+router.get('/iograms/git/context', async (_req, res) => {
+  if (!rootPath) return res.json({ source: null, fileCount: 0 });
+  const context = await resolveGitContext(rootPath);
+  return res.json({ source: context?.source ?? null, fileCount: context?.files.length ?? 0 });
 });
 
 router.get('/iograms/:id', (req, res) => {
