@@ -363,6 +363,17 @@ Subagents started with `wait: false` keep running after the parent's turn ends, 
 
 `wait_subagent` takes `timeout_seconds` for progress checks, typically after a `set_timer`. Only the root agent gets notices; a subagent that forks children must collect them before it finishes.
 
+#### End-to-End Tests
+
+`server/tests/e2e/agentFlows.test.ts` runs the real server over HTTP with a temporary workspace and home directory. The LLM is replaced by the scripted test model; everything after it is real, including subagent worker processes. Run it with `npm run test:e2e --workspace=server`; it also runs as part of `npm test`. It needs no API keys.
+
+| File | Role |
+|------|------|
+| `server/src/services/scriptedAgent.ts` | With `IODINE_TEST_MODE=1`, models starting with `scripted` replay the JSON script at `IODINE_SCRIPTED_MODEL_SCRIPT`. The first rule whose `when` regex matches the latest user message runs its steps: `waitFor` a file, stream `text`, call `tool`/`tools` through `executeAgentTool`. `${last:/re/}` and `${user:/re/}` fill inputs from the previous tool result or the user message. |
+| `server/src/services/scriptedModel.ts` | `isScriptedModel`, kept import-free so the subagent catalog (`inferModelSpec`) can use it. Chat route and subagent worker dispatch to the scripted loop. |
+
+Covered today: edit and revert, planning-mode rules, a background subagent waking the parent, two subagents racing on one file, and stopping background subagents. Set `HOME` before importing the app: `state.ts` fixes the persisted workspace path at import, and the real `~/.iodine/workspace` must not be touched. Add a scenario when changing one of these flows; the built-in Test Writer role is told to run this suite.
+
 #### Wake-up Timers
 
 The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `Timer fired (<duration>): <note>` message.

@@ -5,6 +5,7 @@ import { setRootPathMemoryOnly } from '../../state';
 import { runAgentLoop } from '../anthropicAgent';
 import { runOpenAIAgentLoop } from '../openaiAgent';
 import { runGeminiAgentLoop } from '../geminiAgent';
+import { isScriptedModel, runScriptedAgentLoop } from '../scriptedAgent';
 import { type ChatMessage, toAnthropicMessage } from '../chatAttachments';
 import type { ToolResult } from '../fileTools';
 import type { AgentLoopOptions } from '../agentTools';
@@ -19,7 +20,7 @@ export type ParentToWorkerMessage =
       depth: number;
       summary: string;
       workspacePath: string;
-      provider: 'anthropic' | 'openai' | 'google';
+      provider: 'anthropic' | 'openai' | 'google' | 'scripted';
       model: string;
       systemPrompt: string;
       allowedTools: string[];
@@ -330,7 +331,9 @@ async function handleTurn(turnId: string, message: string) {
   };
 
   try {
-    if (initialized.provider === 'openai') {
+    if (initialized.provider === 'scripted' && isScriptedModel(initialized.model)) {
+      await runScriptedAgentLoop(history, res, abortSignal, initialized.redactSecrets, loopOptions);
+    } else if (initialized.provider === 'openai') {
       await runOpenAIAgentLoop(
         history,
         initialized.model,

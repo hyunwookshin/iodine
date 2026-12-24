@@ -166,6 +166,8 @@ export const DEFAULT_SUBAGENT_ROLES: SubagentRole[] = [
       '- Cover the main behavior, edge cases and error paths. Each test should check one clear behavior and fail for a real regression.',
       '- Avoid brittle tests: no reliance on timing, test order or incidental details like exact log text unless that is the behavior.',
       '- Run the new tests. If one fails because the code under test is wrong, keep the test, mark the failure clearly in your report, and do not change the code to make it pass.',
+      '- In Iodine itself: when the change touches the agent loop, tools, subagents (forking, background runs, stopping), file conflict guards, planning mode, or edit revert, also run the end-to-end suite with `npm run test:e2e --workspace=server`. It drives the real server with the scripted test model, so it needs no API keys. When the change adds or alters one of those flows, add a scenario to `server/tests/e2e/agentFlows.test.ts`.',
+      '- Finish by running the full suites (`npm test --workspace=server` and `npm test --workspace=client`) and report any failure, including ones you did not cause.',
       '- Report the tests you added, what each covers, and the results of running them.',
     ].join('\n'),
     sophistication: 'standard',

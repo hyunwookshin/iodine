@@ -679,7 +679,7 @@ export class SubagentManager {
         depth,
         summary: session.record.summary ?? 'Subagent',
         workspacePath: this.options.workspacePath,
-        provider: (session.record.provider as 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity') ?? 'google',
+        provider: (session.record.provider as SubagentModelSpec['provider'] | undefined) ?? 'google',
         model: session.record.model ?? 'gemini-4-hydrogen',
         systemPrompt,
         allowedTools,

@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../chatAttachments';
+import { isScriptedModel } from '../scriptedModel';
 import { parseSubagentRole } from '../conversationStore';
 import type {
   SubagentForkContext,
@@ -71,7 +72,8 @@ export const RUNTIME_CAPABILITIES: Record<SubagentRuntimeKind, SubagentCapabilit
 };
 
 export interface SubagentModelSpec {
-  provider: 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity';
+  /** `scripted` is the end-to-end test model, only recognized with IODINE_TEST_MODE=1. */
+  provider: 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity' | 'scripted';
   model: string;
   label: string;
 }
@@ -117,6 +119,7 @@ export function inferModelSpec(modelId: string): SubagentModelSpec | null {
   if (known) return known;
   if (modelId === CLAUDE_CODE_MODEL_ID) return CLAUDE_CODE_MODEL_SPEC;
   if (modelId === ANTIGRAVITY_MODEL_ID) return ANTIGRAVITY_MODEL_SPEC;
+  if (isScriptedModel(modelId)) return { provider: 'scripted', model: modelId, label: 'Scripted test model' };
   if (modelId.startsWith('claude-')) return { provider: 'anthropic', model: modelId, label: modelId };
   if (modelId.startsWith('gemini-')) return { provider: 'google', model: modelId, label: modelId };
   if (modelId.startsWith('gpt-') || /^o[134]/.test(modelId)) return { provider: 'openai', model: modelId, label: modelId };
@@ -438,7 +441,7 @@ export interface SubagentSpawnParams {
   depth: number;
   summary: string;
   workspacePath: string;
-  provider: 'anthropic' | 'openai' | 'google' | 'claude-code' | 'antigravity';
+  provider: SubagentModelSpec['provider'];
   model: string;
   systemPrompt: string;
   allowedTools: string[];

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { randomUUID } from 'crypto';
 import { sep } from 'path';
 import { holdAgentLock } from '../services/agentLock';
+import { isScriptedModel, runScriptedAgentLoop } from '../services/scriptedAgent';
 import { loadApiKey, runAgentLoop } from '../services/anthropicAgent';
 import { loadOpenAIKey, runOpenAIAgentLoop } from '../services/openaiAgent';
 import { loadGeminiKey, runGeminiAgentLoop } from '../services/geminiAgent';
@@ -212,7 +213,9 @@ router.post('/agent/chat', async (req, res) => {
     };
 
     try {
-      if(selectedProvider === 'openai') {
+      if (selectedProvider === 'scripted' && isScriptedModel(selectedModel)) {
+  await runScriptedAgentLoop(messages, res, abortSignal, redact, loopOptions);
+} else if(selectedProvider === 'openai') {
   await runOpenAIAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
 } else if (selectedProvider === 'google') {
   await runGeminiAgentLoop(messages, selectedModel, res, abortSignal, activeFile ?? null, undefined, tutorMode, redact, loopOptions);
