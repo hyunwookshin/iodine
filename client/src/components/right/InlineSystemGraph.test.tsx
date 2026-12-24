@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRef, type ComponentProps } from 'react';
 import type { IogramSummary, SystemGraph } from '../../api/files';
@@ -105,8 +105,12 @@ describe('Iogram menu', () => {
     expect(menu.textContent).toContain('No file is open. Suggested from your last 5 commits.');
     const rows = menu.querySelectorAll('[data-testid^="iogram-row-"]');
     expect([...rows].map(row => row.getAttribute('data-testid'))).toEqual(['iogram-row-older', 'iogram-row-newest']);
-    expect(rows[0].textContent).toContain('Suggested');
-    expect(rows[0].textContent).toContain('1 component');
+    expect(rows[0].classList.contains('iogram-row-suggested')).toBe(true);
+    expect(rows[0].getAttribute('data-suggested')).toBe('true');
+    expect(rows[1].classList.contains('iogram-row-suggested')).toBe(false);
+    expect(rows[0].querySelector('.iogram-row-title')?.textContent).toBe('Subagents');
+    expect(rows[0].querySelector('.iogram-row-suggested-badge')?.textContent).toBe('Suggested');
+    expect(rows[0].querySelector('.iogram-row-meta')?.textContent).toContain('1 component');
 
     fireEvent.click(screen.getByText('Subagents'));
     expect(onSelect).toHaveBeenCalledWith('older');
@@ -138,8 +142,25 @@ describe('Iogram menu', () => {
     expect(body).toEqual({ model: 'test', provider: PROVIDERS[0].id, gitSource: 'lastCommit' });
     expect(getContextInput).not.toHaveBeenCalled();
 
-    rerender(<SystemView {...systemViewProps()} selected={null} iograms={iograms} contextTier="commits" suggestion={null} gitSource={null} />);
-    expect(screen.queryByRole('button', { name: /Generate for (changes|last commit)/ })).toBeNull();
+    // Hides the Git CTA cleanly when no usable files / non-git workspace (gitSource === null).
+    rerender(<SystemView {...systemViewProps()} selected={null} iograms={[]} contextTier={null} suggestion={null} gitSource={null} />);
+    const emptyMenu = screen.getByTestId('iogram-menu');
+    expect(within(emptyMenu).queryByRole('button', { name: /Generate for (changes|last commit)/ })).toBeNull();
+    expect(within(emptyMenu).queryByRole('button', { name: 'Generate' })).toBeNull();
+    expect(emptyMenu.textContent).toContain('No iograms yet. Open a file and Generate to build one.');
+    vi.unstubAllGlobals();
+  });
+
+  it('refreshes the menu when Git generation receives a 409 conflict', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: 'Git changes have shifted. Check the iogram menu and try again.' }), { status: 409 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onShowMenu = vi.fn();
+    render(<SystemView {...systemViewProps()} selected={null} iograms={iograms} contextTier="open"
+      suggestion={null} gitSource="changes" onShowMenu={onShowMenu} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate for changes' }));
+    await waitFor(() => expect(onShowMenu).toHaveBeenCalledOnce());
+    expect(screen.getByText('Git changes have shifted. Check the iogram menu and try again.')).toBeTruthy();
     vi.unstubAllGlobals();
   });
 

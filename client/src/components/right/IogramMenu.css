@@ -1,0 +1,172 @@
+.iogram-menu {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.iogram-menu-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.iogram-menu-note {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.iogram-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.iogram-menu-action {
+  border: none;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 12px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast),
+    box-shadow var(--transition-fast), opacity var(--transition-fast);
+}
+
+.iogram-menu-action:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.iogram-menu-action:disabled {
+  background: var(--tone-neutral-bg);
+  color: var(--tone-neutral-fg);
+  opacity: 0.55;
+  cursor: default;
+}
+
+.iogram-menu-action-primary {
+  background: var(--tone-primary-bg);
+  color: var(--tone-primary-fg);
+}
+
+.iogram-menu-action-primary:enabled:hover {
+  background: color-mix(in srgb, var(--tone-primary-bg) 86%, var(--tone-primary-fg));
+}
+
+.iogram-menu-action-accent {
+  background: var(--tone-accent-bg);
+  color: var(--tone-accent-fg);
+}
+
+.iogram-menu-action-accent:enabled:hover {
+  background: color-mix(in srgb, var(--tone-accent-bg) 86%, var(--tone-accent-fg));
+}
+
+.iogram-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-bg-subtle);
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 4px 6px 4px 4px;
+  transition: background-color var(--transition-fast);
+}
+
+.iogram-row:hover {
+  background: var(--color-bg-hover);
+}
+
+.iogram-row-suggested {
+  background: color-mix(in srgb, var(--tone-accent-bg) 36%, var(--color-bg-subtle));
+}
+
+.iogram-row-suggested:hover {
+  background: color-mix(in srgb, var(--tone-accent-bg) 52%, var(--color-bg-hover));
+}
+
+.iogram-row-select {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
+  padding: 3px 6px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--color-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.iogram-row-select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.iogram-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.iogram-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--color-text-primary);
+}
+
+.iogram-row-suggested-badge {
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--tone-warning-bg);
+  color: var(--tone-warning-fg);
+  border-radius: var(--radius-pill);
+  padding: 1px 7px;
+  flex-shrink: 0;
+}
+
+.iogram-row-meta {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.iogram-row-delete {
+  background: none;
+  border: none;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 6px;
+  flex-shrink: 0;
+  transition: background-color var(--transition-fast), color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.iogram-row-delete:hover,
+.iogram-row-delete:focus-visible {
+  background: var(--tone-error-bg);
+  color: var(--tone-error-fg);
+}
+
+.iogram-row-delete:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

@@ -93,6 +93,19 @@ describe('useIograms', () => {
     await waitFor(() => expect(result.current.gitSource).toBeNull());
   });
 
+  it('refreshes the Git source on demand without disturbing the current selection', async () => {
+    serverAnswers({ match: 'b' });
+    api.fetchIogramGitSource.mockResolvedValue({ source: 'changes', fileCount: 2 });
+    const { result } = renderHook(() => useIograms('/ws', open('/ws/b.ts')));
+    await waitFor(() => expect(result.current.selectedId).toBe('b'));
+    expect(result.current.gitSource).toBe('changes');
+
+    api.fetchIogramGitSource.mockResolvedValue({ source: 'lastCommit', fileCount: 1 });
+    act(() => { result.current.refreshGitSource(); });
+    await waitFor(() => expect(result.current.gitSource).toBe('lastCommit'));
+    expect(result.current.selectedId).toBe('b');
+  });
+
   it('keeps a manual pick until the open files change', async () => {
     serverAnswers({ match: 'b' });
     const { result, rerender } = renderHook(({ files }) => useIograms('/ws', files), { initialProps: { files: open('/ws/b.ts') } });

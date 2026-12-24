@@ -402,6 +402,7 @@ function SystemView({
         body: JSON.stringify({ model, provider: provider.id, ...(fromGit ? { gitSource: fromGit } : await getContextInput()) }),
       });
       if (!resp.ok) {
+        if (resp.status === 409 && fromGit) onShowMenu();
         const body = await resp.json().catch(() => ({})) as { error?: string };
         throw new Error(body.error ?? `HTTP ${resp.status}`);
       }
@@ -473,7 +474,7 @@ function SystemView({
       setGenActivity('');
     }
     return result;
-  }, [generating, workspacePath, getContextInput, model, provider, onCreate]);
+  }, [generating, workspacePath, getContextInput, model, provider, onCreate, onShowMenu]);
 
   // ── File reference navigation ──────────────────────────────────────────────
   const handleFileRefClick = useCallback((f: GraphFileRef) => {

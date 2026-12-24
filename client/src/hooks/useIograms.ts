@@ -139,6 +139,18 @@ export function useIograms(
     await show(id);
   }, [contextKey, show]);
 
+  /** Rechecks the workspace's Git source without disturbing the current selection or list. */
+  const refreshGitSource = useCallback(() => {
+    if (!workspacePath) {
+      setGitSource(null);
+      return;
+    }
+    const id = requestRef.current;
+    void fetchIogramGitSource()
+      .then(git => { if (id === requestRef.current) setGitSource(git.source); })
+      .catch(() => { if (id === requestRef.current) setGitSource(null); });
+  }, [workspacePath]);
+
   /** Opens the menu; it stays until the open files change. Rechecks Git, which changes as files are saved. */
   const showMenu = useCallback(() => {
     manualContextRef.current = contextKey;
@@ -202,6 +214,7 @@ export function useIograms(
     saving,
     saveError,
     contextInput,
+    refreshGitSource,
     select,
     showMenu,
     create,

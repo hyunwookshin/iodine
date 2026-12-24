@@ -96,8 +96,10 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
   useEffect(() => {
     if (activeTab === 'assistant') {
       codingAssistantRef.current?.focus();
+    } else if (activeTab === 'system') {
+      iograms.refreshGitSource();
     }
-  }, [activeTab]);
+  }, [activeTab, iograms.refreshGitSource]);
 
   // Lock to Coding Assistant for the duration of a live meeting.
   useEffect(() => {
