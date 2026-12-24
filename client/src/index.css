@@ -334,6 +334,10 @@ textarea:focus-visible {
 }
 
 /* Proactive help — right-panel attention pulse (loops until dismissed) */
+@keyframes subagent-spin {
+  to { transform: rotate(360deg); }
+}
+
 @keyframes proactive-pulse {
   0%   { box-shadow: inset 0 0 0 0px rgba(234, 179, 8, 0); }
   35%  { box-shadow: inset 0 0 0 3px rgba(234, 179, 8, 0.6); }

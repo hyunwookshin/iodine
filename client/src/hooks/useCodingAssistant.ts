@@ -111,6 +111,8 @@ export function useCodingAssistant(
   const conversationIdRef = useRef<string>(uid());
   const [activeConversationId, setActiveConversationId] = useState<string>(() => conversationIdRef.current);
   const [liveSubagents, setLiveSubagents] = useState<Record<string, ConversationRecord>>({});
+  /** When the last update for each subagent arrived, so the chat can tell working from stalled. */
+  const [subagentUpdatedAt, setSubagentUpdatedAt] = useState<Record<string, number>>({});
   // Session-only: never create a project-wide rule for Approve All.
   const approvedChats = useRef(new Set<string>());
   const [autoApproveCommands] = useSetting('assistant.autoApproveCommands');
@@ -194,6 +196,7 @@ export function useCodingAssistant(
     conversationIdRef.current = uid();
     setActiveConversationId(conversationIdRef.current);
     setLiveSubagents({});
+    setSubagentUpdatedAt({});
     setIsLoading(false);
     setIsWatching(false);
     setConversationPersistenceError(null);
@@ -795,6 +798,7 @@ export function useCodingAssistant(
             const subRecord = payload as unknown as ConversationRecord;
             if (subRecord && typeof subRecord.id === 'string') {
               setLiveSubagents(prev => ({ ...prev, [subRecord.id]: subRecord }));
+              setSubagentUpdatedAt(prev => ({ ...prev, [subRecord.id]: Date.now() }));
             }
           } else if (eventName === 'switch_project') {
             const index = payload.index;
@@ -1083,6 +1087,7 @@ export function useCodingAssistant(
     conversationIdRef.current = uid(); // fresh ID for the next conversation
     setActiveConversationId(conversationIdRef.current);
     setLiveSubagents({});
+    setSubagentUpdatedAt({});
     // Drop the previous conversation's label so it isn't stamped onto the new one.
     hasSummaryRef.current = false;
     hasIconRef.current = false;
@@ -1110,6 +1115,7 @@ export function useCodingAssistant(
     conversationIdRef.current = record.id;
     setActiveConversationId(record.id);
     setLiveSubagents({});
+    setSubagentUpdatedAt({});
     hasSummaryRef.current = !!record.summary;
     hasIconRef.current = !!record.icon;
     summaryRef.current = record.summary;
@@ -1142,6 +1148,7 @@ export function useCodingAssistant(
   /** Merges a subagent record that arrived outside a turn (background subagent events). */
   const applySubagentUpdate = useCallback((record: ConversationRecord) => {
     setLiveSubagents(prev => ({ ...prev, [record.id]: record }));
+    setSubagentUpdatedAt(prev => ({ ...prev, [record.id]: Date.now() }));
   }, []);
 
   const enqueueEventContext = useCallback((event: EventContext) => {
@@ -1155,6 +1162,7 @@ export function useCodingAssistant(
     activeSummary: summaryRef.current,
     activeIcon: iconRef.current,
     liveSubagents,
+    subagentUpdatedAt,
     applySubagentUpdate,
     isLoading,
     isWatching,

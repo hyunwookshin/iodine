@@ -92,7 +92,33 @@ export function resolveSubagentId(block: UIBlock & { type: 'tool' }, subagentIds
     ?? (block.name === 'fork_subagent' ? subagentIdsByToolCall?.get(block.id) ?? null : null);
 }
 
-export function ToolBlock({ block, subagentId = extractSubagentId(block), workspacePath, onNavigateToLine, onReverted, onOpenSubagent, externalSubagentProvider }: { block: UIBlock & { type: 'tool' }; subagentId?: string | null; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void; externalSubagentProvider?: ExternalSessionProvider | null }) {
+/** A subagent with no update for this long shows "…" instead of a spinner. */
+export const SUBAGENT_STALE_MS = 30_000;
+
+/** Content of a running subagent's status dot: a spinner while updates arrive, "…" once quiet for 30 s. */
+export function SubagentActivity({ lastUpdateAt }: { lastUpdateAt: number }) {
+  const [stale, setStale] = useState(() => Date.now() - lastUpdateAt >= SUBAGENT_STALE_MS);
+  useEffect(() => {
+    const left = lastUpdateAt + SUBAGENT_STALE_MS - Date.now();
+    setStale(left <= 0);
+    if (left <= 0) return;
+    const timer = setTimeout(() => setStale(true), left);
+    return () => clearTimeout(timer);
+  }, [lastUpdateAt]);
+  return stale ? (
+    <span data-testid="subagent-activity" data-state="stale" title="No update in the last 30 seconds">…</span>
+  ) : (
+    <span
+      data-testid="subagent-activity"
+      data-state="active"
+      title="Working"
+      aria-label="Working"
+      style={{ width: 8, height: 8, boxSizing: 'border-box', border: '1.5px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'subagent-spin 0.8s linear infinite' }}
+    />
+  );
+}
+
+export function ToolBlock({ block, subagentId = extractSubagentId(block), subagentActivity = null, workspacePath, onNavigateToLine, onReverted, onOpenSubagent, externalSubagentProvider }: { block: UIBlock & { type: 'tool' }; subagentId?: string | null; /** Set while the linked subagent is running: when its last update arrived. */ subagentActivity?: { lastUpdateAt: number } | null; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void; externalSubagentProvider?: ExternalSessionProvider | null }) {
   const [expanded, setExpanded] = useState(false);
   const inputStr = JSON.stringify(block.input, null, 2);
   const editInput = block.name === 'edit_file' && block.input && typeof block.input === 'object' ? block.input as Record<string, unknown> : null;
@@ -114,12 +140,14 @@ export function ToolBlock({ block, subagentId = extractSubagentId(block), worksp
   const cliBg = inferredProvider === 'antigravity' ? 'var(--color-antigravity-bg)' : 'var(--color-claude-code-bg)';
   const cliBorder = inferredProvider === 'antigravity' ? 'var(--color-antigravity-border)' : 'var(--color-claude-code-border)';
   const cliLabel = inferredProvider === 'antigravity' ? 'Antigravity' : 'Claude Code';
+  // A parallel subagent keeps running after its fork block has returned.
+  const running = block.pending || subagentActivity !== null;
   return (
     <div style={{ background: 'var(--color-bg-subtle)', border: isExternal ? `1px solid ${cliBorder}` : '1px solid var(--color-border)', borderLeft: isExternal ? `3px solid ${cliColor}` : undefined, borderRadius: 6, marginBottom: 6, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <button onClick={() => setExpanded(e => !e)} style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 12px', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--color-text-secondary)', fontSize: 11, textAlign: 'left' }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-            <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: block.pending ? 'var(--tone-warning-bg)' : block.error ? 'var(--tone-error-bg)' : isExternal ? cliBg : 'var(--tone-success-bg)', color: block.pending ? 'var(--tone-warning-fg)' : block.error ? 'var(--tone-error-fg)' : isExternal ? cliColor : 'var(--tone-success-fg)', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{block.pending ? '…' : block.error ? '✕' : '✓'}</span>
+            <span style={{ width: 16, height: 16, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', background: running ? 'var(--tone-warning-bg)' : block.error ? 'var(--tone-error-bg)' : isExternal ? cliBg : 'var(--tone-success-bg)', color: running ? 'var(--tone-warning-fg)' : block.error ? 'var(--tone-error-fg)' : isExternal ? cliColor : 'var(--tone-success-fg)', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{subagentActivity ? <SubagentActivity lastUpdateAt={subagentActivity.lastUpdateAt} /> : running ? '…' : block.error ? '✕' : '✓'}</span>
             <span style={{ fontFamily: 'monospace', fontWeight: 600, flexShrink: 0 }}>{block.name}</span>
             {isExternal && (
               <span style={{ padding: '0px 6px', borderRadius: 'var(--radius-pill)', fontSize: 9, fontWeight: 700, background: cliBg, color: cliColor, flexShrink: 0 }}>
@@ -130,7 +158,7 @@ export function ToolBlock({ block, subagentId = extractSubagentId(block), worksp
             {!subagentLabel && pathLabel && (openTarget
               ? <FilePathLink path={openTarget} style={{ ...labelStyle, fontFamily: 'inherit' }} onOpen={() => onNavigateToLine!(resolveFromRoot(openTarget, workspacePath!), lineArgument(block.input) ?? 1)}>· {pathLabel}</FilePathLink>
               : <span style={labelStyle}>· {pathLabel}</span>)}
-            {block.pending && <span style={{ fontSize: 10, fontStyle: 'italic', flexShrink: 0 }}>running…</span>}
+            {block.pending && !subagentActivity && <span style={{ fontSize: 10, fontStyle: 'italic', flexShrink: 0 }}>running…</span>}
           </span>
           <span style={{ fontSize: 10, flexShrink: 0 }}>{expanded ? '▲' : '▼'}</span>
         </button>
@@ -339,7 +367,7 @@ function SpeakingWave() {
   );
 }
 
-function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled, readOnly, onOpenSubagent, externalSubagentProviders, subagentIdsByToolCall }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; sendWebApproval: (id: string, approved: boolean) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; readOnly?: boolean; onOpenSubagent?: (subagentId: string) => void; externalSubagentProviders?: ReadonlyMap<string, ExternalSessionProvider>; subagentIdsByToolCall?: ReadonlyMap<string, string> }) {
+function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, onSuggestion, onVerbally, isSpeaking, isVerballyLoading, onReverted, workspacePath, onNavigateToLine, onAcknowledge, acknowledgeDisabled, readOnly, onOpenSubagent, externalSubagentProviders, subagentIdsByToolCall, subagentActivityOf }: { msg: UIMessage; isLast: boolean; onAnswers?: (text: string) => void; onAcknowledge?: () => void; acknowledgeDisabled?: boolean; sendApproval: (id: string, approved: boolean, scope?: ApprovalScope) => void; sendWebApproval: (id: string, approved: boolean) => void; onSuggestion: (text: string) => void; onVerbally?: (text: string) => void; isSpeaking?: boolean; isVerballyLoading?: boolean; onReverted?: (path: string) => void; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; readOnly?: boolean; onOpenSubagent?: (subagentId: string) => void; externalSubagentProviders?: ReadonlyMap<string, ExternalSessionProvider>; subagentIdsByToolCall?: ReadonlyMap<string, string>; subagentActivityOf?: (subagentId: string) => { lastUpdateAt: number } | null }) {
   if (msg.role === 'user') return <UserMessageBubble msg={msg} label={readOnly ? 'Parent Agent' : 'You'} />;
   const isStreaming = msg.isStreaming;
   const hasFileTool = !readOnly && msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
@@ -371,7 +399,7 @@ function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, 
         {markdown(quiz.after)}
       </div>;
     }
-    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; const linkedSubagentId = resolveSubagentId(block, subagentIdsByToolCall); return <ToolBlock key={i} block={block} subagentId={linkedSubagentId} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} externalSubagentProvider={linkedSubagentId ? (externalSubagentProviders?.get(linkedSubagentId) ?? null) : null} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
+    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; const linkedSubagentId = resolveSubagentId(block, subagentIdsByToolCall); return <ToolBlock key={i} block={block} subagentId={linkedSubagentId} subagentActivity={linkedSubagentId ? subagentActivityOf?.(linkedSubagentId) ?? null : null} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} externalSubagentProvider={linkedSubagentId ? (externalSubagentProviders?.get(linkedSubagentId) ?? null) : null} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
 }
 
 export interface CodingAssistantHandle {
@@ -392,7 +420,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
   const [redactSecretsEnabled] = useSetting('privacy.redactSecrets');
-  const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, applySubagentUpdate, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
+  const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, subagentUpdatedAt, applySubagentUpdate, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
   // Keep a ref to sendMessage so callbacks (like transcribeAndSend) never capture a stale closure.
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -541,6 +569,9 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     onUpdate: applySubagentUpdate,
     onFinished: message => enqueueMessage(message, activeFilePath, null, undefined, isTutorMode),
   });
+  const subagentActivityOf = useCallback((subagentId: string) => (
+    liveSubagents[subagentId]?.status === 'running' ? { lastUpdateAt: subagentUpdatedAt[subagentId] ?? 0 } : null
+  ), [liveSubagents, subagentUpdatedAt]);
   const backgroundSubagents = isLoading ? [] : Object.values(liveSubagents)
     .filter(record => record.status === 'running' && record.rootId === activeConversationId);
   const [stoppingSubagents, setStoppingSubagents] = useState(false);
@@ -1077,6 +1108,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
                 readOnly
                 onOpenSubagent={handleOpenSubagentById}
                 externalSubagentProviders={externalSubagentProviders}
+                subagentActivityOf={subagentActivityOf}
                 subagentIdsByToolCall={subagentIdsByToolCall}
               />
             ))
@@ -1090,7 +1122,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         {!showConversations && !viewingSubagent && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} sendWebApproval={sendWebApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
           sendMessage(text, activeFilePath, getEditorContext?.() ?? null, undefined, isTutorMode, false);
           onMessageSent?.();
-        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} externalSubagentProviders={externalSubagentProviders} subagentIdsByToolCall={subagentIdsByToolCall} />)}
+        }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} externalSubagentProviders={externalSubagentProviders} subagentIdsByToolCall={subagentIdsByToolCall} subagentActivityOf={subagentActivityOf} />)}
       </div>
       {!showConversations && !viewingSubagent && <InlineSystemGraph graph={graph} workspacePath={workspacePath} onOpenIogram={onOpenIogram} onNavigateToLine={onNavigateToLine} activeSystemNode={activeSystemNode} collapsed={iogramCollapsed} onCollapsedChange={setIogramCollapsed} />}
       {!showConversations && viewingSubagent ? (
