@@ -553,6 +553,11 @@ export function WorkbenchLayout() {
     setActiveCommitHash(null);
   }, []);
 
+  const activeTabFile = openFiles.find(file => file.path === activeFilePath);
+  const graphAnchorPath = activeTabFile && !activeTabFile.isDirectory && !activeTabFile.isExternal
+    && !activeTabFile.isSettings && !activeTabFile.isUrl && !activeTabFile.plan
+    ? activeTabFile.path : null;
+
   // Check if preview button should be enabled
   const canPreview = !!activeFilePath && /\.(md|markdown)$/i.test(activeFilePath);
 
@@ -750,6 +755,7 @@ export function WorkbenchLayout() {
               animated={panelAnimated}
               workspacePath={workspacePath}
               activeFilePath={activeFilePath}
+              graphAnchorPath={graphAnchorPath}
               onWorkspaceOpen={handleWorkspaceOpen}
               provider={provider}
               model={model}

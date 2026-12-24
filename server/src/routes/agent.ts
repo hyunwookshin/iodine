@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import { readdirSync, statSync, writeFileSync, unlinkSync } from 'fs';
-import { join } from 'path';
+import { writeFileSync, unlinkSync } from 'fs';
+import { join, sep } from 'path';
 import { tmpdir } from 'os';
 
 /** Written while an agent SSE turn is in progress so the dev watcher defers restarts. */
@@ -37,27 +37,7 @@ import {
 } from '../services/subagents/types';
 import { isValidId } from '../services/conversationStore';
 
-const GRAPH_FILE_LIMIT = 160;
-const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__', '.venv', 'venv']);
-
-function countFiles(dir: string): number {
-  let count = 0;
-  const queue = [dir];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    let entries;
-    try { entries = readdirSync(current, { withFileTypes: true }); } catch { continue; }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (!IGNORED_DIRS.has(entry.name)) queue.push(join(current, entry.name));
-      } else {
-        count++;
-        if (count > GRAPH_FILE_LIMIT) return count;
-      }
-    }
-  }
-  return count;
-}
+import { GRAPH_FILE_LIMIT, focusedGraphTools, selectGraphScope } from '../services/graphScope';
 
 const router = Router();
 
@@ -264,15 +244,16 @@ router.post('/agent/chat', async (req, res) => {
 // ── System graph generation (agentic — reads the actual workspace) ────────────
 
 router.post('/system-graph/generate', async (req, res) => {
-  const { model, provider: providerId } = req.body as {
-    model?: string; provider?: string;
+  const { model, provider: providerId, activeFile } = (req.body ?? {}) as {
+    model?: string; provider?: string; activeFile?: unknown;
   };
 
-  if (!rootPath) return res.status(400).json({ error: 'No workspace is open' });
+  const workspace = rootPath;
+  if (!workspace) return res.status(400).json({ error: 'No workspace is open' });
 
-  const fileCount = countFiles(rootPath);
-  if (fileCount > GRAPH_FILE_LIMIT) {
-    return res.status(400).json({ error: `Workspace has too many files (${fileCount}+) for graph generation. Limit is ${GRAPH_FILE_LIMIT}.` });
+  const scope = await selectGraphScope(workspace, activeFile);
+  if (scope.kind === 'needs-file') {
+    return res.status(400).json({ error: `This workspace has more than ${GRAPH_FILE_LIMIT} files. Open a workspace file and Generate again to build a focused iogram.` });
   }
 
   const selectedProvider = providerId || 'anthropic';
@@ -286,23 +267,26 @@ router.post('/system-graph/generate', async (req, res) => {
   const abortSignal = { aborted: false };
   res.on('close', () => { abortSignal.aborted = true; });
 
-  const graphSystemPrompt = architectureGraphSystemPrompt(rootPath);
-  const initMessage = architectureGraphInitMessage;
+  const focus = scope.kind === 'focused' ? {
+    anchor: scope.anchor.split(sep).join('/'),
+    files: scope.files.map(file => file.split(sep).join('/')),
+  } : undefined;
+  const graphSystemPrompt = architectureGraphSystemPrompt(workspace, focus);
+  const initMessage = focus ? 'Generate the focused architecture diagram in JSON.' : architectureGraphInitMessage;
+  const options = scope.kind === 'focused' ? focusedGraphTools(scope) : undefined;
+  if (focus) {
+    res.write(`event: graph_scope\ndata: ${JSON.stringify({ anchor: focus.anchor, fileCount: focus.files.length })}\n\n`);
+  }
 
   try {
+    const args = [selectedModel, res, abortSignal, null, graphSystemPrompt, undefined, undefined, options] as const;
     if (selectedProvider === 'openai') {
-      await runOpenAIAgentLoop(
-        [{ role: 'user', content: initMessage }],
-        selectedModel, res, abortSignal, null, graphSystemPrompt,
-      );
+      await runOpenAIAgentLoop([{ role: 'user', content: initMessage }], ...args);
     } else if (selectedProvider === 'google') {
-      await runGeminiAgentLoop(
-        [{ role: 'user', content: initMessage }],
-        selectedModel, res, abortSignal, null, graphSystemPrompt,
-      );
+      await runGeminiAgentLoop([{ role: 'user', content: initMessage }], ...args);
     } else {
       const history: Anthropic.MessageParam[] = [{ role: 'user', content: initMessage }];
-      await runAgentLoop(history, selectedModel, res, abortSignal, null, graphSystemPrompt);
+      await runAgentLoop(history, ...args);
     }
   } catch (err: unknown) {
     if (!abortSignal.aborted) {

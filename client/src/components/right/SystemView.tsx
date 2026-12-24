@@ -264,6 +264,8 @@ export interface SystemViewHandle {
 
 interface SystemViewProps {
   workspacePath: string | null;
+  /** Workspace file in the active editor tab; anchors a focused graph in large workspaces. */
+  activeFilePath: string | null;
   provider: Provider;
   model: string;
   graph: SystemGraph;
@@ -280,7 +282,7 @@ type Selected = { type: 'node'; id: string } | { type: 'edge'; idx: number } | n
 const fileBasename = (p: string) => p.split('/').pop() ?? p;
 
 export const SystemView = forwardRef<SystemViewHandle, SystemViewProps>(
-function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLoaded: loaded, saving, saveError, onGraphChange, onSave, onNavigateToLine }, ref) {
+function SystemView({ workspacePath, activeFilePath, provider, model, graph: savedGraph, graphLoaded: loaded, saving, saveError, onGraphChange, onSave, onNavigateToLine }, ref) {
 
   const [localGraph, setLocalGraph] = useState<SystemGraph>({ nodes: [], edges: [] });
   const [view, setView]             = useState<'graph' | 'json'>('graph');
@@ -366,12 +368,13 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
     setJsonError(null);
     let accumulated = '';
     let result: SystemGraph | null = null;
+    let focus: SystemGraph['focus'];
 
     try {
       const resp = await fetch(`${API_BASE}/api/system-graph/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, provider: provider.id }),
+        body: JSON.stringify({ model, provider: provider.id, activeFile: activeFilePath }),
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({})) as { error?: string };
@@ -399,7 +402,10 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
           let payload: Record<string, unknown>;
           try { payload = JSON.parse(dataStr); } catch { continue; }
 
-          if (eventName === 'text_delta') {
+          if (eventName === 'graph_scope') {
+            focus = { anchor: String(payload.anchor), fileCount: Number(payload.fileCount) };
+            setGenActivity(`Focusing on ${focus.anchor} (${focus.fileCount} nearby files)`);
+          } else if (eventName === 'text_delta') {
             accumulated += payload.text as string;
           } else if (eventName === 'tool_call') {
             const name = payload.name as string;
@@ -416,7 +422,8 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
             const clean = start !== -1 && end > start ? stripped.slice(start, end + 1) : stripped;
             try {
               const parsed = JSON.parse(clean) as SystemGraph;
-              const g = ensurePositions(parsed);
+              // Only the server decides whether a graph is focused.
+              const g = ensurePositions({ ...parsed, focus });
               setLocalGraph(g);
               onGraphChange(g);
               setJsonText(JSON.stringify(g, null, 2));
@@ -439,7 +446,7 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
       setGenActivity('');
     }
     return result;
-  }, [generating, workspacePath, model, provider, onGraphChange]);
+  }, [generating, workspacePath, activeFilePath, model, provider, onGraphChange]);
 
   // ── File reference navigation ──────────────────────────────────────────────
   const handleFileRefClick = useCallback((f: GraphFileRef) => {
@@ -669,6 +676,17 @@ function SystemView({ workspacePath, provider, model, graph: savedGraph, graphLo
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>
           {genActivity}
+        </div>
+      )}
+
+      {/* Focused graph notice */}
+      {!generating && localGraph.focus && (
+        <div data-testid="graph-focus-notice" style={{
+          padding: '4px 10px', borderBottom: '1px solid var(--color-border)', flexShrink: 0,
+          fontSize: 11, color: 'var(--color-text-secondary)',
+          overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+        }} title="This workspace is too large for a full graph, so it was built from files near the open file.">
+          Focused on {localGraph.focus.anchor} · {localGraph.focus.fileCount} nearby files
         </div>
       )}
 

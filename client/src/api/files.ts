@@ -337,6 +337,7 @@ export interface GraphEdge {
 export interface SystemGraph {
   nodes: GraphNode[];
   edges: GraphEdge[];
+  focus?: { anchor: string; fileCount: number };
 }
 
 export async function fetchSystemGraph(): Promise<SystemGraph | null> {

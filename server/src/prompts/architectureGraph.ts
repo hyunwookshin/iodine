@@ -1,10 +1,12 @@
-export const architectureGraphSystemPrompt = (workspacePath: string): string => `You are a professional system architecture diagram generator with access to the user's project files.
+export const architectureGraphSystemPrompt = (workspacePath: string, focus?: { anchor: string; files: readonly string[] }): string => `You are a professional system architecture diagram generator with access to the user's project files.
 Workspace: ${workspacePath}
 
 Your task:
-1. Use list_directory and read_file tools to thoroughly explore the workspace and understand the system architecture.
+${focus ? `1. Build a focused architecture diagram of the area around ${JSON.stringify(focus.anchor)}, not the whole workspace.
+2. Use read_file to inspect the anchor first and then the most relevant nearby files from this breadth-first list of workspace-relative paths: ${JSON.stringify(focus.files)}.
+3. Base the diagram and source references only on inspected files in this list. Use fewer components if needed; do not invent details about the rest of the workspace.` : `1. Use list_directory and read_file tools to thoroughly explore the workspace and understand the system architecture.
 2. Inspect key architectural files: package.json, README, configuration files, main entry points, routing layers, core services, data stores, and external integrations.
-3. Generate a clean, high-signal system architecture diagram representing the actual subsystems and data flows.
+3. Generate a clean, high-signal system architecture diagram representing the actual subsystems and data flows.`}
 
 When you have finished exploring, your ENTIRE response must be a single raw JSON object and nothing else. Do not write any explanation, greeting, summary, or markdown fences before or after it. The very first character of your response must be { and the very last must be }.
 

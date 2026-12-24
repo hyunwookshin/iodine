@@ -40,6 +40,7 @@ interface RightPanelProps {
   animated?: boolean;
   workspacePath: string | null;
   activeFilePath: string | null;
+  graphAnchorPath: string | null;
   onWorkspaceOpen: (path: string) => void;
   provider: Provider;
   model: string;
@@ -79,7 +80,7 @@ interface RightPanelProps {
 }
 
 export const RightPanel = forwardRef<RightPanelHandle, RightPanelProps>(
-function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
+function RightPanel({ width, animated, workspacePath, activeFilePath, graphAnchorPath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
   const [activeTab, setActiveTab] = useState<RightTab>('assistant');
   const panelRef             = useRef<HTMLDivElement>(null);
   const pulseAutoStopRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -271,7 +272,7 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, onWorkspac
 
       {/* Tab content - keep all components mounted to preserve state */}
       <div style={{ flex: 1, display: activeTab === 'system' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
-        <SystemView ref={systemViewRef} workspacePath={workspacePath} provider={provider} model={model}
+        <SystemView ref={systemViewRef} workspacePath={workspacePath} activeFilePath={graphAnchorPath} provider={provider} model={model}
           graph={graph} graphLoaded={graphLoaded} saving={graphSaving} saveError={graphSaveError}
           onGraphChange={handleGraphChange} onSave={saveGraph} onNavigateToLine={onNavigateToLine} />
       </div>

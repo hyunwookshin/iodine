@@ -55,10 +55,35 @@ describe('InlineSystemGraph', () => {
 
   it('focuses the shared canvas when Iogram reverse lookup finds a file', async () => {
     const ref = createRef<SystemViewHandle>();
-    const { container } = render(<SystemView ref={ref} workspacePath="/project" provider={PROVIDERS[0]} model="test"
+    const { container } = render(<SystemView ref={ref} workspacePath="/project" activeFilePath={null} provider={PROVIDERS[0]} model="test"
       graph={graph} graphLoaded saving={false} saveError={null} onGraphChange={vi.fn()} onSave={async () => undefined} />);
     await waitFor(() => expect(container.querySelector('svg')).toBeTruthy());
     act(() => { ref.current?.lookupByPath('/project/server/src/app.ts'); });
     expect(container.querySelector('svg g')?.getAttribute('transform')).toContain('scale(1.2)');
+  });
+
+  it('sends the open file and marks a focused graph from the graph_scope event', async () => {
+    const sse = [
+      `event: graph_scope\ndata: ${JSON.stringify({ anchor: 'server/src/app.ts', fileCount: 42 })}\n\n`,
+      `event: text_delta\ndata: ${JSON.stringify({ text: JSON.stringify({ nodes: [{ id: 'api', name: 'Focused API', x: 10, y: 10 }], edges: [], focus: { anchor: 'spoofed', fileCount: 1 } }) })}\n\n`,
+      'event: done\ndata: {}\n\n',
+    ].join('');
+    const fetchMock = vi.fn(async () => new Response(sse, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const change = vi.fn();
+    const ref = createRef<SystemViewHandle>();
+    render(<SystemView ref={ref} workspacePath="/project" activeFilePath="/project/server/src/app.ts" provider={PROVIDERS[0]} model="test"
+      graph={{ nodes: [], edges: [] }} graphLoaded saving={false} saveError={null} onGraphChange={change} onSave={async () => undefined} />);
+
+    fireEvent.click(screen.getByText('Generate'));
+    await waitFor(() => expect(screen.getByTestId('graph-focus-notice')).toBeTruthy());
+
+    const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string);
+    expect(body.activeFile).toBe('/project/server/src/app.ts');
+    // The server's scope wins over a focus field the model wrote itself.
+    expect(change.mock.calls.at(-1)![0].focus).toEqual({ anchor: 'server/src/app.ts', fileCount: 42 });
+    expect(screen.getByTestId('graph-focus-notice').textContent).toContain('server/src/app.ts');
+    expect(screen.getByTestId('graph-focus-notice').textContent).toContain('42 nearby files');
+    vi.unstubAllGlobals();
   });
 });
