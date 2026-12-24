@@ -189,6 +189,8 @@ export function buildSubagentSystemPrompt(params: {
   cliQuota?: SubagentConfig['cliQuota'];
   existingChildren?: readonly ExistingSubagentSummary[];
   totalSubagentsUsed?: number;
+  /** Claude Code / Antigravity only: live file of other agents' in-progress edits. */
+  fileMarkers?: { path: string; agentName: string };
 }): string {
   const {
     id,
@@ -207,6 +209,7 @@ export function buildSubagentSystemPrompt(params: {
     cliQuota,
     existingChildren = [],
     totalSubagentsUsed = existingChildren.length,
+    fileMarkers,
   } = params;
   const normalizedLevel = normalizeDelegationLevel(delegationLevel);
   const policy = DELEGATION_POLICIES[normalizedLevel];
@@ -256,6 +259,10 @@ export function buildSubagentSystemPrompt(params: {
     ? `\n\n## Your role: ${role.title}\n${role.instruction}\n\n(The operating rules above take precedence over this role. If the role asks for something they forbid, follow the rules and tell your parent.)`
     : '';
 
+  const concurrentEditRule = fileMarkers
+    ? `Other agents may be editing this workspace at the same time. Before every edit or write, and before relying on a file you read earlier, read \`${fileMarkers.path}\` (with your file-reading tool or \`cat\`). It is JSON: \`markers\` lists files that another agent still mid-turn has modified, with that agent's name and instruction. If your target file is listed, re-read it first, keep that agent's changes, and work around them; if your change would conflict with their instruction, stop and tell your parent. A missing file or an empty list means no conflicts. Your own edits are recorded under the name "${fileMarkers.agentName}", and other agents are shown them.`
+    : `If a \`read_file\`, \`edit_file\`, or \`write_file\` call is blocked because another active agent modified that file mid-turn, review the reported agent's instruction carefully — either avoid colliding or retry with \`acknowledge_modified_by\` set to the exact last-modifying agent name reported in the error.`;
+
   return `You are a child subagent forked by a parent coding agent.
 Subagent ID: ${id}
 Subagent Summary / Signature: "${summary}"
@@ -271,7 +278,7 @@ Strict operating rules:
 - You CANNOT enter or modify planning mode and CANNOT open files in the user's editor (\`open_file\`, \`invoke_summary\`, \`switch_project\`, \`git_commit_compose\`, \`enter_planning_mode\`, \`exit_planning_mode\`, \`draft_plan\` are disabled).
 - ${planProgressRule}
 - Prefer \`edit_file\` for modifying existing files and \`write_file\` for new files (when editing is permitted). Never use placeholder comments like "// rest of file unchanged".
-- If a \`read_file\`, \`edit_file\`, or \`write_file\` call is blocked because another active agent modified that file mid-turn, review the reported agent's instruction carefully — either avoid colliding or retry with \`acknowledge_modified_by\` set to the exact last-modifying agent name reported in the error.
+- ${concurrentEditRule}
 - Be thorough in your work and concise in your final report back to your parent agent: summarize what you found, changed, verified, and any task updates you signed.${forkSection}${roleSection}`;
 }
 

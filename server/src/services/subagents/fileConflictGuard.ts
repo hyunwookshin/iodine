@@ -1,16 +1,31 @@
 import path from 'path';
 import type { ToolResult } from '../fileTools';
+import { isPlanning, planPath } from '../planning';
 
 export const FILE_CONFLICT_GUARDED_TOOLS = new Set<string>(['read_file', 'write_file', 'edit_file']);
 export const FILE_CONFLICT_WRITE_TOOLS = new Set<string>(['write_file', 'edit_file']);
 
 export type GuardedFileToolName = 'read_file' | 'write_file' | 'edit_file';
 
+/**
+ * Whether a parent-agent file call goes through the guard. Planning mode and the plan file are
+ * left to `planningTool`, which runs after the intercept and enforces plan access rules.
+ */
+export function shouldGuardParentFileCall(root: string | null, name: string, input: Record<string, unknown>): boolean {
+  if (!root || !FILE_CONFLICT_GUARDED_TOOLS.has(name) || isPlanning(root)) return false;
+  return typeof input.path !== 'string' || path.resolve(root, input.path) !== planPath(root);
+}
+
 export interface ActiveAgentTurn {
   agentId: string;
   agentName: string;
   instruction: string;
   isSubagent: boolean;
+}
+
+interface TrackedTurn extends ActiveAgentTurn {
+  /** Guard clock value when this turn began. */
+  startedAt: number;
 }
 
 export interface FileModificationMarker {
@@ -28,11 +43,15 @@ export interface FileModificationMarker {
   modifiedAt: number;
   /** Monotonic revision counter for this file path. */
   revision: number;
+  /** Guard clock value when the modification was recorded. */
+  sequence: number;
+  /** False when the parent agent made the modification. */
+  bySubagent: boolean;
 }
 
 const MAX_INSTRUCTION_SNIPPET = 400;
 
-function formatInstructionSnippet(instruction: string): string {
+export function formatInstructionSnippet(instruction: string): string {
   const collapsed = instruction.replace(/\s+/g, ' ').trim();
   if (!collapsed) return '(no instruction provided)';
   return collapsed.length <= MAX_INSTRUCTION_SNIPPET
@@ -61,19 +80,29 @@ export function canonicalizeWorkspaceFilePath(workspacePath: string, inputPath: 
  *   acknowledging the latest modifier.
  * - When an agent completes (or aborts/fails) its turn, all ephemeral markers owned by that
  *   agent are removed automatically.
+ * - The parent agent's turn lasts the whole request, so its markers only block agents whose
+ *   turn was already running when the parent made the edit. A subagent forked or messaged
+ *   after the edit was started by the parent and already sees the edited file.
  */
 export class FileConflictGuard {
-  private readonly activeTurns = new Map<string, ActiveAgentTurn>();
+  private readonly activeTurns = new Map<string, TrackedTurn>();
   private readonly markers = new Map<string, FileModificationMarker>();
   private readonly fileLocks = new Map<string, Promise<void>>();
   private readonly revisions = new Map<string, number>();
+  /** Orders turn starts against modifications; a counter avoids same-millisecond ties. */
+  private clock = 0;
+
+  /** `onChange` runs after any turn or marker change, e.g. to refresh marker files for CLI subagents. */
+  constructor(private readonly onChange?: () => void) {}
 
   beginAgentTurn(turn: ActiveAgentTurn): void {
     this.activeTurns.set(turn.agentId, {
       ...turn,
       agentName: turn.agentName.trim() || turn.agentId,
       instruction: turn.instruction.trim(),
+      startedAt: ++this.clock,
     });
+    this.onChange?.();
   }
 
   endAgentTurn(agentId: string): void {
@@ -83,18 +112,25 @@ export class FileConflictGuard {
         this.markers.delete(filePath);
       }
     }
+    this.onChange?.();
   }
 
   clearAll(): void {
     this.activeTurns.clear();
     this.markers.clear();
+    this.onChange?.();
   }
 
-  hasActiveSubagent(): boolean {
-    for (const turn of this.activeTurns.values()) {
-      if (turn.isSubagent) return true;
-    }
-    return false;
+  isTurnActive(agentId: string): boolean {
+    return this.activeTurns.has(agentId);
+  }
+
+  /** Markers that would block `agentId`, i.e. what its next guarded call would be refused for. */
+  markersBlocking(agentId: string): FileModificationMarker[] {
+    return [...this.markers.values()].filter(marker =>
+      marker.agentId !== agentId
+      && this.activeTurns.has(marker.agentId)
+      && this.blocksCaller(marker, agentId));
   }
 
   getMarker(filePath: string): FileModificationMarker | undefined {
@@ -114,7 +150,6 @@ export class FileConflictGuard {
   recordModification(filePath: string, agentId: string, toolName: string): FileModificationMarker | undefined {
     const turn = this.activeTurns.get(agentId);
     if (!turn) return undefined;
-    if (!turn.isSubagent && !this.hasActiveSubagent()) return undefined;
     const revision = (this.revisions.get(filePath) ?? 0) + 1;
     this.revisions.set(filePath, revision);
     const marker: FileModificationMarker = {
@@ -125,9 +160,22 @@ export class FileConflictGuard {
       toolName,
       modifiedAt: Date.now(),
       revision,
+      sequence: ++this.clock,
+      bySubagent: turn.isSubagent,
     };
     this.markers.set(filePath, marker);
+    this.onChange?.();
     return marker;
+  }
+
+  /**
+   * A subagent's marker blocks every other agent. The parent's marker blocks only agents whose
+   * turn began before the edit; one that began after was started by the parent post-edit.
+   */
+  private blocksCaller(marker: FileModificationMarker, callerId: string): boolean {
+    if (marker.bySubagent) return true;
+    const callerTurn = this.activeTurns.get(callerId);
+    return !callerTurn || callerTurn.startedAt < marker.sequence;
   }
 
   /** Serializes concurrent operations targeting the same canonical file path. */
@@ -168,7 +216,7 @@ export class FileConflictGuard {
 
     return this.withFileLock(canonicalPath, async () => {
       const marker = this.getMarker(canonicalPath);
-      if (marker && marker.agentId !== params.callerId) {
+      if (marker && marker.agentId !== params.callerId && this.blocksCaller(marker, params.callerId)) {
         const ack = typeof params.input.acknowledge_modified_by === 'string'
           ? params.input.acknowledge_modified_by.trim()
           : '';

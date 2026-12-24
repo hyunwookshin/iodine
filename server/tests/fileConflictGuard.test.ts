@@ -3,7 +3,8 @@ import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TOOL_SCHEMAS } from '../src/services/fileTools';
-import { FileConflictGuard } from '../src/services/subagents/fileConflictGuard';
+import { FileConflictGuard, shouldGuardParentFileCall } from '../src/services/subagents/fileConflictGuard';
+import { planPath, planningTool } from '../src/services/planning';
 import { SubagentManager } from '../src/services/subagents/subagentManager';
 import { SubagentRuntimeRegistry } from '../src/services/subagents/runtimeRegistry';
 import { RPC_TOOLS } from '../src/services/subagents/subagentWorker';
@@ -192,6 +193,38 @@ describe('FileConflictGuard', () => {
     expect(guard.getMarker(targetFile)?.agentId).toBe('sub-b');
   });
 
+  it("blocks with the parent's marker only agents that were already running when the parent edited", async () => {
+    const guard = new FileConflictGuard();
+    const ok = async () => ({ content: 'ok', preview: 'ok', error: false });
+    guard.beginAgentTurn({ agentId: 'root', agentName: 'Parent agent', instruction: 'Coordinate', isSubagent: false });
+    guard.beginAgentTurn({ agentId: 'sub-early', agentName: 'Early (11111111)', instruction: 'Audit', isSubagent: true });
+
+    await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'root', toolName: 'edit_file', input: { path: 'a.ts' }, execute: ok });
+
+    // Forked after the edit: the parent started it, so it already sees the edited file.
+    guard.beginAgentTurn({ agentId: 'sub-late', agentName: 'Reviewer (22222222)', instruction: 'Review a.ts', isSubagent: true });
+    const lateRead = await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'sub-late', toolName: 'read_file', input: { path: 'a.ts' }, execute: ok });
+    expect(lateRead.error).toBe(false);
+
+    // Already running when the parent edited: may hold a stale view, so it must acknowledge.
+    const earlyRead = await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'sub-early', toolName: 'read_file', input: { path: 'a.ts' }, execute: ok });
+    expect(earlyRead.error).toBe(true);
+    expect(earlyRead.content).toContain('Parent agent');
+
+    // A follow-up turn after the edit counts as started by the parent too.
+    guard.endAgentTurn('sub-early');
+    guard.beginAgentTurn({ agentId: 'sub-early', agentName: 'Early (11111111)', instruction: 'Audit again', isSubagent: true });
+    const followUpRead = await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'sub-early', toolName: 'read_file', input: { path: 'a.ts' }, execute: ok });
+    expect(followUpRead.error).toBe(false);
+
+    // Subagent markers still block agents forked later.
+    await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'sub-late', toolName: 'edit_file', input: { path: 'a.ts' }, execute: ok });
+    guard.beginAgentTurn({ agentId: 'sub-newest', agentName: 'Newest (33333333)', instruction: 'Tidy', isSubagent: true });
+    const newestRead = await guard.runGuardedFileTool({ workspacePath: tmpDir, callerId: 'sub-newest', toolName: 'read_file', input: { path: 'a.ts' }, execute: ok });
+    expect(newestRead.error).toBe(true);
+    expect(newestRead.content).toContain('Reviewer (22222222)');
+  });
+
   it('does not create a marker when a write or edit fails', async () => {
     const guard = new FileConflictGuard();
     const targetFile = path.join(tmpDir, 'fail.ts');
@@ -212,6 +245,22 @@ describe('FileConflictGuard', () => {
     });
     expect(failedEdit.error).toBe(true);
     expect(guard.getMarker(targetFile)).toBeUndefined();
+  });
+});
+
+describe('shouldGuardParentFileCall', () => {
+  it('leaves the plan file to planningTool, which refuses it outside planning mode', () => {
+    const plan = planPath(tmpDir);
+    expect(shouldGuardParentFileCall(tmpDir, 'write_file', { path: plan, content: 'x' })).toBe(false);
+    expect(shouldGuardParentFileCall(tmpDir, 'read_file', { path: path.relative(tmpDir, plan) })).toBe(false);
+    expect(planningTool(tmpDir, 'write_file', { path: plan, content: 'x' })?.error).toBe(true);
+    expect(fs.existsSync(plan)).toBe(false);
+  });
+
+  it('guards ordinary workspace file tools only', () => {
+    expect(shouldGuardParentFileCall(tmpDir, 'edit_file', { path: 'src/a.ts' })).toBe(true);
+    expect(shouldGuardParentFileCall(tmpDir, 'run_terminal_command', { command: 'ls' })).toBe(false);
+    expect(shouldGuardParentFileCall(null, 'read_file', { path: 'src/a.ts' })).toBe(false);
   });
 });
 
@@ -361,6 +410,66 @@ describe('SubagentManager concurrent file coordination', () => {
     resolvers.get(forkC.subagentId)!({ text: 'Done C', history: [], uiMessages: [] });
     await manager.waitSubagent('root-race-1', {});
     manager.dispose();
+  });
+
+  it('writes a marker file for Claude Code subagents and points their prompt at it', async () => {
+    fs.writeFileSync(path.join(tmpDir, 'shared.ts'), 'export const n = 0;\n', 'utf-8');
+    let systemPrompt = '';
+    let finishTurn!: (res: SubagentTurnResult) => void;
+    const registry = new SubagentRuntimeRegistry();
+    registry.register({
+      kind: CLAUDE_CODE_MODEL_ID,
+      capabilities: RUNTIME_CAPABILITIES['claude-code'],
+      async spawn(params: SubagentSpawnParams): Promise<SubagentHandle> {
+        systemPrompt = params.systemPrompt;
+        return {
+          id: params.id,
+          kind: CLAUDE_CODE_MODEL_ID,
+          sendTurn: () => new Promise<SubagentTurnResult>(resolve => { finishTurn = resolve; }),
+          abort: () => {},
+          dispose: () => {},
+          onEvent: () => () => {},
+        };
+      },
+    });
+    const manager = new SubagentManager({
+      rootConversationId: 'root-cli-markers',
+      workspacePath: tmpDir,
+      cacheRoot: tmpCacheRoot,
+      config: { maxDepth: 2, maxSubagents: 5, allowedModels: [CLAUDE_CODE_MODEL_ID], autoApproveAll: true },
+      allToolNames: Object.keys(TOOL_SCHEMAS),
+      redactSecrets: false,
+      registry,
+    });
+    manager.beginRootTurn('Coordinate');
+
+    const forked = JSON.parse((await manager.forkSubagent('root-cli-markers', 0, {
+      summary: 'CC worker',
+      task: 'Edit shared.ts',
+      runtime: 'claude-code',
+      wait: false,
+    })).content);
+
+    const markerFile = systemPrompt.match(/read `([^`]+\.json)`/)?.[1];
+    expect(markerFile).toBeDefined();
+    expect(markerFile!.startsWith(tmpCacheRoot)).toBe(true);
+    expect(systemPrompt).toContain('"CC worker (');
+    const readMarkers = () => JSON.parse(fs.readFileSync(markerFile!, 'utf-8')).markers;
+    expect(readMarkers()).toEqual([]);
+
+    // The parent edits while the CC subagent is running -> listed for it.
+    await manager.executeFileToolForAgent('root-cli-markers', 'edit_file', {
+      path: 'shared.ts', old_string: 'n = 0', new_string: 'n = 1',
+    });
+    expect(readMarkers()).toMatchObject([{ path: 'shared.ts', agentName: 'Parent agent', instruction: 'Coordinate' }]);
+
+    // Its turn ends -> nothing to watch for until the next turn.
+    finishTurn({ text: 'Done', history: [], uiMessages: [] });
+    await manager.waitSubagent('root-cli-markers', { subagent_ids: [forked.subagentId] });
+    expect(readMarkers()).toEqual([]);
+
+    manager.dispose();
+    expect(fs.existsSync(markerFile!)).toBe(false);
   });
 
   it('records ephemeral markers when an external CLI subagent emits a write/edit tool_call event', async () => {

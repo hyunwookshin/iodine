@@ -1,4 +1,6 @@
 import { randomUUID } from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { ChatMessage } from '../chatAttachments';
 import {
   type ConversationRecord,
@@ -6,6 +8,7 @@ import {
   type SubagentRuntimeKind,
   type SubagentStatus,
   type SubagentTaskUpdate,
+  conversationsDir,
   isValidId,
   readAllConversations,
   saveConversationRecord,
@@ -16,6 +19,7 @@ import {
   FILE_CONFLICT_GUARDED_TOOLS,
   FileConflictGuard,
   canonicalizeWorkspaceFilePath,
+  formatInstructionSnippet,
   type GuardedFileToolName,
 } from './fileConflictGuard';
 import { syncClaudeCodeSessionRecord } from './claudeCode';
@@ -184,7 +188,9 @@ export class SubagentManager {
   private readonly sessions = new Map<string, ManagedSubagent>();
   private readonly deletedIds = new Set<string>();
   private readonly registry: SubagentRuntimeRegistry;
-  private readonly fileConflictGuard = new FileConflictGuard();
+  private readonly fileConflictGuard = new FileConflictGuard(() => this.writeCliMarkerFiles());
+  /** Claude Code / Antigravity subagent ID → JSON file listing the markers that would block it. */
+  private readonly cliMarkerFiles = new Map<string, string>();
   private disposed = false;
   private suppressAllPersistence = false;
 
@@ -212,9 +218,40 @@ export class SubagentManager {
     });
   }
 
-  /** Clears the root/parent agent's ephemeral file modification markers once its turn completes. */
-  endRootTurn(): void {
-    this.fileConflictGuard.endAgentTurn(this.options.rootConversationId);
+  /**
+   * Claude Code and Antigravity edit files with their own tools, so the guard can't block them.
+   * Instead each one gets a file listing the markers that would block it, and its prompt tells
+   * it to read that file before every edit.
+   */
+  private cliMarkerFilePath(subagentId: string): string {
+    const workspaceCache = path.dirname(conversationsDir(this.options.workspacePath, this.options.cacheRoot));
+    return path.join(workspaceCache, 'file-markers', `${subagentId}.json`);
+  }
+
+  private writeCliMarkerFiles() {
+    if (this.disposed) return;
+    for (const [subagentId, file] of this.cliMarkerFiles) {
+      const markers = this.fileConflictGuard.isTurnActive(subagentId)
+        ? this.fileConflictGuard.markersBlocking(subagentId)
+        : [];
+      const body = JSON.stringify({
+        markers: markers.map(m => ({
+          path: path.relative(this.options.workspacePath, m.filePath).replace(/\\/g, '/'),
+          absolutePath: m.filePath,
+          agentName: m.agentName,
+          instruction: formatInstructionSnippet(m.instruction),
+          modifiedAt: new Date(m.modifiedAt).toISOString(),
+        })),
+      }, null, 2);
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.tmp`;
+        fs.writeFileSync(tmp, body);
+        fs.renameSync(tmp, file);
+      } catch {
+        // Advisory only; a missing file reads as "no markers".
+      }
+    }
   }
 
   /** Executes a read_file / write_file / edit_file tool guarded by ephemeral concurrent-edit markers. */
@@ -377,6 +414,14 @@ export class SubagentManager {
       });
     }
 
+    let fileMarkers: { path: string; agentName: string } | undefined;
+    if ((runtimeKind === 'claude-code' || runtimeKind === 'antigravity') && this.options.workspacePath) {
+      const file = this.cliMarkerFilePath(session.record.id);
+      this.cliMarkerFiles.set(session.record.id, file);
+      this.writeCliMarkerFiles();
+      fileMarkers = { path: file, agentName: this.agentDisplayName(session.record) };
+    }
+
     const depth = session.record.depth ?? 1;
     // A read-only role caps the subagent at level-2 tool limits on every runtime.
     const delegationLevel = roleDelegationLevel(
@@ -408,6 +453,7 @@ export class SubagentManager {
       cliQuota: this.options.config.cliQuota,
       existingChildren: this.getDirectChildrenSummaries(session.record.id),
       totalSubagentsUsed: this.sessions.size,
+      fileMarkers,
     });
 
     const spawnPromise = (async () => {
@@ -1247,6 +1293,10 @@ export class SubagentManager {
     this.disposed = true;
     activeManagers.delete(this);
     this.fileConflictGuard.clearAll();
+    for (const file of this.cliMarkerFiles.values()) {
+      try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
+    }
+    this.cliMarkerFiles.clear();
     for (const session of this.sessions.values()) {
       if (session.handle) {
         try { session.handle.abort(); } catch { /* ignore */ }

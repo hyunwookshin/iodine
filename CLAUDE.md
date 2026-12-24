@@ -347,6 +347,8 @@ The coding assistant can delegate subtasks to isolated child subagents via `fork
 
 The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
 
+When agents run in parallel, a `write_file` / `edit_file` leaves an ephemeral marker, and other agents' `read_file` / `write_file` / `edit_file` on that file fail until they pass `acknowledge_modified_by` naming the last modifier. Claude Code and Antigravity subagents are not blocked: they get a JSON file of others' markers to read before editing. See [`docs/subagents/file-conflicts.md`](docs/subagents/file-conflicts.md).
+
 #### Wake-up Timers
 
 The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `Timer fired (<duration>): <note>` message.

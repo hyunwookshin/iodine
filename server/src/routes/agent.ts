@@ -20,13 +20,13 @@ import { architectureGraphInitMessage, architectureGraphSystemPrompt } from '../
 import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
-import { isPlanning, planningTool } from '../services/planning';
+import { planningTool } from '../services/planning';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 import { TOOL_SCHEMAS } from '../services/fileTools';
 import type { AgentLoopOptions } from '../services/agentTools';
 import { SubagentManager } from '../services/subagents/subagentManager';
-import { FILE_CONFLICT_GUARDED_TOOLS, type GuardedFileToolName } from '../services/subagents/fileConflictGuard';
+import { shouldGuardParentFileCall, type GuardedFileToolName } from '../services/subagents/fileConflictGuard';
 import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
@@ -232,7 +232,7 @@ router.post('/agent/chat', async (req, res) => {
           }
           return subagentManager.executeToolForAgent(rootConversationId, 0, name, input, toolCallId);
         }
-        if (FILE_CONFLICT_GUARDED_TOOLS.has(name) && subagentManager && rootPath && !isPlanning(rootPath)) {
+        if (subagentManager && shouldGuardParentFileCall(rootPath, name, input)) {
           return subagentManager.executeFileToolForAgent(rootConversationId, name as GuardedFileToolName, input, toolCallId);
         }
         return undefined;
