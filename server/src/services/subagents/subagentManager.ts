@@ -359,6 +359,13 @@ export class SubagentManager {
     return Boolean(session && (session.activeTurn !== null || session.pendingHandle !== null));
   }
 
+  /** Display names of subagents still running a turn; they are aborted when the parent's turn ends. */
+  runningSubagentNames(): string[] {
+    return [...this.sessions.values()]
+      .filter(session => !this.isDeleted(session.record.id) && this.isSessionActive(session.record.id))
+      .map(session => this.agentDisplayName(session.record));
+  }
+
   private isDeleted(id: string): boolean {
     return this.suppressAllPersistence
       || this.deletedIds.has(this.options.rootConversationId)

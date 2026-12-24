@@ -362,6 +362,8 @@ The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the 
 
 The server only validates and announces timers. The client owns them, because the client starts turns.
 
+Subagents only run during the parent's turn, so `set_timer` is refused while any are still running (`timerRefusalForRunningSubagents`, checked in `routes/agent.ts`); the agent is told to use `wait_subagent` instead. Ending the turn on a timer used to abort them.
+
 #### Agent File Editing Tools
 
 The coding assistant has two tools for writing files, each suited to a different use case:

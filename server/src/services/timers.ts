@@ -66,3 +66,16 @@ export function blockingSleepSeconds(command: string): number {
   }
   return longest;
 }
+
+/**
+ * Subagents only run during the parent's turn, so ending the turn on a timer would abort them.
+ * Returns the error `set_timer` gives while any are running.
+ */
+export function timerRefusalForRunningSubagents(runningNames: readonly string[]): { content: string; preview: string; error: true } | undefined {
+  if (!runningNames.length) return undefined;
+  return {
+    content: `Timer not set: subagents are still running (${runningNames.join(', ')}). Ending your turn aborts them, because subagents only run during your turn. Call wait_subagent to wait for their results instead.`,
+    preview: 'Timer refused: subagents running',
+    error: true,
+  };
+}

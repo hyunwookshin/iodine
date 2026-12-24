@@ -164,6 +164,7 @@ You can delegate focused work to child subagents using \`fork_subagent\`, inspec
 - Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
 - You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers before concluding your reply. Use \`wait: true\` (default) to wait inline for a single subagent.
+- Subagents only run during your turn. Ending your turn, including to wait on \`set_timer\`, aborts any that are still running, so always wait for them with \`wait_subagent\` before you finish.
 - Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}${cliQuotaSection}${rolesSection}
 - Choose the most appropriate model for each subagent from the user's allowed subagent models:
 ${modelList}

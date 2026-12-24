@@ -21,6 +21,7 @@ import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
 import { planningTool } from '../services/planning';
+import { timerRefusalForRunningSubagents } from '../services/timers';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 import { TOOL_SCHEMAS } from '../services/fileTools';
@@ -206,6 +207,10 @@ router.post('/agent/chat', async (req, res) => {
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
     onToolIntercept: async (name, input, toolCallId) => {
+        if (name === 'set_timer') {
+          const refusal = timerRefusalForRunningSubagents(subagentManager?.runningSubagentNames() ?? []);
+          if (refusal) return refusal;
+        }
         if (SUBAGENT_ORCHESTRATION_TOOLS.has(name)) {
           if (!subagentManager) {
             return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };

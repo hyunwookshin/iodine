@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blockingSleepSeconds, formatDuration, parseTimerRequest } from '../src/services/timers';
+import { blockingSleepSeconds, formatDuration, parseTimerRequest, timerRefusalForRunningSubagents } from '../src/services/timers';
 
 describe('timer helpers', () => {
   it('finds standalone sleeps in shell commands', () => {
@@ -30,3 +30,17 @@ describe('timer helpers', () => {
     expect(formatDuration(5400)).toBe('1h 30m');
   });
 });
+
+describe('timerRefusalForRunningSubagents', () => {
+  it('allows a timer when no subagents are running', () => {
+    expect(timerRefusalForRunningSubagents([])).toBeUndefined();
+  });
+
+  it('refuses while subagents run, naming them and pointing to wait_subagent', () => {
+    const refusal = timerRefusalForRunningSubagents(['Server BFS (b9f0e4be)', 'Client wiring (d8277b60)']);
+    expect(refusal?.error).toBe(true);
+    expect(refusal?.content).toContain('Server BFS (b9f0e4be), Client wiring (d8277b60)');
+    expect(refusal?.content).toContain('wait_subagent');
+  });
+});
+
