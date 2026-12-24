@@ -54,7 +54,7 @@ Anthropic keys are also auto-detected from `~/.anthropic/api_key` (on Windows: `
 - **Mentor mode** — guided walkthroughs that open files, highlight lines, and explain one block at a time without making changes
 - **Live voice sessions** — real-time conversation via Gemini Live that reads files, navigates code, and drops a full transcript back into the chat
 - **Polished documentation** — cached per-file and per-directory summaries with a Markdown preview and table-of-contents sidebar
-- **System View** — interactive architecture graph generated from the codebase; nodes link back to source locations. In workspaces with more than 160 files, open a file to generate a focused graph of up to 160 nearby files, selected breadth-first through the folder tree.
+- **System View** — interactive architecture graph generated from the codebase; nodes link back to source locations. Keep several graphs per project: the one matching the files you have open is shown automatically, and new ones are generated from those files. In workspaces with more than 160 files, a graph covers up to 160 files found breadth-first from them.
 - Supports Anthropic Claude, OpenAI GPT, and Google Gemini
 
 ## Planning mode

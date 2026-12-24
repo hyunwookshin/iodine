@@ -553,10 +553,19 @@ export function WorkbenchLayout() {
     setActiveCommitHash(null);
   }, []);
 
-  const activeTabFile = openFiles.find(file => file.path === activeFilePath);
-  const graphAnchorPath = activeTabFile && !activeTabFile.isDirectory && !activeTabFile.isExternal
-    && !activeTabFile.isSettings && !activeTabFile.isUrl && !activeTabFile.plan
-    ? activeTabFile.path : null;
+  // Workspace files open in the editor pick which iogram is shown and seed new ones.
+  const iogramOpenFilesKey = openFiles
+    .filter(file => !file.isDirectory && !file.isExternal && !file.isSettings && !file.isUrl && !file.plan)
+    .map(file => `${file.path === activeFilePath ? 'A' : '-'}${file.isDirty ? 'D' : '-'}${file.path}`)
+    .join('\n');
+  const iogramOpenFiles = useMemo(
+    () => (iogramOpenFilesKey ? iogramOpenFilesKey.split('\n') : []).map(entry => ({
+      path: entry.slice(2),
+      active: entry[0] === 'A',
+      dirty: entry[1] === 'D',
+    })),
+    [iogramOpenFilesKey],
+  );
 
   // Check if preview button should be enabled
   const canPreview = !!activeFilePath && /\.(md|markdown)$/i.test(activeFilePath);
@@ -755,7 +764,7 @@ export function WorkbenchLayout() {
               animated={panelAnimated}
               workspacePath={workspacePath}
               activeFilePath={activeFilePath}
-              graphAnchorPath={graphAnchorPath}
+              iogramOpenFiles={iogramOpenFiles}
               onWorkspaceOpen={handleWorkspaceOpen}
               provider={provider}
               model={model}

@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef, type MouseEvent as RMouseEvent } from 'react';
 import Editor from '@monaco-editor/react';
-import type { SystemGraph, GraphNode, GraphEdge, GraphFileRef } from '../../api/files';
+import type { SystemGraph, GraphNode, GraphEdge, GraphFileRef, IogramContextInput, IogramContextTier, IogramSummary } from '../../api/files';
 import type { Provider } from '../../providers';
 import { SystemGraphCanvas, type SystemGraphCanvasHandle } from './SystemGraphCanvas';
+import { IogramMenu } from './IogramMenu';
 
 const API_BASE = import.meta.env.DEV ? 'http://localhost:3001' : '';
 
@@ -264,8 +265,6 @@ export interface SystemViewHandle {
 
 interface SystemViewProps {
   workspacePath: string | null;
-  /** Workspace file in the active editor tab; anchors a focused graph in large workspaces. */
-  activeFilePath: string | null;
   provider: Provider;
   model: string;
   graph: SystemGraph;
@@ -275,6 +274,23 @@ interface SystemViewProps {
   onGraphChange: (graph: SystemGraph) => void;
   onSave: (graph: SystemGraph) => Promise<void>;
   onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void;
+  /** Changes when a different iogram is loaded, so the editor re-initializes from `graph`. */
+  graphKey: number;
+  /** Saved iograms, newest first. */
+  iograms: readonly IogramSummary[];
+  /** The iogram shown; null shows the menu. */
+  selected: IogramSummary | null;
+  suggestion: { id: string; covers: boolean } | null;
+  contextTier: IogramContextTier;
+  /** The files to seed a new iogram with. */
+  getContextInput: () => Promise<IogramContextInput>;
+  /** Saves a generated graph as a new iogram and shows it. */
+  onCreate: (graph: SystemGraph, title?: string) => Promise<void>;
+  onSelect: (id: string) => void;
+  onShowMenu: () => void;
+  onDelete: (id: string) => void;
+  /** True while there are unsaved edits or a generation runs. */
+  onBusyChange?: (busy: boolean) => void;
 }
 
 type Selected = { type: 'node'; id: string } | { type: 'edge'; idx: number } | null;
@@ -282,7 +298,10 @@ type Selected = { type: 'node'; id: string } | { type: 'edge'; idx: number } | n
 const fileBasename = (p: string) => p.split('/').pop() ?? p;
 
 export const SystemView = forwardRef<SystemViewHandle, SystemViewProps>(
-function SystemView({ workspacePath, activeFilePath, provider, model, graph: savedGraph, graphLoaded: loaded, saving, saveError, onGraphChange, onSave, onNavigateToLine }, ref) {
+function SystemView({
+  workspacePath, provider, model, graph: savedGraph, graphLoaded: loaded, saving, saveError, onGraphChange, onSave, onNavigateToLine,
+  graphKey, iograms, selected: selectedIogram, suggestion, contextTier, getContextInput, onCreate, onSelect, onShowMenu, onDelete, onBusyChange,
+}, ref) {
 
   const [localGraph, setLocalGraph] = useState<SystemGraph>({ nodes: [], edges: [] });
   const [view, setView]             = useState<'graph' | 'json'>('graph');
@@ -308,10 +327,13 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
     setDirty(false);
     // Propagate the positioned graph so InlineSystemGraph starts in sync.
     onGraphChange(g);
-  // The shared graph is loaded once per workspace. Subsequent local edits are
-  // immediately published to the owner and must not reset this editor's dirty state.
+  // Re-initialize only when a different iogram is loaded. Local edits are published to the owner
+  // immediately and must not reset this editor's dirty state.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loaded]);
+  }, [loaded, graphKey]);
+
+  const busy = dirty || generating;
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
 
   // ── View switching ─────────────────────────────────────────────────────────
   const switchToJson = useCallback(() => {
@@ -374,7 +396,7 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
       const resp = await fetch(`${API_BASE}/api/system-graph/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, provider: provider.id, activeFile: activeFilePath }),
+        body: JSON.stringify({ model, provider: provider.id, ...(await getContextInput()) }),
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({})) as { error?: string };
@@ -403,8 +425,10 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
           try { payload = JSON.parse(dataStr); } catch { continue; }
 
           if (eventName === 'graph_scope') {
-            focus = { anchor: String(payload.anchor), fileCount: Number(payload.fileCount) };
-            setGenActivity(`Focusing on ${focus.anchor} (${focus.fileCount} nearby files)`);
+            if (typeof payload.anchor === 'string') {
+              focus = { anchor: payload.anchor, fileCount: Number(payload.fileCount) };
+              setGenActivity(`Focusing on ${focus.anchor} (${focus.fileCount} nearby files)`);
+            }
           } else if (eventName === 'text_delta') {
             accumulated += payload.text as string;
           } else if (eventName === 'tool_call') {
@@ -421,15 +445,15 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
             const end = stripped.lastIndexOf('}');
             const clean = start !== -1 && end > start ? stripped.slice(start, end + 1) : stripped;
             try {
-              const parsed = JSON.parse(clean) as SystemGraph;
+              const { title, ...parsed } = JSON.parse(clean) as SystemGraph & { title?: unknown };
               // Only the server decides whether a graph is focused.
               const g = ensurePositions({ ...parsed, focus });
               setLocalGraph(g);
-              onGraphChange(g);
               setJsonText(JSON.stringify(g, null, 2));
               setView('graph');
-              setDirty(true);
               setJsonError(null);
+              // Each generation is a new iogram; the others are kept.
+              await onCreate(g, typeof title === 'string' ? title : undefined);
               result = g;
             } catch (e) {
               setJsonError(`Generated JSON is invalid: ${(e as Error).message}`);
@@ -446,7 +470,7 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
       setGenActivity('');
     }
     return result;
-  }, [generating, workspacePath, activeFilePath, model, provider, onGraphChange]);
+  }, [generating, workspacePath, getContextInput, model, provider, onCreate]);
 
   // ── File reference navigation ──────────────────────────────────────────────
   const handleFileRefClick = useCallback((f: GraphFileRef) => {
@@ -631,18 +655,30 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
         height: 35, display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px',
         borderBottom: '1px solid var(--color-border)', flexShrink: 0,
       }}>
-        <button style={view === 'graph' ? btnActive : btnBase}
-          onClick={view === 'json' ? switchToGraph : undefined}>
-          ◈ Graph
+        <button style={selectedIogram ? btnBase : btnActive} onClick={selectedIogram ? onShowMenu : undefined}
+          title="All iograms for this workspace">
+          ☰ Iograms{iograms.length ? ` (${iograms.length})` : ''}
         </button>
-        <button style={view === 'json' ? btnActive : btnBase}
-          onClick={view === 'graph' ? switchToJson : undefined}>
-          {'{ }'} JSON
-        </button>
+        {selectedIogram && (
+          <>
+            <button style={view === 'graph' ? btnActive : btnBase}
+              onClick={view === 'json' ? switchToGraph : undefined}>
+              ◈ Graph
+            </button>
+            <button style={view === 'json' ? btnActive : btnBase}
+              onClick={view === 'graph' ? switchToJson : undefined}>
+              {'{ }'} JSON
+            </button>
+            <span title={`Updated ${new Date(selectedIogram.updatedAt).toLocaleString()}`}
+              style={{ fontSize: 11, color: 'var(--color-text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+              {selectedIogram.title}
+            </span>
+          </>
+        )}
 
         <div style={{ flex: 1 }} />
 
-        {view === 'graph' && (
+        {selectedIogram && view === 'graph' && (
           <button style={btnBase} onClick={doAutoLayout} title="Re-run force-directed layout">
             ↺ Layout
           </button>
@@ -652,19 +688,19 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
           style={{ ...btnBase, color: generating ? undefined : '#c8a870', borderColor: generating ? undefined : '#c8a87040' }}
           onClick={handleGenerate}
           disabled={generating || !workspacePath}
-          title={workspacePath ? 'Explore workspace and generate graph with AI' : 'Open a workspace first'}
+          title={workspacePath ? 'Generate a new iogram from the files you have open' : 'Open a workspace first'}
         >
           {generating ? '… Analyzing' : 'Generate'}
         </button>
 
-        <button
+        {selectedIogram && <button
           style={{ ...btnBase, color: dirty ? '#4ec9b0' : undefined, borderColor: dirty ? '#4ec9b040' : undefined }}
           onClick={doSave}
           disabled={saving || (!dirty && view !== 'json')}
           title="Save graph to disk"
         >
           {saving ? '…' : '✓ Save'}
-        </button>
+        </button>}
       </div>
 
       {/* Activity status while generating */}
@@ -708,6 +744,9 @@ function SystemView({ workspacePath, activeFilePath, provider, model, graph: sav
           color: 'var(--color-text-secondary)', fontSize: 12, padding: 20, textAlign: 'center' }}>
           No workspace open. Open a folder to use the System View.
         </div>
+      ) : !selectedIogram ? (
+        <IogramMenu iograms={iograms} suggestion={suggestion} contextTier={contextTier} generating={generating}
+          onSelect={onSelect} onDelete={onDelete} onGenerate={() => { void handleGenerate(); }} />
       ) : view === 'json' ? (
         /* ── JSON editor ──────────────────────────────────────────────────── */
         <div style={{ flex: 1, overflow: 'hidden' }}>

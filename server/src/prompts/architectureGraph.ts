@@ -1,9 +1,19 @@
-export const architectureGraphSystemPrompt = (workspacePath: string, focus?: { anchor: string; files: readonly string[] }): string => `You are a professional system architecture diagram generator with access to the user's project files.
+/**
+ * `seeds` are the files the user is looking at (open tabs, else files agents touched, else recent
+ * commits), most important first. A large workspace gets a `focus`: the breadth-first file list
+ * around them that the model may read.
+ */
+export const architectureGraphSystemPrompt = (
+  workspacePath: string,
+  focus?: { anchor: string; files: readonly string[] },
+  seeds: readonly string[] = [],
+): string => `You are a professional system architecture diagram generator with access to the user's project files.
 Workspace: ${workspacePath}
-
+${seeds.length ? `The user is currently working with these files (most important first): ${JSON.stringify(seeds.slice(0, 20))}. The diagram should reflect the code they see: make sure the components these files belong to, and how they connect, are represented and reference these files.
+` : ''}
 Your task:
-${focus ? `1. Build a focused architecture diagram of the area around ${JSON.stringify(focus.anchor)}, not the whole workspace.
-2. Use read_file to inspect the anchor first and then the most relevant nearby files from this breadth-first list of workspace-relative paths: ${JSON.stringify(focus.files)}.
+${focus ? `1. Build a focused architecture diagram of the area around ${JSON.stringify(focus.anchor)}${seeds.length > 1 ? ' and the other files listed above' : ''}, not the whole workspace.
+2. Use read_file to inspect those files first and then the most relevant nearby files from this breadth-first list of workspace-relative paths: ${JSON.stringify(focus.files)}.
 3. Base the diagram and source references only on inspected files in this list. Use fewer components if needed; do not invent details about the rest of the workspace.` : `1. Use list_directory and read_file tools to thoroughly explore the workspace and understand the system architecture.
 2. Inspect key architectural files: package.json, README, configuration files, main entry points, routing layers, core services, data stores, and external integrations.
 3. Generate a clean, high-signal system architecture diagram representing the actual subsystems and data flows.`}
@@ -12,6 +22,7 @@ When you have finished exploring, your ENTIRE response must be a single raw JSON
 
 JSON schema (do not include x/y coordinates):
 {
+  "title": "Short name for the area shown, 2-6 words (e.g. \"Agent chat and subagents\")",
   "nodes": [
     {
       "id": "lowercase-id",

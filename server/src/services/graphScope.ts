@@ -17,7 +17,7 @@ const BINARY_EXTENSIONS = new Set([
   '.sqlite', '.db',
 ]);
 
-type FocusedScope = { root: string; realRoot: string; anchor: string; files: readonly string[] };
+type FocusedScope = { root: string; realRoot: string; anchor: string; seeds: readonly string[]; files: readonly string[] };
 type GraphScope = { kind: 'full' } | { kind: 'needs-file' } | ({ kind: 'focused' } & FocusedScope);
 
 /** Which workspace files count toward the limit and can appear in a focused graph. */
@@ -88,26 +88,36 @@ function isRegularWorkspaceFile(root: string, realRoot: string, rel: string): bo
 
 /**
  * Small workspaces get a full graph. Larger ones get a graph of up to GRAPH_FILE_LIMIT files
- * found breadth-first from the open file, or are refused when no workspace file is open.
- * Gitignored, binary and clutter files neither count toward the limit nor appear in the list.
+ * found breadth-first from the seed files (what the user is looking at, most important first),
+ * or are refused when there is no valid seed. Gitignored, binary and clutter files neither count
+ * toward the limit nor appear in the list.
  */
-export async function selectGraphScope(workspace: string, activeFile: unknown): Promise<GraphScope> {
+export async function selectGraphScope(workspace: string, seedFiles: readonly unknown[]): Promise<GraphScope> {
   const root = resolve(workspace);
   const filter = await buildFilter(root);
   if (!exceedsLimit(root, filter)) return { kind: 'full' };
 
-  // The open file is always the anchor, even if the filter would skip it: the user chose it.
-  const anchor = workspaceFilePath(root, activeFile);
-  if (!anchor) return { kind: 'needs-file' };
   let realRoot: string;
   try { realRoot = realpathSync(root); } catch { return { kind: 'needs-file' }; }
-  if (!isRegularWorkspaceFile(root, realRoot, anchor)) return { kind: 'needs-file' };
+  // Seeds are always included, even if the filter would skip them: the user chose them.
+  const seeds: string[] = [];
+  for (const seed of seedFiles) {
+    const rel = workspaceFilePath(root, seed);
+    if (rel && !seeds.includes(rel) && isRegularWorkspaceFile(root, realRoot, rel)) seeds.push(rel);
+    if (seeds.length >= GRAPH_FILE_LIMIT) break;
+  }
+  if (!seeds.length) return { kind: 'needs-file' };
+  const anchor = seeds[0];
 
-  // All files are leaves. Visiting directories by distance (including parent
+  // All files are leaves. Visiting directories by distance from the seeds (including parent
   // links) and emitting their immediate files gives BFS order without queuing leaves.
-  const files = [anchor];
-  const dirs = [dirname(join(root, anchor))];
-  const visited = new Set(dirs);
+  const files = [...seeds];
+  const dirs: string[] = [];
+  const visited = new Set<string>();
+  for (const seed of seeds) {
+    const dir = dirname(join(root, seed));
+    if (!visited.has(dir)) { visited.add(dir); dirs.push(dir); }
+  }
   const enqueue = (dir: string) => {
     if (visited.has(dir)) return;
     visited.add(dir);
@@ -120,13 +130,13 @@ export async function selectGraphScope(workspace: string, activeFile: unknown): 
       const path = join(dir, entry.name);
       const rel = relative(root, path);
       if (entry.isDirectory() && filter.dir(rel, entry.name)) enqueue(path);
-      if (!entry.isFile() || rel === anchor || !filter.file(rel, entry.name)) continue;
+      if (!entry.isFile() || seeds.includes(rel) || !filter.file(rel, entry.name)) continue;
       files.push(rel);
       if (files.length === GRAPH_FILE_LIMIT) break;
     }
     if (dir !== root) enqueue(dirname(dir));
   }
-  return { kind: 'focused', root, realRoot, anchor, files };
+  return { kind: 'focused', root, realRoot, anchor, seeds, files };
 }
 
 export function focusedGraphTools(scope: FocusedScope) {

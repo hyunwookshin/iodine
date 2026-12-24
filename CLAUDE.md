@@ -593,6 +593,20 @@ activeFilePath changes (editor tab switch)
 
 The inline card is not stored as a conversation message. It is for architecture inspection and source navigation only; generation, save, JSON editing, auto-layout, and node dragging stay in Iogram.
 
+#### System View — Multiple Iograms
+
+A workspace can have several iograms, and the System View shows the one that reflects the code the user is looking at.
+
+| File | Role |
+|------|------|
+| `server/src/services/iogramStore.ts` | One JSON file per iogram under `~/.iodine/<workspace-md5>/iograms/`, with id, title, timestamps and graph. The old single `system-graph.json` is migrated once (renamed `.migrated`). `graphFiles` normalizes node/edge file refs to workspace-relative paths. |
+| `server/src/services/iogramMatch.ts` | `resolveIogramContext` picks the first non-empty tier: open tabs (active 3, unsaved 2, others 1), else files agents touched (sent by the client), else files from the last 5 commits. `rankIograms` scores each iogram: 1 per referenced file, 0.5 for a file in a referenced folder, less for a shared ancestor; ties go to the more focused iogram, then the newest. `covers` means at least one file is referenced or shares a folder. |
+| `server/src/routes/files.ts` | `POST /api/iograms/select` (list newest first plus suggestion), `GET`/`PUT`/`DELETE /api/iograms/:id`, `POST /api/iograms`. |
+| `server/src/routes/agent.ts`, `services/graphScope.ts`, `prompts/architectureGraph.ts` | Generation is seeded with the same context tier: the prompt names the seed files, and large workspaces BFS from all of them. The model returns a `title`. |
+| `server/src/routes/aiSummary.ts` | File summaries use the iogram that best covers the file as architecture context. |
+| `client/src/hooks/useIograms.ts` | Sends the open tabs (or agent-touched files when none are open), shows the suggestion only when open tabs are covered, otherwise the menu. A pick from the menu sticks until the open files change; unsaved edits or a running generation pause switching. |
+| `client/src/components/right/IogramMenu.tsx`, `SystemView.tsx` | The menu lists iograms with timestamps, the suggestion first, and delete. Generate always adds a new iogram. |
+
 #### System View — Auto-open on AI Summary
 
 Whenever the user opens the AI summary view (clicks **Generate Summary** or **View Summary** in the editor), the right panel automatically switches to the System View (Iogram) tab. This happens regardless of whether a system diagram has been generated — the tab simply becomes visible so the user can see it.

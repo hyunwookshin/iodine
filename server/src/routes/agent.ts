@@ -31,6 +31,7 @@ import {
 import { isValidId } from '../services/conversationStore';
 
 import { GRAPH_FILE_LIMIT, focusedGraphTools, selectGraphScope } from '../services/graphScope';
+import { parseContextInput, resolveIogramContext } from '../services/iogramMatch';
 
 const router = Router();
 
@@ -275,14 +276,15 @@ router.post('/agent/subagents/stop', (req, res) => {
 // ── System graph generation (agentic — reads the actual workspace) ────────────
 
 router.post('/system-graph/generate', async (req, res) => {
-  const { model, provider: providerId, activeFile } = (req.body ?? {}) as {
-    model?: string; provider?: string; activeFile?: unknown;
-  };
+  const { model, provider: providerId } = (req.body ?? {}) as { model?: string; provider?: string };
 
   const workspace = rootPath;
   if (!workspace) return res.status(400).json({ error: 'No workspace is open' });
 
-  const scope = await selectGraphScope(workspace, activeFile);
+  // Seed the graph with what the user is looking at: open tabs, else agent-touched files, else recent commits.
+  const context = await resolveIogramContext(workspace, parseContextInput(req.body));
+  const seeds = context.files.map(file => file.path);
+  const scope = await selectGraphScope(workspace, seeds);
   if (scope.kind === 'needs-file') {
     return res.status(400).json({ error: `This workspace has more than ${GRAPH_FILE_LIMIT} files. Open a workspace file and Generate again to build a focused iogram.` });
   }
@@ -302,12 +304,14 @@ router.post('/system-graph/generate', async (req, res) => {
     anchor: scope.anchor.split(sep).join('/'),
     files: scope.files.map(file => file.split(sep).join('/')),
   } : undefined;
-  const graphSystemPrompt = architectureGraphSystemPrompt(workspace, focus);
+  const graphSystemPrompt = architectureGraphSystemPrompt(workspace, focus, seeds);
   const initMessage = focus ? 'Generate the focused architecture diagram in JSON.' : architectureGraphInitMessage;
   const options = scope.kind === 'focused' ? focusedGraphTools(scope) : undefined;
-  if (focus) {
-    res.write(`event: graph_scope\ndata: ${JSON.stringify({ anchor: focus.anchor, fileCount: focus.files.length })}\n\n`);
-  }
+  res.write(`event: graph_scope\ndata: ${JSON.stringify({
+    tier: context.tier,
+    seedCount: seeds.length,
+    ...(focus ? { anchor: focus.anchor, fileCount: focus.files.length } : {}),
+  })}\n\n`);
 
   try {
     const args = [selectedModel, res, abortSignal, null, graphSystemPrompt, undefined, undefined, options] as const;

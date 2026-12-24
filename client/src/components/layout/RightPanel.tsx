@@ -8,7 +8,7 @@ import { BuildAssistant } from '../right/BuildAssistant';
 import { MeetingWhiteboard } from '../right/MeetingWhiteboard';
 import type { Provider } from '../../providers';
 import type { FileNode, UIBlock } from '../../types';
-import { useSystemGraph } from '../../hooks/useSystemGraph';
+import { useIograms, type IogramOpenFile } from '../../hooks/useIograms';
 import type { SystemGraph } from '../../api/files';
 
 type RightTab = 'assistant' | 'build' | 'system';
@@ -40,7 +40,8 @@ interface RightPanelProps {
   animated?: boolean;
   workspacePath: string | null;
   activeFilePath: string | null;
-  graphAnchorPath: string | null;
+  /** Workspace files open in the editor; they pick which iogram is shown and seed new ones. */
+  iogramOpenFiles: readonly IogramOpenFile[];
   onWorkspaceOpen: (path: string) => void;
   provider: Provider;
   model: string;
@@ -80,13 +81,16 @@ interface RightPanelProps {
 }
 
 export const RightPanel = forwardRef<RightPanelHandle, RightPanelProps>(
-function RightPanel({ width, animated, workspacePath, activeFilePath, graphAnchorPath, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
+function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpenFiles, onWorkspaceOpen, provider, model, setProvider, setModel, getEditorContext, runCommandInTerminal, contextNodes, onRemoveContextNode, onClearContextNodes, onNavigateToLine, onOpenUrl, activeSystemNode, onUserTyping, onMessageSent, onAssistantBusyChange, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onConversationsRefresh, onSummaryRequest, commitDiffContext, onClearCommitDiffContext, meetingActive, onMeetingStart, meetingError, whiteboardContent, onWhiteboardAppend, onWhiteboardClear }, ref) {
   const [activeTab, setActiveTab] = useState<RightTab>('assistant');
   const panelRef             = useRef<HTMLDivElement>(null);
   const pulseAutoStopRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
   const systemViewRef        = useRef<SystemViewHandle>(null);
   const codingAssistantRef   = useRef<CodingAssistantHandle>(null);
-  const { graph, setGraph, loaded: graphLoaded, saving: graphSaving, saveError: graphSaveError, save: saveGraph } = useSystemGraph(workspacePath);
+  // Unsaved edits or a generation in progress keep the shown iogram from switching under the user.
+  const [systemViewBusy, setSystemViewBusy] = useState(false);
+  const iograms = useIograms(workspacePath, iogramOpenFiles, systemViewBusy);
+  const { graph, setGraph } = iograms;
   const handleGraphChange = useCallback((nextGraph: SystemGraph) => setGraph(nextGraph), [setGraph]);
 
   useEffect(() => {
@@ -272,9 +276,12 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, graphAncho
 
       {/* Tab content - keep all components mounted to preserve state */}
       <div style={{ flex: 1, display: activeTab === 'system' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>
-        <SystemView ref={systemViewRef} workspacePath={workspacePath} activeFilePath={graphAnchorPath} provider={provider} model={model}
-          graph={graph} graphLoaded={graphLoaded} saving={graphSaving} saveError={graphSaveError}
-          onGraphChange={handleGraphChange} onSave={saveGraph} onNavigateToLine={onNavigateToLine} />
+        <SystemView ref={systemViewRef} workspacePath={workspacePath} provider={provider} model={model}
+          graph={graph} graphKey={iograms.graphKey} graphLoaded={iograms.loaded} saving={iograms.saving} saveError={iograms.saveError}
+          onGraphChange={handleGraphChange} onSave={iograms.save} onNavigateToLine={onNavigateToLine}
+          iograms={iograms.iograms} selected={iograms.selected} suggestion={iograms.suggestion} contextTier={iograms.contextTier}
+          getContextInput={iograms.contextInput} onCreate={iograms.create} onSelect={iograms.select}
+          onShowMenu={iograms.showMenu} onDelete={iograms.remove} onBusyChange={setSystemViewBusy} />
       </div>
 
       <div style={{ flex: 1, display: activeTab === 'build' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>

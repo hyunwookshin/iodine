@@ -8,6 +8,8 @@ import OpenAI from 'openai';
 import { GoogleGenAI } from '@google/genai';
 import { rootPath } from '../state';
 import { validatePath } from '../services/fileSystem';
+import { listIograms, readIogram, toWorkspaceRelative } from '../services/iogramStore';
+import { rankIograms } from '../services/iogramMatch';
 import { loadApiKey } from '../services/anthropicAgent';
 import { loadOpenAIKey } from '../services/openaiAgent';
 import { loadGeminiKey } from '../services/geminiAgent';
@@ -98,11 +100,12 @@ router.post('/ai-summary/generate', async (req, res) => {
     ? fileContent.slice(0, MAX_CHARS) + '\n\n[... content truncated at 80 000 characters ...]'
     : fileContent;
 
-  // Load system graph if present (only when there is a real workspace)
-  const wh        = crypto.createHash('md5').update(effectiveRoot).digest('hex');
-  const graphPath = path.join(os.homedir(), '.iodine', wh, 'system-graph.json');
-  let graphText   = '';
-  try { graphText = await fs.promises.readFile(graphPath, 'utf-8'); } catch { /* no graph */ }
+  // Use the iogram that best covers this file as architecture context, if any does.
+  let graphText = '';
+  const relPath = toWorkspaceRelative(effectiveRoot, filePath);
+  const [best] = relPath ? rankIograms(listIograms(effectiveRoot), [{ path: relPath, weight: 1 }]) : [];
+  const iogram = best?.covers ? readIogram(effectiveRoot, best.id) : null;
+  if (iogram) graphText = JSON.stringify(iogram.graph, null, 2);
 
   const selectedProvider = providerId || 'anthropic';
   const selectedModel    = model      || lowestRankedModel(selectedProvider);

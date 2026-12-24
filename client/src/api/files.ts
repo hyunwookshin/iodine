@@ -340,17 +340,59 @@ export interface SystemGraph {
   focus?: { anchor: string; fileCount: number };
 }
 
-export async function fetchSystemGraph(): Promise<SystemGraph | null> {
-  const data = await request<{ graph: SystemGraph | null }>('/api/system-graph');
-  return data.graph;
+export interface IogramSummary {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  nodeCount: number;
 }
 
-export async function putSystemGraph(graph: SystemGraph): Promise<void> {
-  await request('/api/system-graph', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ graph }),
-  });
+export interface IogramRecord extends Omit<IogramSummary, 'nodeCount'> {
+  graph: SystemGraph;
+}
+
+/** What the user is looking at, used to pick and generate iograms. */
+export interface IogramContextInput {
+  openFiles: { path: string; active?: boolean; dirty?: boolean }[];
+  /** Files agents touched; only sent when no file is open. */
+  agentFiles?: string[];
+}
+
+/** Which files the server matched on: open tabs, agent-touched files, or recent commits. */
+export type IogramContextTier = 'open' | 'agent' | 'commits' | null;
+
+export interface IogramSelection {
+  iograms: IogramSummary[];
+  context: { tier: IogramContextTier; fileCount: number };
+  /** Best match; `covers` is false when no iogram references any context file or its folder. */
+  suggestion: { id: string; covers: boolean } | null;
+}
+
+const jsonInit = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+});
+
+export function selectIograms(context: IogramContextInput): Promise<IogramSelection> {
+  return request<IogramSelection>('/api/iograms/select', jsonInit('POST', context));
+}
+
+export async function fetchIogram(id: string): Promise<IogramRecord> {
+  return (await request<{ iogram: IogramRecord }>(`/api/iograms/${encodeURIComponent(id)}`)).iogram;
+}
+
+export async function createIogram(graph: SystemGraph, title?: string): Promise<IogramRecord> {
+  return (await request<{ iogram: IogramRecord }>('/api/iograms', jsonInit('POST', { graph, title }))).iogram;
+}
+
+export async function updateIogram(id: string, graph: SystemGraph): Promise<IogramRecord> {
+  return (await request<{ iogram: IogramRecord }>(`/api/iograms/${encodeURIComponent(id)}`, jsonInit('PUT', { graph }))).iogram;
+}
+
+export async function deleteIogram(id: string): Promise<void> {
+  await request(`/api/iograms/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 /** Download the current workspace's ~/.iodine/<md5>/ cache as a zip file. */

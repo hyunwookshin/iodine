@@ -7,6 +7,8 @@ import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import { buildTree, readFileContent, writeFileContent, readExternalFile, writeExternalFile, resolveWorkspacePath, validatePath } from '../services/fileSystem';
 import { rootPath, setRootPath, clearRootPath } from '../state';
+import { deleteIogram, isStoredGraph, listIograms, readIogram, saveIogram } from '../services/iogramStore';
+import { parseContextInput, rankIograms, resolveIogramContext } from '../services/iogramMatch';
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -1022,30 +1024,47 @@ router.get('/files/watch', (req, res) => {
   });
 });
 
-// ── System graph ──────────────────────────────────────────────────────────────
+// ── Iograms (saved architecture graphs) ───────────────────────────────────────
 
-function graphFilePath(root: string): string {
-  const md5 = crypto.createHash('md5').update(root).digest('hex');
-  return path.join(os.homedir(), '.iodine', md5, 'system-graph.json');
-}
-
-router.get('/system-graph', async (_req, res) => {
-  if (!rootPath) return res.json({ graph: null });
-  try {
-    const data = await fs.promises.readFile(graphFilePath(rootPath), 'utf-8');
-    return res.json({ graph: JSON.parse(data) });
-  } catch {
-    return res.json({ graph: null });
-  }
+/**
+ * Lists iograms newest first and suggests the one that best matches what the user is looking at:
+ * open tabs, else agent-touched files, else files from recent commits. `suggestion.covers` is
+ * false when no iogram references any context file or its folder.
+ */
+router.post('/iograms/select', async (req, res) => {
+  if (!rootPath) return res.json({ iograms: [], context: { tier: null, fileCount: 0 }, suggestion: null });
+  const root = rootPath;
+  const summaries = listIograms(root);
+  const context = await resolveIogramContext(root, parseContextInput(req.body));
+  const [best] = rankIograms(summaries, context.files);
+  return res.json({
+    iograms: summaries.map(({ files: _files, ...summary }) => summary),
+    context: { tier: context.tier, fileCount: context.files.length },
+    suggestion: best ? { id: best.id, covers: best.covers } : null,
+  });
 });
 
-router.put('/system-graph', async (req, res) => {
+router.get('/iograms/:id', (req, res) => {
   if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
-  const { graph } = req.body as { graph: unknown };
-  const fp = graphFilePath(rootPath);
-  await fs.promises.mkdir(path.dirname(fp), { recursive: true });
-  await fs.promises.writeFile(fp, JSON.stringify(graph, null, 2), 'utf-8');
-  return res.json({ ok: true });
+  const iogram = readIogram(rootPath, req.params.id);
+  return iogram ? res.json({ iogram }) : res.status(404).json({ error: 'Iogram not found' });
+});
+
+function saveIogramRequest(req: import('express').Request, res: import('express').Response, id?: string) {
+  if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
+  const { graph, title } = (req.body ?? {}) as { graph?: unknown; title?: unknown };
+  if (!isStoredGraph(graph)) return res.status(400).json({ error: 'graph with nodes and edges is required' });
+  if (id && !readIogram(rootPath, id)) return res.status(404).json({ error: 'Iogram not found' });
+  const iogram = saveIogram(rootPath, { id, graph, title: typeof title === 'string' ? title : undefined });
+  return res.json({ iogram });
+}
+
+router.post('/iograms', (req, res) => saveIogramRequest(req, res));
+router.put('/iograms/:id', (req, res) => saveIogramRequest(req, res, req.params.id));
+
+router.delete('/iograms/:id', (req, res) => {
+  if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
+  return deleteIogram(rootPath, req.params.id) ? res.json({ ok: true }) : res.status(404).json({ error: 'Iogram not found' });
 });
 
 export default router;
