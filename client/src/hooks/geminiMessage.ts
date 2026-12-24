@@ -224,7 +224,9 @@ export function formatDiffJumpOutput(jump: DiffJump): string {
     'To show another section, call open_file again with that line.';
 }
 
-export const GEMINI_LIVE_MODEL = 'models/gemini-3.8-live';
+// Google's recommended production Live model (GA, Dec 2026). On the Bidi API it doesn't accept
+// `history_config` or model-role turns, so prior conversation goes in the system instruction.
+export const GEMINI_LIVE_MODEL = 'models/gemini-live-1';
 export const GEMINI_VOICE = 'Aoede';
 
 type ServerContent = {

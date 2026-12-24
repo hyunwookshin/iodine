@@ -90,8 +90,7 @@ These are fixed, outside the pickers. Check them when a provider retires a model
 |------|-------|
 | `server/src/routes/tts.ts`, `client/src/components/right/CodingAssistant.tsx` | Gemini TTS (`gemini-2.5-flash-preview-tts`) |
 | `server/src/routes/stt.ts` | Gemini transcription (`gemini-2.5-flash`) |
-| `client/src/hooks/geminiMessage.ts` | `GEMINI_LIVE_MODEL` (Live Meeting) |
-| `server/src/routes/meeting.ts` | OpenAI realtime model |
+| `client/src/hooks/geminiMessage.ts` | `GEMINI_LIVE_MODEL` (Live Meeting). Check the new model page's Bidi API limits (e.g. `gemini-live-1` rejects `history_config` and model-role turns) and the transcription config, then hold a short real meeting. |
 
 ## Deprecating a model safely
 
