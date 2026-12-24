@@ -66,9 +66,11 @@ function SectionHeader({ open, onToggle, title, count }: {
       onClick={onToggle}
       style={{
         display: 'flex', alignItems: 'center', gap: 4,
-        padding: '4px 8px', cursor: 'pointer',
+        padding: '5px 8px', cursor: 'pointer',
         fontSize: 11, fontWeight: 700, letterSpacing: '0.06em',
         textTransform: 'uppercase', color: 'var(--color-text-secondary)',
+        background: 'var(--color-bg-subtle)',
+        borderRadius: 'var(--radius-xs)',
         userSelect: 'none',
       }}
     >
@@ -522,7 +524,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
       <div style={{
         height: 'var(--sidebar-header-height)',
         display: 'flex', alignItems: 'center',
-        padding: '0 12px', borderBottom: '1px solid var(--color-border)',
+        padding: '0 12px',
+        background: 'var(--color-bg-tab-inactive)',
         flexShrink: 0, gap: 6,
       }}>
         <span style={{
@@ -700,8 +703,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
               />
             </div>
 
-            {/* divider */}
-            <div style={{ height: 1, background: 'var(--color-border)', margin: '8px 0 0' }} />
+            {/* tonal spacing between working tree changes and repository metadata */}
+            <div aria-hidden="true" style={{ height: 8, marginTop: 4, background: 'var(--color-bg-subtler)' }} />
 
             {/* branch tree */}
             <div style={{ marginTop: 4 }}>

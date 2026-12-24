@@ -233,7 +233,9 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
           height: 35,
           display: 'flex',
           alignItems: 'stretch',
-          borderBottom: '1px solid var(--color-border)',
+          gap: 3,
+          padding: 3,
+          background: 'var(--color-bg-tab-inactive)',
           flexShrink: 0,
         }}
       >
@@ -246,12 +248,14 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
           return (
             <button
               key={tab.id}
+              className="right-panel-tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => { if (!locked) setActiveTab(tab.id); }}
               disabled={locked}
               style={{
-                background: 'none',
+                background: activeTab === tab.id ? 'var(--color-bg-right-panel)' : 'transparent',
                 border: 'none',
-                borderBottom: activeTab === tab.id ? '2px solid var(--color-accent, #0e639c)' : '2px solid transparent',
+                borderRadius: 'var(--radius-sm)',
                 cursor: locked ? 'not-allowed' : 'pointer',
                 padding: '0 12px',
                 fontSize: 11,

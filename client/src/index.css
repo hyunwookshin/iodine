@@ -203,6 +203,20 @@ button {
     color var(--transition-fast), box-shadow var(--transition-fast), opacity var(--transition-fast);
 }
 
+.right-panel-tab {
+  justify-content: center;
+  transition: background-color var(--transition-fast), color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+.right-panel-tab:hover:not(:disabled):not([aria-selected='true']) {
+  background: var(--color-bg-hover) !important;
+}
+.right-panel-tab:focus-visible {
+  position: relative;
+  z-index: 1;
+  box-shadow: var(--focus-ring);
+}
+
 input, select, textarea {
   font-family: inherit;
   font-size: inherit;
