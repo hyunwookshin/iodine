@@ -66,8 +66,27 @@ export function ContextPanel({ workspacePath, activeFilePath, refreshKey, contex
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px 6px', flexShrink: 0, borderBottom: '1px solid var(--color-border)' }}>
-        <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.12em', color: 'var(--color-text-secondary)', textTransform: 'uppercase', userSelect: 'none', opacity: 0.6 }}>
+      <div style={{
+        height: 'var(--sidebar-header-height)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        padding: '0 12px',
+        background: 'var(--color-bg-tab-inactive)',
+        flexShrink: 0,
+        gap: 6,
+      }}>
+        <span style={{
+          fontSize: 11,
+          fontWeight: 700,
+          letterSpacing: '0.08em',
+          color: 'var(--color-text-primary)',
+          textTransform: 'uppercase',
+          userSelect: 'none',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+        }}>
           Context
         </span>
         <button
@@ -75,7 +94,7 @@ export function ContextPanel({ workspacePath, activeFilePath, refreshKey, contex
           onClick={() => void refresh()}
           disabled={loading || !workspacePath}
           title="Rescan past conversations"
-          style={{ background: 'transparent', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '1px 7px', fontSize: 11, color: 'var(--color-text-primary)', cursor: loading || !workspacePath ? 'default' : 'pointer', opacity: loading || !workspacePath ? 0.6 : 1 }}
+          style={{ flexShrink: 0, background: 'transparent', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '1px 7px', fontSize: 11, color: 'var(--color-text-primary)', cursor: loading || !workspacePath ? 'default' : 'pointer', opacity: loading || !workspacePath ? 0.6 : 1 }}
         >
           {loading ? 'Refreshing…' : 'Refresh'}
         </button>

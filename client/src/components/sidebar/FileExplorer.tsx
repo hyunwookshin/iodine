@@ -258,8 +258,9 @@ export function FileExplorer({
           alignItems: 'center',
           justifyContent: 'space-between',
           padding: '0 8px 0 12px',
-          borderBottom: '1px solid var(--color-border)',
+          background: 'var(--color-bg-tab-inactive)',
           flexShrink: 0,
+          gap: 6,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', overflow: 'hidden', minWidth: 0 }}>

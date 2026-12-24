@@ -81,18 +81,23 @@ export function OutlinePanel({ content, activeHeadingId, onNavigate }: OutlinePa
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
       {/* Header */}
       <div style={{
-        padding: '8px 12px 6px',
-        fontSize: 10,
-        fontWeight: 700,
-        letterSpacing: '0.12em',
-        color: 'var(--color-text-secondary)',
-        textTransform: 'uppercase',
-        userSelect: 'none',
+        height: 'var(--sidebar-header-height)',
+        display: 'flex',
+        alignItems: 'center',
+        padding: '0 12px',
+        background: 'var(--color-bg-tab-inactive)',
         flexShrink: 0,
-        borderBottom: '1px solid var(--color-border)',
-        opacity: 0.6,
       }}>
-        IOPEDIA
+        <span style={{
+          fontSize: 11,
+          fontWeight: 700,
+          letterSpacing: '0.08em',
+          color: 'var(--color-text-primary)',
+          textTransform: 'uppercase',
+          userSelect: 'none',
+        }}>
+          IOPEDIA
+        </span>
       </div>
 
       {/* Content */}
