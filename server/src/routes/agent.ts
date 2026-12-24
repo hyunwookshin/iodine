@@ -1,18 +1,7 @@
 import { Router } from 'express';
 import { randomUUID } from 'crypto';
-import { writeFileSync, unlinkSync } from 'fs';
-import { join, sep } from 'path';
-import { tmpdir } from 'os';
-
-/** Written while an agent SSE turn is in progress so the dev watcher defers restarts. */
-export const AGENT_LOCK_FILE = join(tmpdir(), 'iodine-agent.lock');
-
-function acquireLock() {
-  try { writeFileSync(AGENT_LOCK_FILE, String(process.pid), 'utf-8'); } catch { /* best effort */ }
-}
-function releaseLock() {
-  try { unlinkSync(AGENT_LOCK_FILE); } catch { /* already gone */ }
-}
+import { sep } from 'path';
+import { holdAgentLock } from '../services/agentLock';
 import { loadApiKey, runAgentLoop } from '../services/anthropicAgent';
 import { loadOpenAIKey, runOpenAIAgentLoop } from '../services/openaiAgent';
 import { loadGeminiKey, runGeminiAgentLoop } from '../services/geminiAgent';
@@ -21,12 +10,15 @@ import { revertEdit } from '../services/editSnapshots';
 import { deleteRule, loadRules, ruleSummary } from '../services/commandApproval/rules';
 import { rootPath } from '../state';
 import { planningTool } from '../services/planning';
-import { timerRefusalForRunningSubagents } from '../services/timers';
 import Anthropic from '@anthropic-ai/sdk';
 import { type ChatMessage, isValidAttachmentList, toAnthropicMessage } from '../services/chatAttachments';
 import { TOOL_SCHEMAS } from '../services/fileTools';
 import type { AgentLoopOptions } from '../services/agentTools';
-import { SubagentManager } from '../services/subagents/subagentManager';
+import {
+  findSubagentManager,
+  getOrCreateSubagentManager,
+  subscribeSubagentEvents,
+} from '../services/subagents/subagentManager';
 import { shouldGuardParentFileCall, type GuardedFileToolName } from '../services/subagents/fileConflictGuard';
 import {
   DEFAULT_SUBAGENT_CONFIG,
@@ -165,27 +157,25 @@ router.post('/agent/chat', async (req, res) => {
   res.flushHeaders();
 
   const abortSignal = { aborted: false };
-  const subagentManager = rootPath ? new SubagentManager({
+  // Shared with earlier turns of this conversation: subagents started with `wait: false` keep
+  // running after a turn ends and wake the parent through /agent/subagents/events.
+  const subagentManager = rootPath ? getOrCreateSubagentManager({
     rootConversationId,
     workspacePath: rootPath,
     config: subagentConfig,
     allToolNames: Object.keys(TOOL_SCHEMAS),
     redactSecrets: redact,
-    onSubagentUpdate: record => {
-      if (!abortSignal.aborted) {
-        res.write(`event: subagent_update\ndata: ${JSON.stringify(record)}\n\n`);
-      }
-    },
-    onPlanUpdated: plan => {
-      if (!abortSignal.aborted) {
-        res.write(`event: plan_updated\ndata: ${JSON.stringify(plan)}\n\n`);
-      }
-    },
   }) : null;
+  const unsubscribeSubagentEvents = rootPath
+    ? subscribeSubagentEvents(rootPath, rootConversationId, (event, data) => {
+      if (!abortSignal.aborted) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    })
+    : () => {};
 
+  // Stop or a closed tab ends this turn only; running subagents carry on.
   res.on('close', () => {
     abortSignal.aborted = true;
-    subagentManager?.abortAll();
+    subagentManager?.endRootTurn();
   });
 
   // Send an SSE comment every 15 s so the TCP connection stays alive during
@@ -197,7 +187,7 @@ router.post('/agent/chat', async (req, res) => {
   // Hold the lock so the dev watcher defers file-change restarts until this
   // turn completes — otherwise a write_file call would restart the server
   // mid-turn and kill the SSE stream.
-  acquireLock();
+  const releaseLock = holdAgentLock();
 
   const latestUserInstruction = [...messages].reverse().find(m => m.role === 'user')?.content ?? '';
   subagentManager?.beginRootTurn(latestUserInstruction);
@@ -207,10 +197,6 @@ router.post('/agent/chat', async (req, res) => {
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
     onToolIntercept: async (name, input, toolCallId) => {
-        if (name === 'set_timer') {
-          const refusal = timerRefusalForRunningSubagents(subagentManager?.runningSubagentNames() ?? []);
-          if (refusal) return refusal;
-        }
         if (SUBAGENT_ORCHESTRATION_TOOLS.has(name)) {
           if (!subagentManager) {
             return { content: 'No workspace open — cannot fork subagents.', preview: 'No workspace open', error: true };
@@ -240,10 +226,50 @@ router.post('/agent/chat', async (req, res) => {
   }
 } finally {
   clearInterval(heartbeat);
-  subagentManager?.dispose();
+  unsubscribeSubagentEvents();
+  subagentManager?.endRootTurn();
   releaseLock();
   if (!abortSignal.aborted) res.end();
 }
+});
+
+// ── Background subagents ──────────────────────────────────────────────────────
+
+/**
+ * Live events for one conversation's subagents between chat turns: `subagent_update`,
+ * `plan_updated`, and `subagent_finished`, which the client turns into a message that wakes the
+ * parent agent. Notices that finished while no tab was listening are sent on connect.
+ */
+router.get('/agent/subagents/events', (req, res) => {
+  const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : '';
+  if (!rootPath) return res.status(400).json({ error: 'No workspace is open' });
+  if (!isValidId(conversationId)) return res.status(400).json({ error: 'Invalid conversationId' });
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+
+  let closed = false;
+  const unsubscribe = subscribeSubagentEvents(rootPath, conversationId, (event, data) => {
+    if (closed) throw new Error('stream closed');
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  }, { notifications: true });
+  const heartbeat = setInterval(() => { if (!closed) res.write(': heartbeat\n\n'); }, 15_000);
+  res.on('close', () => {
+    closed = true;
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
+
+/** Stops a conversation's running subagents without waking the parent agent. */
+router.post('/agent/subagents/stop', (req, res) => {
+  const conversationId = (req.body as { conversationId?: unknown } | undefined)?.conversationId;
+  if (!rootPath) return res.status(400).json({ error: 'No workspace is open' });
+  if (!isValidId(conversationId)) return res.status(400).json({ error: 'Invalid conversationId' });
+  const stopped = findSubagentManager(rootPath, conversationId)?.stopRunningSubagents() ?? 0;
+  return res.json({ stopped });
 });
 
 // ── System graph generation (agentic — reads the actual workspace) ────────────

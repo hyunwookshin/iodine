@@ -395,10 +395,6 @@ describe('SubagentManager concurrent file coordination', () => {
     expect(betaSuccess.error).toBe(false);
     expect(fs.readFileSync(sharedPath, 'utf-8')).toContain('count = 4');
 
-    // All three are mid-turn, so set_timer would be refused for the parent.
-    expect(manager.runningSubagentNames()).toHaveLength(3);
-    expect(manager.runningSubagentNames().some(name => name.startsWith('Worker Beta ('))).toBe(true);
-
     // Finish Beta's turn -> Beta's marker clears so Parent can read without ack
     resolvers.get(forkB.subagentId)!({ text: 'Done B', history: [], uiMessages: [] });
     await manager.waitSubagent('root-race-1', { subagent_ids: [forkB.subagentId] });
@@ -413,7 +409,6 @@ describe('SubagentManager concurrent file coordination', () => {
     resolvers.get(forkA.subagentId)!({ text: 'Done A', history: [], uiMessages: [] });
     resolvers.get(forkC.subagentId)!({ text: 'Done C', history: [], uiMessages: [] });
     await manager.waitSubagent('root-race-1', {});
-    expect(manager.runningSubagentNames()).toEqual([]);
     manager.dispose();
   });
 

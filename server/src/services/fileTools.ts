@@ -412,7 +412,7 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
                     role: { type: 'string', description: 'Optional role ID from the Roles list in your instructions. Wraps the subagent in that role\'s specialist instruction; read-only roles cannot edit files. Omit to fork without a role.' },
                     model: { type: 'string', description: 'Optional model ID chosen from the user\'s allowed subagent models list. With runtime "claude-code", pass one of the allowed Claude model IDs to choose the model Claude Code runs; with runtime "antigravity", pass one of the allowed Gemini model IDs to choose the model agy runs.' },
                     runtime: { type: 'string', description: 'Execution runtime: "local" (default), "claude-code" (headless Claude Code CLI when enabled in settings), "antigravity" (headless Antigravity `agy` CLI when enabled in settings), "ssh", or "docker"' },
-                    wait: { type: 'boolean', description: 'If true (default), wait inline for the subagent to finish. If false, run in parallel and collect via wait_subagent.' },
+                    wait: { type: 'boolean', description: 'If true (default), wait inline for the subagent to finish. If false, run in parallel and collect via wait_subagent; it keeps running if your turn ends.' },
                   },
                   required: ['summary', 'task'],
                 },
@@ -426,7 +426,11 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
                     subagent_ids: {
                       type: 'array',
                       items: { type: 'string' },
-                      description: 'Optional list of direct child subagent IDs to wait for. Omit to wait for all currently running direct children.',
+                      description: 'Optional list of direct child subagent IDs to wait for. Omit to wait for all running children and finished ones whose result you have not collected.',
+                    },
+                    timeout_seconds: {
+                      type: 'number',
+                      description: 'Optional. Stop waiting after this many seconds (1 to 3600): finished results are returned and the rest are listed as still running. Use it to check progress without blocking.',
                     },
                   },
                 },
@@ -457,7 +461,7 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
                 description:
                   'Wait without blocking the conversation. Use this instead of `sleep` whenever you need to wait more than a few seconds (a deploy, CI, a build, a cooldown, or a time the user asked for). ' +
                   'After calling it, end your turn and briefly tell the user what you are waiting for. When the timer fires, the conversation receives a message starting with "Timer fired" that repeats your note, and you continue from there. ' +
-                  'Never use it to wait for subagents: ending your turn aborts them. Use wait_subagent instead.',
+                  'Parallel subagents keep running while you wait; you also get a "Subagent finished" message when they finish, so use a timer only to check progress.',
                 parameters: {
                   type: 'object' as const,
                   properties: {

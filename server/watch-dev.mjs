@@ -7,13 +7,14 @@
  * further edits in the same turn.
  *
  * Mechanism: the /agent/chat route writes AGENT_LOCK_FILE (tmpdir) when a
- * turn starts and deletes it when it ends. This watcher polls that file
- * before restarting; if it exists the restart is held until the turn
- * completes or the LOCK_TIMEOUT elapses.
+ * turn starts and deletes it when it ends; running background subagents hold
+ * it too. This watcher polls that file before restarting; if it exists the
+ * restart is held until it is removed or the LOCK_TIMEOUT elapses. A lock left
+ * by a process that no longer exists is ignored.
  */
 
 import { spawn } from 'child_process';
-import { watch, existsSync } from 'fs';
+import { watch, existsSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { tmpdir } from 'os';
@@ -21,7 +22,22 @@ import { tmpdir } from 'os';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = join(__dirname, 'src');
 const LOCK_FILE = join(tmpdir(), 'iodine-agent.lock');
-const LOCK_TIMEOUT_MS = 120_000; // 2 min safety ceiling
+// Safety ceiling, just above the 60-minute maximum subagent run time.
+const LOCK_TIMEOUT_MS = 65 * 60_000;
+
+/** True when the lock file exists and the server process that wrote it is still alive. */
+function lockHeld() {
+  if (!existsSync(LOCK_FILE)) return false;
+  try {
+    const pid = Number(readFileSync(LOCK_FILE, 'utf-8'));
+    if (!Number.isInteger(pid) || pid <= 0) return true;
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM means the process exists but belongs to someone else.
+    return err?.code === 'EPERM';
+  }
+}
 
 let proc = null;
 
@@ -84,8 +100,8 @@ function startServer() {
 function doRestart() {
   clearTimeout(pollTimer);
   const elapsed = Date.now() - pollStart;
-  if (existsSync(LOCK_FILE) && elapsed < LOCK_TIMEOUT_MS) {
-    process.stdout.write('\r[watch] agent turn in progress — holding restart...');
+  if (lockHeld() && elapsed < LOCK_TIMEOUT_MS) {
+    process.stdout.write('\r[watch] agent turn or subagent in progress — holding restart...');
     pollTimer = setTimeout(doRestart, 1000);
     return;
   }

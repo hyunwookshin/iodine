@@ -74,6 +74,11 @@ export function buildParentSubagentGuidance(
 ): string {
   if (depth >= config.maxDepth) return '';
 
+  // Only the root agent is woken when parallel subagents finish after its turn ends.
+  const parallelLifetimeRule = depth === 0
+    ? '- Parallel subagents keep running after your turn ends. For long work, don\'t block the user: end your turn and say what is running. When subagents you haven\'t collected finish, you receive a "Subagent finished" message; call `wait_subagent` with their IDs to collect the results. To report progress meanwhile, use `set_timer` and then `wait_subagent` with `timeout_seconds`, which returns finished results and lists the rest as still running.'
+    : '- Collect parallel subagents with `wait_subagent` before you finish: nobody is told when they finish after your turn ends.';
+
   const delegationLevel = normalizeDelegationLevel(config.delegationLevel);
   const policy = DELEGATION_POLICIES[delegationLevel];
 
@@ -163,8 +168,8 @@ You can delegate focused work to child subagents using \`fork_subagent\`, inspec
 - ${approvalClause}
 - Limits: maximum recursion depth is ${config.maxDepth} (current depth: ${depth}); subagent quota used: ${totalSubagentsUsed}/${config.maxSubagents}.
 - Pass a concise \`summary\` (3–8 words), clear \`task\`, optional \`relevant_files\` list, and any \`context\` needed.
-- You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers before concluding your reply. Use \`wait: true\` (default) to wait inline for a single subagent.
-- Subagents only run during your turn. Ending your turn, including to wait on \`set_timer\`, aborts any that are still running, so always wait for them with \`wait_subagent\` before you finish.
+- You may run multiple subagents in parallel by passing \`wait: false\`, then call \`wait_subagent\` to collect their answers. Use \`wait: true\` (default) to wait inline for a single subagent.
+${parallelLifetimeRule}
 - Only you can communicate with your direct child subagents; they report back only to you. If a child updates a plan task, it will include its signature in its reply so you can keep track of progress.${existingSection}${cliQuotaSection}${rolesSection}
 - Choose the most appropriate model for each subagent from the user's allowed subagent models:
 ${modelList}

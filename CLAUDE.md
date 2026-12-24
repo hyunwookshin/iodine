@@ -349,6 +349,20 @@ The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a sp
 
 When agents run in parallel, a `write_file` / `edit_file` leaves an ephemeral marker, and other agents' `read_file` / `write_file` / `edit_file` on that file fail until they pass `acknowledge_modified_by` naming the last modifier. Claude Code and Antigravity subagents are not blocked: they get a JSON file of others' markers to read before editing. See [`docs/subagents/file-conflicts.md`](docs/subagents/file-conflicts.md).
 
+#### Background Subagents
+
+Subagents started with `wait: false` keep running after the parent's turn ends, so the user can keep chatting during long work.
+
+| File | Role |
+|------|------|
+| `server/src/services/subagents/subagentManager.ts` | `getOrCreateSubagentManager` shares one manager per root conversation across turns; an idle manager (no turn, no running subagent, no undelivered notice) disposes itself and the next turn rebuilds it from disk. `endRootTurn` ends the parent's turn without aborting subagents and returns the parent's pending waits. A parallel subagent the root started and never collected queues a `subagent_finished` notice when it finishes outside a parent turn. `subscribeSubagentEvents` is the event bus. Turns abort after `MAX_SUBAGENT_TURN_MS` (60 minutes). |
+| `server/src/routes/agent.ts` | The chat route ends the root turn on Stop or a closed tab, leaving subagents running. `GET /api/agent/subagents/events` streams updates and notices between turns (notices wait until a stream connects). `POST /api/agent/subagents/stop` stops them without waking the parent. |
+| `server/src/services/agentLock.ts` | Reference-counted dev-watcher lock, held by chat turns and running subagent turns. `watch-dev.mjs` waits up to 65 minutes and ignores a lock whose process is gone. |
+| `client/src/hooks/useBackgroundSubagents.ts` | Streams the active conversation's events. A notice is sent through `enqueueMessage` as "Subagent finished: …", which wakes the parent; it then collects results with `wait_subagent`. |
+| `client/src/components/right/CodingAssistant.tsx` | Between turns, a bar shows running subagents with a Stop button. |
+
+`wait_subagent` takes `timeout_seconds` for progress checks, typically after a `set_timer`. Only the root agent gets notices; a subagent that forks children must collect them before it finishes.
+
 #### Wake-up Timers
 
 The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the conversation stays free. It calls the tool, ends its turn, and is woken by a `Timer fired (<duration>): <note>` message.
@@ -356,13 +370,11 @@ The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the 
 | File | Role |
 |------|------|
 | `server/src/services/timers.ts` | `parseTimerRequest` (5 s to 24 h, note required) and `blockingSleepSeconds`, which finds standalone `sleep N` segments, including `do sleep N` in polling loops. |
-| `server/src/services/agentTools.ts` | `set_timer` emits a `timer_set` SSE event. Root-agent `run_terminal_command` with a `sleep` over 10 s is refused with a pointer to `set_timer`. Subagents can still sleep but cannot set timers (`SUBAGENT_BLOCKED_TOOLS`), since their turn can't outlive the parent's. |
+| `server/src/services/agentTools.ts` | `set_timer` emits a `timer_set` SSE event. Root-agent `run_terminal_command` with a `sleep` over 10 s is refused with a pointer to `set_timer`. Subagents can still sleep but cannot set timers (`SUBAGENT_BLOCKED_TOOLS`), since a timer wakes the root conversation, not a subagent. |
 | `client/src/hooks/useConversationTimers.ts` | Stores timers per conversation and workspace (localStorage `iodine-timers`, survives reloads), counts down, and fires only while its conversation is active and no live meeting is running. Timers for other chats wait until that chat is reopened. |
 | `client/src/components/right/CodingAssistant.tsx` | Countdown chips with ✕ cancel above the composer. A fired timer is sent through `enqueueMessage`, so it waits for a running turn to finish. |
 
 The server only validates and announces timers. The client owns them, because the client starts turns.
-
-Subagents only run during the parent's turn, so `set_timer` is refused while any are still running (`timerRefusalForRunningSubagents`, checked in `routes/agent.ts`); the agent is told to use `wait_subagent` instead. Ending the turn on a timer used to abort them.
 
 #### Agent File Editing Tools
 

@@ -15,6 +15,7 @@ import {
 } from '../conversationStore';
 import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import { executeTool, type ToolResult } from '../fileTools';
+import { holdAgentLock } from '../agentLock';
 import {
   FILE_CONFLICT_GUARDED_TOOLS,
   FileConflictGuard,
@@ -60,6 +61,10 @@ interface ManagedSubagent {
   activeTurn: Promise<SubagentTurnResult> | null;
   lastResponse: string;
   lastError?: string;
+  /** The root agent started this turn and hasn't received its result yet. */
+  uncollected: boolean;
+  /** A "Subagent finished" notice was already queued for the current turn. */
+  notified: boolean;
 }
 
 export interface SubagentManagerOptions {
@@ -79,7 +84,12 @@ export interface SubagentManagerOptions {
   };
   onSubagentUpdate?: (record: ConversationRecord) => void;
   onPlanUpdated?: (plan: { body: string; revision: string; focus: boolean }) => void;
+  /** Dispose once no turn, subagent or undelivered notice remains. Set for managers shared across chat turns. */
+  autoDisposeWhenIdle?: boolean;
 }
+
+/** A running subagent turn is aborted after this long. */
+export const MAX_SUBAGENT_TURN_MS = 60 * 60 * 1000;
 
 function normalizeUiMessagesForDisk(uiMessages: unknown[]): unknown[] {
   return uiMessages.map(msg => {
@@ -111,6 +121,104 @@ function shortId(id: string): string {
  * - Routes signed plan task updates from subagents through the single root coordinator.
  */
 const activeManagers = new Set<SubagentManager>();
+
+export type SubagentEventName = 'subagent_update' | 'plan_updated' | 'subagent_finished';
+export type SubagentEventListener = (event: SubagentEventName, data: unknown) => void;
+
+export interface SubagentFinishedNotice {
+  subagentId: string;
+  summary: string;
+  status: SubagentStatus;
+  error?: string;
+}
+
+interface SubagentEventSubscriber {
+  listener: SubagentEventListener;
+  notifications: boolean;
+}
+
+const NOTICE_FLUSH_DELAY_MS = 250;
+const managersByKey = new Map<string, SubagentManager>();
+const subscribersByKey = new Map<string, Set<SubagentEventSubscriber>>();
+
+function managerKey(workspacePath: string, rootConversationId: string): string {
+  return `${workspacePath}\0${rootConversationId}`;
+}
+
+function emitSubagentEvent(key: string, event: SubagentEventName, data: unknown): boolean {
+  let delivered = false;
+  for (const subscriber of Array.from(subscribersByKey.get(key) ?? [])) {
+    if (event === 'subagent_finished' && !subscriber.notifications) continue;
+    try {
+      subscriber.listener(event, data);
+      delivered = true;
+    } catch {
+      // A closed stream must not break the others.
+    }
+  }
+  return delivered;
+}
+
+/**
+ * Returns the live manager for this root conversation, or creates one. Managers outlive chat
+ * turns, so subagents started with `wait: false` keep running after the parent's turn ends. An
+ * idle manager disposes itself, and the next turn creates a fresh one from disk.
+ */
+export function getOrCreateSubagentManager(options: SubagentManagerOptions): SubagentManager {
+  const existing = managersByKey.get(managerKey(options.workspacePath, options.rootConversationId));
+  if (existing && !existing.isDisposed) {
+    existing.updateTurnSettings(options);
+    return existing;
+  }
+  return new SubagentManager({ ...options, autoDisposeWhenIdle: true });
+}
+
+export function findSubagentManager(workspacePath: string, rootConversationId: string): SubagentManager | undefined {
+  const manager = managersByKey.get(managerKey(workspacePath, rootConversationId));
+  return manager && !manager.isDisposed ? manager : undefined;
+}
+
+/**
+ * Listens to a root conversation's subagent events, whether or not its manager exists yet.
+ * Only subscribers with `notifications` receive `subagent_finished`, and subscribing with it
+ * delivers any notices that were waiting for a listener, shortly after it connects.
+ */
+export function subscribeSubagentEvents(
+  workspacePath: string,
+  rootConversationId: string,
+  listener: SubagentEventListener,
+  { notifications = false }: { notifications?: boolean } = {},
+): () => void {
+  const key = managerKey(workspacePath, rootConversationId);
+  const subscriber: SubagentEventSubscriber = { listener, notifications };
+  let subscribers = subscribersByKey.get(key);
+  if (!subscribers) {
+    subscribers = new Set();
+    subscribersByKey.set(key, subscribers);
+  }
+  subscribers.add(subscriber);
+  // Deliver waiting notices after a beat, so a stream that closes right away (React strict
+  // mode, a quick reload) doesn't take them with it.
+  if (notifications) {
+    setTimeout(() => managersByKey.get(key)?.flushNotifications(), NOTICE_FLUSH_DELAY_MS).unref?.();
+  }
+  return () => {
+    subscribers!.delete(subscriber);
+    if (subscribers!.size === 0 && subscribersByKey.get(key) === subscribers) subscribersByKey.delete(key);
+  };
+}
+
+/** The message that wakes the parent agent when subagents it didn't wait for finish. */
+export function formatSubagentFinishedMessage(notices: readonly SubagentFinishedNotice[]): string {
+  const line = (n: SubagentFinishedNotice) => {
+    const error = n.error ? `: ${n.error.length > 200 ? `${n.error.slice(0, 200)}…` : n.error}` : '';
+    return `"${n.summary}" (${n.subagentId}, ${n.status}${error})`;
+  };
+  if (notices.length === 1) {
+    return `Subagent finished: ${line(notices[0])}. Call wait_subagent with its ID to collect the result.`;
+  }
+  return `Subagents finished:\n${notices.map(n => `- ${line(n)}`).join('\n')}\nCall wait_subagent with their IDs to collect the results.`;
+}
 
 // Entering planning mode immediately stops all running background subagents for that
 // workspace so they cannot keep modifying files or running commands while planning.
@@ -193,15 +301,37 @@ export class SubagentManager {
   private readonly cliMarkerFiles = new Map<string, string>();
   private disposed = false;
   private suppressAllPersistence = false;
+  private rootTurnActive = false;
+  /** Resolves when the root agent's current (or last) turn ends. */
+  private rootTurnEnded: Promise<void> | null = null;
+  private resolveRootTurnEnded: (() => void) | null = null;
+  /** Finished parallel subagents waiting for a listener that can wake the parent. */
+  private readonly pendingNotices: SubagentFinishedNotice[] = [];
 
   get workspacePath(): string {
     return this.options.workspacePath;
   }
 
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  private get key(): string {
+    return managerKey(this.options.workspacePath, this.options.rootConversationId);
+  }
+
   constructor(private readonly options: SubagentManagerOptions) {
     this.registry = options.registry ?? defaultSubagentRuntimeRegistry;
     activeManagers.add(this);
+    managersByKey.set(this.key, this);
     this.hydrateExistingDescendants();
+  }
+
+  /** Applies the settings of a new chat turn to a manager reused from an earlier one. */
+  updateTurnSettings(options: Pick<SubagentManagerOptions, 'config' | 'redactSecrets' | 'allToolNames'>): void {
+    this.options.config = options.config;
+    this.options.redactSecrets = options.redactSecrets;
+    this.options.allToolNames = options.allToolNames;
   }
 
   private agentDisplayName(record: ConversationRecord): string {
@@ -210,12 +340,90 @@ export class SubagentManager {
 
   /** Marks the root/parent agent as actively executing a turn for concurrent file coordination. */
   beginRootTurn(instruction: string): void {
+    this.rootTurnActive = true;
+    this.rootTurnEnded = new Promise(resolve => { this.resolveRootTurnEnded = resolve; });
     this.fileConflictGuard.beginAgentTurn({
       agentId: this.options.rootConversationId,
       agentName: 'Parent agent',
       instruction,
       isSubagent: false,
     });
+  }
+
+  /**
+   * Ends the root agent's turn: its markers clear, its waits on subagents return, and subagents
+   * it started in parallel but never collected are announced once they finish. Safe to call
+   * more than once.
+   */
+  endRootTurn(): void {
+    if (!this.rootTurnActive) return;
+    this.rootTurnActive = false;
+    this.resolveRootTurnEnded?.();
+    this.fileConflictGuard.endAgentTurn(this.options.rootConversationId);
+    for (const session of this.sessions.values()) {
+      if (!session.activeTurn) this.queueNoticeIfUncollected(session);
+    }
+    this.flushNotifications();
+    this.maybeDisposeIdle();
+  }
+
+  private queueNoticeIfUncollected(session: ManagedSubagent): void {
+    if (!session.uncollected || session.notified || this.isDeleted(session.record.id)) return;
+    session.notified = true;
+    this.pendingNotices.push({
+      subagentId: session.record.id,
+      summary: session.record.summary ?? 'Subagent',
+      status: session.record.status ?? 'completed',
+      ...(session.lastError ? { error: session.lastError } : {}),
+    });
+  }
+
+  /** Sends waiting notices to a listener that can wake the parent; keeps them if none is connected. */
+  flushNotifications(): void {
+    if (this.disposed || this.pendingNotices.length === 0) return;
+    const notices = [...this.pendingNotices];
+    if (emitSubagentEvent(this.key, 'subagent_finished', { notices, message: formatSubagentFinishedMessage(notices) })) {
+      this.pendingNotices.length = 0;
+      this.maybeDisposeIdle();
+    }
+  }
+
+  private maybeDisposeIdle(): void {
+    if (!this.options.autoDisposeWhenIdle || this.disposed || this.rootTurnActive || this.pendingNotices.length) return;
+    for (const session of this.sessions.values()) {
+      if (session.activeTurn || session.pendingHandle) return;
+    }
+    this.dispose();
+  }
+
+  /**
+   * Waits for subagent turns on behalf of `callerId`. Returns false if `timeoutMs` passes first,
+   * or, for the root agent, if its turn ends first (the user stopped it or the tab closed).
+   */
+  private waitForTurns(callerId: string, turns: Promise<unknown>[], timeoutMs?: number): Promise<boolean> {
+    const racers: Promise<boolean>[] = [Promise.all(turns).then(() => true)];
+    if (callerId === this.options.rootConversationId && this.rootTurnEnded) {
+      racers.push(this.rootTurnEnded.then(() => false));
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (timeoutMs) racers.push(new Promise(resolve => { timer = setTimeout(() => resolve(false), timeoutMs); }));
+    return Promise.race(racers).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Stops every running subagent of this conversation at the user's request. No "Subagent
+   * finished" notice is sent for them. Returns how many were running.
+   */
+  stopRunningSubagents(): number {
+    let stopped = 0;
+    for (const session of this.sessions.values()) {
+      if (session.activeTurn || session.pendingHandle) stopped++;
+      session.uncollected = false;
+      session.notified = true;
+    }
+    this.pendingNotices.length = 0;
+    this.abortAll();
+    return stopped;
   }
 
   /**
@@ -310,6 +518,8 @@ export class SubagentManager {
             handle: null,
             pendingHandle: null,
             activeTurn: null,
+            uncollected: false,
+            notified: false,
             lastResponse: lastAssistant?.content ?? '',
           });
         }
@@ -359,13 +569,6 @@ export class SubagentManager {
     return Boolean(session && (session.activeTurn !== null || session.pendingHandle !== null));
   }
 
-  /** Display names of subagents still running a turn; they are aborted when the parent's turn ends. */
-  runningSubagentNames(): string[] {
-    return [...this.sessions.values()]
-      .filter(session => !this.isDeleted(session.record.id) && this.isSessionActive(session.record.id))
-      .map(session => this.agentDisplayName(session.record));
-  }
-
   private isDeleted(id: string): boolean {
     return this.suppressAllPersistence
       || this.deletedIds.has(this.options.rootConversationId)
@@ -386,7 +589,12 @@ export class SubagentManager {
         // Best-effort persistence during live streaming.
       }
     }
-    this.options.onSubagentUpdate?.(session.record);
+    this.emitUpdate(session.record);
+  }
+
+  private emitUpdate(record: ConversationRecord) {
+    this.options.onSubagentUpdate?.(record);
+    emitSubagentEvent(this.key, 'subagent_update', record);
   }
 
   private async ensureHandle(session: ManagedSubagent): Promise<SubagentHandle> {
@@ -527,7 +735,7 @@ export class SubagentManager {
           if (sessionIdUpdated) {
             this.persist(session, true);
           } else {
-            this.options.onSubagentUpdate?.(session.record);
+            this.emitUpdate(session.record);
           }
         }
       });
@@ -597,7 +805,10 @@ export class SubagentManager {
       this.options.workspacePath,
       toolName,
       effectiveInput,
-      plan => this.options.onPlanUpdated?.(plan),
+      plan => {
+        this.options.onPlanUpdated?.(plan);
+        emitSubagentEvent(this.key, 'plan_updated', plan);
+      },
     );
 
     if (!result) {
@@ -901,6 +1112,8 @@ export class SubagentManager {
       handle: null,
       pendingHandle: null,
       activeTurn: null,
+      uncollected: false,
+      notified: false,
       lastResponse: '',
     };
 
@@ -932,7 +1145,7 @@ export class SubagentManager {
         ...(role ? { role: role.id } : {}),
         depth: nextDepth,
         status: 'running',
-        note: 'Subagent started in parallel. Call wait_subagent before finishing your reply.',
+        note: 'Subagent started in parallel. It keeps running if your turn ends; collect its result with wait_subagent.',
       };
       return {
         content: JSON.stringify(payload, null, 2),
@@ -941,8 +1154,18 @@ export class SubagentManager {
       };
     }
 
-    await turnPromise;
+    if (!(await this.waitForTurns(parentId, [turnPromise]))) return this.parentTurnEndedResult(session);
+    session.uncollected = false;
     return this.formatSingleTurnToolResult(session);
+  }
+
+  /** Result for a root agent whose turn ended while it waited; the subagent keeps running. */
+  private parentTurnEndedResult(session: ManagedSubagent): ToolResult {
+    return {
+      content: `Your turn ended before "${session.record.summary}" finished. It keeps running, and you will get a "Subagent finished" message when it does.`,
+      preview: `Turn ended; "${session.record.summary}" still running [subagent:${session.record.id}]`,
+      error: true,
+    };
   }
 
   private formatInitialTaskPrompt(forkContext: SubagentForkContext): string {
@@ -962,6 +1185,8 @@ export class SubagentManager {
     message: string,
   ): Promise<SubagentTurnResult> {
     session.record.status = 'running';
+    session.uncollected = session.record.parentId === this.options.rootConversationId;
+    session.notified = false;
     this.fileConflictGuard.beginAgentTurn({
       agentId: session.record.id,
       agentName: this.agentDisplayName(session.record),
@@ -970,7 +1195,19 @@ export class SubagentManager {
     });
     this.persist(session, true);
 
-    const promise = handle.sendTurn(message).then(result => {
+    const releaseLock = holdAgentLock();
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      try { handle.abort(); } catch { /* ignore */ }
+    }, MAX_SUBAGENT_TURN_MS);
+    timeout.unref?.();
+    const timeoutError = `Stopped after ${MAX_SUBAGENT_TURN_MS / 60_000} minutes, the maximum subagent run time.`;
+
+    const promise = handle.sendTurn(message).finally(() => {
+      clearTimeout(timeout);
+      releaseLock();
+    }).then(result => {
       session.record.history = result.history;
       session.record.uiMessages = normalizeUiMessagesForDisk(result.uiMessages);
       if (result.claudeSessionId && isValidId(result.claudeSessionId)) {
@@ -985,21 +1222,29 @@ export class SubagentManager {
         ? (result.error.toLowerCase().includes('abort') ? 'aborted' : 'error')
         : 'completed';
       session.record.status = status;
-      if (session.activeTurn === promise) {
+      if (timedOut) {
+        session.lastError = timeoutError;
+        session.record.status = 'aborted';
+      }
+      const settled = session.activeTurn === promise;
+      if (settled) {
         session.activeTurn = null;
         this.fileConflictGuard.endAgentTurn(session.record.id);
       }
       this.persist(session, false);
-      return result;
+      if (settled) this.onTurnSettled(session);
+      return timedOut ? { ...result, error: timeoutError } : result;
     }).catch(err => {
       const errMsg = err instanceof Error ? err.message : String(err);
       session.lastError = errMsg;
       session.record.status = 'error';
-      if (session.activeTurn === promise) {
+      const settled = session.activeTurn === promise;
+      if (settled) {
         session.activeTurn = null;
         this.fileConflictGuard.endAgentTurn(session.record.id);
       }
       this.persist(session, false);
+      if (settled) this.onTurnSettled(session);
       return {
         text: '',
         error: errMsg,
@@ -1010,6 +1255,13 @@ export class SubagentManager {
 
     session.activeTurn = promise;
     return promise;
+  }
+
+  /** A turn the root agent isn't in a turn to collect wakes it; then an idle manager disposes. */
+  private onTurnSettled(session: ManagedSubagent) {
+    if (!this.rootTurnActive) this.queueNoticeIfUncollected(session);
+    this.flushNotifications();
+    this.maybeDisposeIdle();
   }
 
   private formatSingleTurnToolResult(session: ManagedSubagent, resurrected = false): ToolResult {
@@ -1123,7 +1375,8 @@ export class SubagentManager {
       };
     }
 
-    await turnPromise;
+    if (!(await this.waitForTurns(callerId, [turnPromise]))) return this.parentTurnEndedResult(session);
+    session.uncollected = false;
     return this.formatSingleTurnToolResult(session, willResurrect);
   }
 
@@ -1151,7 +1404,7 @@ export class SubagentManager {
       }
     } else {
       targets = Array.from(this.sessions.values()).filter(
-        s => s.record.parentId === callerId && (s.activeTurn !== null || s.record.status === 'running'),
+        s => s.record.parentId === callerId && (s.activeTurn !== null || s.record.status === 'running' || s.uncollected),
       );
       if (targets.length === 0) {
         return {
@@ -1162,9 +1415,21 @@ export class SubagentManager {
       }
     }
 
-    await Promise.all(targets.map(t => t.activeTurn ?? Promise.resolve()));
+    const timeoutSeconds = typeof input.timeout_seconds === 'number' && Number.isFinite(input.timeout_seconds)
+      ? Math.min(3600, Math.max(1, Math.round(input.timeout_seconds)))
+      : undefined;
+    await this.waitForTurns(callerId, targets.map(t => t.activeTurn ?? Promise.resolve()), timeoutSeconds && timeoutSeconds * 1000);
 
-    const results = targets.map(session => ({
+    const stillRunning = targets.filter(session => session.activeTurn !== null);
+    const finished = targets.filter(session => session.activeTurn === null);
+    for (const session of finished) session.uncollected = false;
+    const running = stillRunning.map(session => ({
+      subagentId: session.record.id,
+      summary: session.record.summary,
+      status: 'running' as const,
+    }));
+
+    const results = finished.map(session => ({
       subagentId: session.record.id,
       summary: session.record.summary,
       runtime: session.record.runtime,
@@ -1180,9 +1445,12 @@ export class SubagentManager {
     }));
 
     const anyError = results.some(r => r.status === 'error' || r.status === 'aborted');
+    const runningNote = running.length
+      ? `${running.length} still running. They keep running if your turn ends, and you will get a "Subagent finished" message for each.`
+      : undefined;
     return {
-      content: JSON.stringify({ results }, null, 2),
-      preview: `Collected ${results.length} subagent result${results.length === 1 ? '' : 's'}`,
+      content: JSON.stringify({ results, ...(running.length ? { running, note: runningNote } : {}) }, null, 2),
+      preview: `Collected ${results.length} subagent result${results.length === 1 ? '' : 's'}${running.length ? `, ${running.length} still running` : ''}`,
       error: anyError,
     };
   }
@@ -1257,6 +1525,7 @@ export class SubagentManager {
    */
   abortForPlanningMode() {
     for (const session of this.sessions.values()) {
+      session.uncollected = false;
       this.fileConflictGuard.endAgentTurn(session.record.id);
       if (session.handle) {
         try { session.handle.abort(); } catch { /* ignore */ }
@@ -1299,6 +1568,9 @@ export class SubagentManager {
     if (this.disposed) return;
     this.disposed = true;
     activeManagers.delete(this);
+    if (managersByKey.get(this.key) === this) managersByKey.delete(this.key);
+    this.rootTurnActive = false;
+    this.resolveRootTurnEnded?.();
     this.fileConflictGuard.clearAll();
     for (const file of this.cliMarkerFiles.values()) {
       try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }

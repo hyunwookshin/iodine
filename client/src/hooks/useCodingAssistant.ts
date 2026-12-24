@@ -1139,6 +1139,11 @@ export function useCodingAssistant(
     }
   }, []);
 
+  /** Merges a subagent record that arrived outside a turn (background subagent events). */
+  const applySubagentUpdate = useCallback((record: ConversationRecord) => {
+    setLiveSubagents(prev => ({ ...prev, [record.id]: record }));
+  }, []);
+
   const enqueueEventContext = useCallback((event: EventContext) => {
     eventContextQueueRef.current.enqueue(event);
   }, []);
@@ -1150,6 +1155,7 @@ export function useCodingAssistant(
     activeSummary: summaryRef.current,
     activeIcon: iconRef.current,
     liveSubagents,
+    applySubagentUpdate,
     isLoading,
     isWatching,
     conversationPersistenceError,

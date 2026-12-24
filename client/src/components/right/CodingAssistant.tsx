@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle,
 import { diffRows } from '../../utils/editDiff';
 import { useViewScrollMemory } from '../../hooks/useViewScrollMemory';
 import { formatCountdown, formatTimerDuration, useConversationTimers } from '../../hooks/useConversationTimers';
+import { stopBackgroundSubagents, useBackgroundSubagents } from '../../hooks/useBackgroundSubagents';
 import ReactMarkdown from 'react-markdown';
 import { parseQuestions, PlanningQuestions } from './PlanningQuestions';
 import remarkGfm from 'remark-gfm';
@@ -389,7 +390,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   const speechOption = SPEECH_OPTIONS.find(o => o.id === ttsProvider) ?? SPEECH_OPTIONS[0];
 
   const [redactSecretsEnabled] = useSetting('privacy.redactSecrets');
-  const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
+  const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, applySubagentUpdate, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
   // Keep a ref to sendMessage so callbacks (like transcribeAndSend) never capture a stale closure.
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -528,6 +529,24 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
       enqueueMessage(`Timer fired (${formatTimerDuration(timer.seconds)}): ${timer.note}`, activeFilePath, null, undefined, isTutorMode);
     },
   });
+
+  // Parallel subagents outlive the parent's turn; when ones it didn't collect finish, the
+  // server's notice wakes it with a message, queued like a timer.
+  useBackgroundSubagents({
+    conversationId: activeConversationId,
+    workspacePath,
+    enabled: !meetingActive,
+    onUpdate: applySubagentUpdate,
+    onFinished: message => enqueueMessage(message, activeFilePath, null, undefined, isTutorMode),
+  });
+  const backgroundSubagents = isLoading ? [] : Object.values(liveSubagents)
+    .filter(record => record.status === 'running' && record.rootId === activeConversationId);
+  const [stoppingSubagents, setStoppingSubagents] = useState(false);
+  const handleStopSubagents = async () => {
+    setStoppingSubagents(true);
+    try { await stopBackgroundSubagents(activeConversationId); } catch { /* the bar stays so the user can retry */ }
+    setStoppingSubagents(false);
+  };
 
   const handleSend = () => {
     const text = input.trim();
@@ -1086,6 +1105,28 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         </div>
       ) : (
       <div style={{ borderTop: '1px solid var(--color-border)', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0 }}>
+        {backgroundSubagents.length > 0 && (
+          <div
+            data-testid="background-subagents"
+            title={backgroundSubagents.map(record => record.summary ?? record.id).join('\n')}
+            style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '4px 4px 4px 8px' }}
+          >
+            <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {backgroundSubagents.length === 1
+                ? `Subagent running: ${backgroundSubagents[0].summary ?? 'Subagent'}`
+                : `${backgroundSubagents.length} subagents running`}
+              {' · the assistant continues when they finish'}
+            </span>
+            <button
+              type="button"
+              onClick={handleStopSubagents}
+              disabled={stoppingSubagents}
+              style={{ border: '1px solid var(--color-border)', background: 'none', borderRadius: 4, color: 'var(--color-text-primary)', cursor: 'pointer', fontSize: 11, padding: '2px 8px', flexShrink: 0 }}
+            >
+              {stoppingSubagents ? 'Stopping…' : backgroundSubagents.length === 1 ? 'Stop subagent' : 'Stop subagents'}
+            </button>
+          </div>
+        )}
         {activeTimers.length > 0 && (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
             {activeTimers.map(timer => (
