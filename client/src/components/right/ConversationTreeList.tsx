@@ -306,13 +306,7 @@ export function ConversationTreeList({
           const cliBg = isClaudeCode ? 'var(--color-claude-code-bg)' : 'var(--color-antigravity-bg)';
           const cliBorder = isClaudeCode ? 'var(--color-claude-code-border)' : 'var(--color-antigravity-border)';
           const cliLabel = isClaudeCode ? 'Claude Code' : 'Antigravity';
-          const statusColor = conv.status === 'running'
-            ? '#e7c547'
-            : isFailed
-              ? 'var(--color-error)'
-              : isExternalCli
-                ? cliColor
-                : '#4ec9b0';
+          const statusTone = conv.status === 'running' ? 'warning' : isFailed ? 'error' : 'neutral';
 
           return (
             <div
@@ -414,8 +408,7 @@ export function ConversationTreeList({
                           fontSize: 9,
                           fontWeight: 700,
                           padding: '1px 6px',
-                          borderRadius: 999,
-                          border: `1px solid ${cliBorder}`,
+                          borderRadius: 'var(--radius-pill)',
                           color: cliColor,
                           background: cliBg,
                           flexShrink: 0,
@@ -426,7 +419,7 @@ export function ConversationTreeList({
                         {cliLabel}
                       </span>
                       {conv.status === 'running' && (
-                        <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 999, border: '1px solid #e7c54766', color: '#e7c547', background: '#e7c5471c', flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                        <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 6px', borderRadius: 'var(--radius-pill)', color: 'var(--tone-warning-fg)', background: 'var(--tone-warning-bg)', flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
                           running
                         </span>
                       )}
@@ -437,10 +430,9 @@ export function ConversationTreeList({
                             fontSize: 9,
                             fontWeight: 700,
                             padding: '1px 6px',
-                            borderRadius: 999,
-                            border: '1px solid #ef4444',
-                            color: '#ffffff',
-                            background: '#dc2626',
+                            borderRadius: 'var(--radius-pill)',
+                            color: 'var(--tone-error-fg)',
+                            background: 'var(--tone-error-bg)',
                             flexShrink: 0,
                             textTransform: 'uppercase',
                             letterSpacing: '0.03em',
@@ -451,7 +443,7 @@ export function ConversationTreeList({
                       )}
                     </>
                   ) : isSubagent ? (
-                    <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 999, border: `1px solid ${statusColor}55`, color: statusColor, background: `${statusColor}18`, flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                    <span style={{ fontSize: 9, padding: '1px 6px', borderRadius: 'var(--radius-pill)', color: `var(--tone-${statusTone}-fg)`, background: `var(--tone-${statusTone}-bg)`, flexShrink: 0, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
                       {conv.status === 'running' ? 'running' : (conv.runtime ?? 'subagent')}
                     </span>
                   ) : null}
@@ -472,9 +464,9 @@ export function ConversationTreeList({
                         alignItems: 'center',
                         gap: 3,
                         padding: '0 6px 0 4px',
-                        borderRadius: 999,
-                        border: '1px solid var(--color-border)',
-                        color: 'var(--color-text-primary)',
+                        borderRadius: 'var(--radius-pill)',
+                        background: 'var(--tone-neutral-bg)',
+                        color: 'var(--tone-neutral-fg)',
                         whiteSpace: 'nowrap',
                       }}
                     >
@@ -506,7 +498,7 @@ export function ConversationTreeList({
                       style={{
                         marginLeft: 'auto',
                         padding: '1px 6px',
-                        borderRadius: 4,
+                        borderRadius: 'var(--radius-xs)',
                         border: `1px solid ${cliBorder}`,
                         background: cliBg,
                         color: cliColor,

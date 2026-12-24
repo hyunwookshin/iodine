@@ -28,7 +28,7 @@ const SECTION_META: Array<{ key: SectionKey; label: string; icon: string; placeh
 const sectionStyle: CSSProperties = {
   background: 'var(--color-bg-subtle, rgba(255,255,255,0.03))',
   border: '1px solid var(--color-border)',
-  borderRadius: 6,
+  borderRadius: 'var(--radius-md)',
   padding: '12px 14px',
   display: 'flex',
   flexDirection: 'column',
@@ -47,7 +47,7 @@ const inputStyle: CSSProperties = {
   width: '100%',
   background: 'var(--color-bg-input, rgba(0,0,0,0.25))',
   border: '1px solid var(--color-border)',
-  borderRadius: 4,
+  borderRadius: 'var(--radius-sm)',
   color: 'var(--color-text-primary)',
   fontFamily: "'Cascadia Code', 'Fira Code', Menlo, monospace",
   fontSize: 12,
@@ -58,11 +58,11 @@ const inputStyle: CSSProperties = {
 
 const btnBase: CSSProperties = {
   border: 'none',
-  borderRadius: 4,
+  borderRadius: 'var(--radius-pill)',
   cursor: 'pointer',
   fontSize: 11,
   fontWeight: 600,
-  padding: '5px 10px',
+  padding: '5px 12px',
   userSelect: 'none',
   flexShrink: 0,
 };
@@ -93,7 +93,7 @@ function Section({
       />
 
       {state.error && (
-        <div style={{ fontSize: 11, color: '#f48771' }}>{state.error}</div>
+        <div style={{ fontSize: 11, color: 'var(--tone-error-fg)' }}>{state.error}</div>
       )}
 
       <div style={{ display: 'flex', gap: 6 }}>
@@ -103,9 +103,10 @@ function Section({
           style={{
             ...btnBase,
             flex: 1,
-            background: state.generating ? 'var(--color-bg-subtle)' : 'var(--color-bg-subtle)',
-            color: state.generating ? 'var(--color-text-secondary)' : 'var(--color-text-secondary)',
-            border: '1px solid var(--color-border)',
+            background: 'var(--tone-neutral-bg)',
+            color: 'var(--tone-neutral-fg)',
+            opacity: state.generating ? 0.55 : 1,
+            cursor: state.generating ? 'default' : 'pointer',
           }}
         >
           {state.generating ? '⟳ Generating…' : 'Generate'}
@@ -117,9 +118,10 @@ function Section({
           style={{
             ...btnBase,
             flex: 1,
-            background: state.command.trim() ? '#0e639c' : 'var(--color-bg-subtle)',
-            color: state.command.trim() ? '#fff' : 'var(--color-text-secondary)',
-            border: state.command.trim() ? 'none' : '1px solid var(--color-border)',
+            background: state.command.trim() ? 'var(--tone-primary-bg)' : 'var(--tone-neutral-bg)',
+            color: state.command.trim() ? 'var(--tone-primary-fg)' : 'var(--tone-neutral-fg)',
+            opacity: state.command.trim() ? 1 : 0.45,
+            cursor: state.command.trim() ? 'pointer' : 'default',
           }}
         >
           {meta.icon}
@@ -331,10 +333,11 @@ export function BuildAssistant({ workspacePath, provider, model, runCommandInTer
               disabled={!urlInput.trim()}
               style={{
                 ...btnBase,
-                background: urlInput.trim() ? '#0e639c' : 'var(--color-bg-subtle)',
-                color: urlInput.trim() ? '#fff' : 'var(--color-text-secondary)',
-                border: urlInput.trim() ? 'none' : '1px solid var(--color-border)',
-                padding: '5px 12px',
+                background: urlInput.trim() ? 'var(--tone-primary-bg)' : 'var(--tone-neutral-bg)',
+                color: urlInput.trim() ? 'var(--tone-primary-fg)' : 'var(--tone-neutral-fg)',
+                opacity: urlInput.trim() ? 1 : 0.45,
+                cursor: urlInput.trim() ? 'pointer' : 'default',
+                padding: '5px 14px',
               }}
             >
               Open
@@ -358,18 +361,18 @@ export function BuildAssistant({ workspacePath, provider, model, runCommandInTer
           style={{
             ...btnBase,
             flex: 1,
-            padding: '7px 12px',
+            padding: '7px 14px',
             fontSize: 12,
-            background: workspacePath ? '#0e639c' : 'var(--color-bg-subtle)',
-            color: workspacePath ? '#fff' : 'var(--color-text-secondary)',
-            border: workspacePath ? 'none' : '1px solid var(--color-border)',
-            opacity: saving ? 0.7 : 1,
+            background: workspacePath ? 'var(--tone-primary-bg)' : 'var(--tone-neutral-bg)',
+            color: workspacePath ? 'var(--tone-primary-fg)' : 'var(--tone-neutral-fg)',
+            opacity: !workspacePath ? 0.45 : saving ? 0.7 : 1,
+            cursor: saving || !workspacePath ? 'default' : 'pointer',
           }}
         >
           {saving ? 'Saving…' : 'Save'}
         </button>
         {saveMsg && (
-          <span style={{ fontSize: 11, color: saveMsg === 'Saved' ? '#4ec9b0' : '#f48771' }}>
+          <span style={{ fontSize: 11, color: saveMsg === 'Saved' ? 'var(--tone-success-fg)' : 'var(--tone-error-fg)' }}>
             {saveMsg}
           </span>
         )}

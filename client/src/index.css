@@ -67,11 +67,37 @@
   /* App backdrop behind the floating panel cards (slightly darker than panels) */
   --color-bg-app: #141414;
   --color-border-card: #2e2e2e;
+
+  /* Pair each fill with its foreground. Reserve primary for the main action. */
+  --tone-neutral-bg: #38383c;
+  --tone-neutral-fg: #dedee3;
+  --tone-accent-bg: #183e60;
+  --tone-accent-fg: #b5dcff;
+  --tone-success-bg: #173f36;
+  --tone-success-fg: #8ce5ca;
+  --tone-warning-bg: #49371b;
+  --tone-warning-fg: #ffda91;
+  --tone-error-bg: #512b2b;
+  --tone-error-fg: #ffb4ab;
+  --tone-primary-bg: #91cbff;
+  --tone-primary-fg: #003351;
 }
 
 :root[data-theme='light'] {
   --color-bg-app: #e4e4e7;
   --color-border-card: #d4d4d8;
+  --tone-neutral-bg: #e4e5ea;
+  --tone-neutral-fg: #373941;
+  --tone-accent-bg: #d5e9ff;
+  --tone-accent-fg: #004b80;
+  --tone-success-bg: #cfefe4;
+  --tone-success-fg: #005440;
+  --tone-warning-bg: #ffebc4;
+  --tone-warning-fg: #714400;
+  --tone-error-bg: #ffdedb;
+  --tone-error-fg: #91201b;
+  --tone-primary-bg: #0064a8;
+  --tone-primary-fg: #ffffff;
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.08);
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.10);
   --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.16);

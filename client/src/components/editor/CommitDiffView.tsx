@@ -144,9 +144,9 @@ export const CommitDiffView = forwardRef<CommitDiffViewHandle, CommitDiffViewPro
                 }}
                 title="Send this diff to Conversation as context"
                 style={{
-                  padding: '3px 10px', fontSize: 12, fontWeight: 600,
-                  background: 'rgba(78,201,176,0.12)', color: '#4ec9b0',
-                  border: '1px solid rgba(78,201,176,0.35)', borderRadius: 4,
+                  padding: '3px 11px', fontSize: 11, fontWeight: 600,
+                  background: 'var(--tone-success-bg)', color: 'var(--tone-success-fg)',
+                  border: 'none', borderRadius: 'var(--radius-pill)',
                   cursor: 'pointer', whiteSpace: 'nowrap',
                 }}
               >
@@ -157,9 +157,9 @@ export const CommitDiffView = forwardRef<CommitDiffViewHandle, CommitDiffViewPro
               onClick={onCheckout}
               title="Check out this commit (detached HEAD)"
               style={{
-                padding: '3px 10px', fontSize: 12, fontWeight: 600,
-                background: 'rgba(214,158,46,0.15)', color: '#d69e2e',
-                border: '1px solid rgba(214,158,46,0.4)', borderRadius: 4,
+                padding: '3px 11px', fontSize: 11, fontWeight: 600,
+                background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)',
+                border: 'none', borderRadius: 'var(--radius-pill)',
                 cursor: 'pointer', whiteSpace: 'nowrap',
               }}
             >
@@ -170,9 +170,9 @@ export const CommitDiffView = forwardRef<CommitDiffViewHandle, CommitDiffViewPro
                 onClick={() => window.open(githubUrl, '_blank', 'noopener,noreferrer')}
                 title="View on GitHub"
                 style={{
-                  padding: '3px 10px', fontSize: 12,
-                  background: 'transparent', color: 'var(--color-text-secondary)',
-                  border: '1px solid var(--color-border)', borderRadius: 4,
+                  padding: '3px 11px', fontSize: 11, fontWeight: 500,
+                  background: 'var(--tone-neutral-bg)', color: 'var(--tone-neutral-fg)',
+                  border: 'none', borderRadius: 'var(--radius-pill)',
                   cursor: 'pointer', whiteSpace: 'nowrap',
                 }}
               >
@@ -185,9 +185,11 @@ export const CommitDiffView = forwardRef<CommitDiffViewHandle, CommitDiffViewPro
               style={{
                 width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center',
                 background: 'transparent', border: 'none',
-                color: 'var(--color-text-secondary)', fontSize: 16,
-                cursor: 'pointer', borderRadius: 3, padding: 0,
+                color: 'var(--color-text-secondary)', fontSize: 15,
+                cursor: 'pointer', borderRadius: 'var(--radius-pill)', padding: 0,
               }}
+              onMouseEnter={e => { e.currentTarget.style.background = 'var(--tone-neutral-bg)'; e.currentTarget.style.color = 'var(--tone-neutral-fg)'; }}
+              onMouseLeave={e => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = 'var(--color-text-secondary)'; }}
             >
               ✕
             </button>
@@ -228,7 +230,7 @@ export const CommitDiffView = forwardRef<CommitDiffViewHandle, CommitDiffViewPro
           <div style={{
             position: 'absolute', inset: 0,
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            color: '#f44747', fontSize: 13, padding: 20, textAlign: 'center',
+            color: 'var(--tone-error-fg)', fontSize: 13, padding: 20, textAlign: 'center',
           }}>
             {error}
           </div>

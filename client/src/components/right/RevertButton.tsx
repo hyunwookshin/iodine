@@ -9,10 +9,10 @@ interface RevertButtonProps {
 type State = 'idle' | 'reverting' | 'stale' | 'reverted';
 
 const buttonStyle: React.CSSProperties = {
-  background: 'var(--color-bg-subtler)',
+  background: 'transparent',
   border: '1px solid var(--color-border)',
-  borderRadius: 999,
-  color: 'var(--color-text-secondary)',
+  borderRadius: 'var(--radius-pill)',
+  color: 'var(--color-text-primary)',
   cursor: 'pointer',
   fontSize: 10,
   padding: '3px 10px',
@@ -20,9 +20,9 @@ const buttonStyle: React.CSSProperties = {
 
 const dangerStyle: React.CSSProperties = {
   ...buttonStyle,
-  background: 'var(--color-bg-subtle)',
-  border: '1px solid var(--color-error)',
-  color: 'var(--color-error)',
+  background: 'var(--tone-error-bg)',
+  border: '1px solid transparent',
+  color: 'var(--tone-error-fg)',
   fontWeight: 600,
 };
 
@@ -68,7 +68,7 @@ export function RevertButton({ toolCallId, onReverted }: RevertButtonProps) {
 
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-      <button type="button" disabled={state === 'reverting'} onClick={() => run(false)} style={buttonStyle}>
+      <button type="button" disabled={state === 'reverting'} onClick={() => run(false)} style={state === 'reverting' ? { ...buttonStyle, opacity: 0.6, cursor: 'default' } : buttonStyle}>
         {state === 'reverting' ? 'Reverting…' : 'Revert'}
       </button>
       {error && <span style={{ fontSize: 10, color: 'var(--color-error)' }}>{error}</span>}

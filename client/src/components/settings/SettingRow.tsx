@@ -176,10 +176,9 @@ function SettingControl({ id, def, value, disabled = false, onChange, onOpenClau
                                   fontSize: 10,
                                   fontWeight: 600,
                                   padding: '1px 6px',
-                                  borderRadius: 999,
-                                  color: colorVar,
-                                  border: `1px solid ${borderVar}`,
-                                  background: 'var(--color-bg-editor)',
+                                  borderRadius: 'var(--radius-pill)',
+                                  color: 'var(--color-bg-editor)',
+                                  background: colorVar,
                                 }}
                               >
                                 {item.badge}

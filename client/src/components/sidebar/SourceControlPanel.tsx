@@ -20,12 +20,12 @@ function statusInfo(status: string): { label: string; color: string } {
 function refStyle(ref: string): React.CSSProperties {
   if (ref === 'HEAD') return {};
   if (ref.startsWith('tag: ')) {
-    return { background: 'rgba(206,145,120,0.18)', color: '#ce9178', border: '1px solid rgba(206,145,120,0.35)' };
+    return { background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)' };
   }
   if (ref.includes('/')) {
-    return { background: 'rgba(115,201,145,0.15)', color: '#73c991', border: '1px solid rgba(115,201,145,0.3)' };
+    return { background: 'var(--tone-success-bg)', color: 'var(--tone-success-fg)' };
   }
-  return { background: 'rgba(0,122,204,0.2)', color: '#569cd6', border: '1px solid rgba(86,156,214,0.3)' };
+  return { background: 'var(--tone-accent-bg)', color: 'var(--tone-accent-fg)' };
 }
 
 // ─── small shared widgets ─────────────────────────────────────────────────────
@@ -48,7 +48,8 @@ function IconButton({ onClick, title, disabled, children, style }: {
         color: 'var(--color-text-secondary)', fontSize: 13,
         background: 'transparent', border: 'none',
         cursor: disabled ? 'default' : 'pointer',
-        borderRadius: 3, padding: 0, lineHeight: 1,
+        borderRadius: 'var(--radius-xs)', padding: 0, lineHeight: 1,
+        opacity: disabled ? 0.5 : 1,
         ...style,
       }}
     >
@@ -101,7 +102,7 @@ function RefBadge({ name }: { name: string }) {
       title={isRemote ? `Open ${label} on GitHub` : label}
       style={{
         ...refStyle(name),
-        fontSize: 10, padding: '1px 5px', borderRadius: 3,
+        fontSize: 10, padding: '1px 6px', borderRadius: 'var(--radius-xs)',
         display: 'inline-block',
         maxWidth: 140, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         lineHeight: '16px',
@@ -370,8 +371,8 @@ function CommitRow({ commit, onCheckout, onSelect }: {
             title={`Checkout commit ${commit.shortHash} (detached HEAD)`}
             style={{
               fontSize: 10, padding: '1px 6px', flexShrink: 0,
-              background: 'rgba(214,158,46,0.15)', color: '#d69e2e',
-              border: '1px solid rgba(214,158,46,0.4)', borderRadius: 3,
+              background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)',
+              border: 'none', borderRadius: 'var(--radius-xs)',
               cursor: 'pointer', lineHeight: '16px',
             }}
           >
@@ -451,8 +452,8 @@ function ConfirmDialogOverlay({ dialog }: { dialog: ConfirmDialog }) {
             onClick={dialog.onCancel}
             style={{
               padding: '4px 12px', fontSize: 12,
-              background: 'var(--color-bg-hover)', color: 'var(--color-text-primary)',
-              border: '1px solid var(--color-border)', borderRadius: 4, cursor: 'pointer',
+              background: 'transparent', color: 'var(--color-text-primary)',
+              border: '1px solid var(--color-border)', borderRadius: 'var(--radius-pill)', cursor: 'pointer',
             }}
           >
             Cancel
@@ -461,8 +462,8 @@ function ConfirmDialogOverlay({ dialog }: { dialog: ConfirmDialog }) {
             onClick={dialog.onConfirm}
             style={{
               padding: '4px 12px', fontSize: 12, fontWeight: 600,
-              background: 'var(--color-accent)', color: '#fff',
-              border: 'none', borderRadius: 4, cursor: 'pointer',
+              background: 'var(--tone-primary-bg)', color: 'var(--tone-primary-fg)',
+              border: 'none', borderRadius: 'var(--radius-pill)', cursor: 'pointer',
             }}
           >
             {confirmLabel}
@@ -501,8 +502,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
     : sc.pushStatus === 'error' ? '!'
     : '↑';
 
-  const pushColor = sc.pushStatus === 'success' ? '#73c991'
-    : sc.pushStatus === 'error' ? '#f44747'
+  const pushColor = sc.pushStatus === 'success' ? 'var(--tone-success-fg)'
+    : sc.pushStatus === 'error' ? 'var(--color-error)'
     : 'var(--color-text-secondary)';
 
   const pullIcon = sc.pullStatus === 'pulling' ? '…'
@@ -510,8 +511,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
     : sc.pullStatus === 'error' ? '!'
     : '↓';
 
-  const pullColor = sc.pullStatus === 'success' ? '#73c991'
-    : sc.pullStatus === 'error' ? '#f44747'
+  const pullColor = sc.pullStatus === 'success' ? 'var(--tone-success-fg)'
+    : sc.pullStatus === 'error' ? 'var(--color-error)'
     : 'var(--color-text-secondary)';
 
   return (
@@ -648,8 +649,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
                   disabled={!canCommit}
                   style={{
                     flex: 1, padding: '6px 14px', fontSize: 12, fontWeight: 600,
-                    background: canCommit ? 'var(--color-accent)' : 'var(--color-bg-hover)',
-                    color: canCommit ? '#fff' : 'var(--color-text-secondary)',
+                    background: canCommit ? 'var(--tone-primary-bg)' : 'var(--color-bg-hover)',
+                    color: canCommit ? 'var(--tone-primary-fg)' : 'var(--color-text-secondary)',
                     border: 'none', borderRadius: 'var(--radius-pill)',
                     boxShadow: canCommit ? 'var(--shadow-sm)' : 'none',
                     transition: 'background var(--transition-fast), box-shadow var(--transition-fast)',
@@ -664,8 +665,8 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
                     title="Stage all changes"
                     style={{
                       padding: '6px 14px', fontSize: 12,
-                      background: 'var(--color-bg-hover)', color: 'var(--color-text-primary)',
-                      border: '1px solid var(--color-border)', borderRadius: 'var(--radius-pill)',
+                      background: 'var(--tone-neutral-bg)', color: 'var(--tone-neutral-fg)',
+                      border: 'none', borderRadius: 'var(--radius-pill)',
                       transition: 'background var(--transition-fast)',
                       cursor: 'pointer', whiteSpace: 'nowrap',
                     }}

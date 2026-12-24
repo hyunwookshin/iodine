@@ -110,18 +110,18 @@ function isPreviewable(path: string) {
 /* Markdown path and heading helpers live in editor/MarkdownUtils.ts. */
 
 const btnStyle: React.CSSProperties = {
-  padding: '0 10px',
-  height: '100%',
+  padding: '2px 10px',
+  height: 20,
   fontSize: 11,
-  fontWeight: 500,
+  fontWeight: 600,
   letterSpacing: '0.02em',
-  color: 'var(--editor-btn-neutral-color, #fff)',
   border: 'none',
-  borderRight: '1px solid var(--color-border)',
-  borderRadius: 0,
+  borderRadius: 'var(--radius-pill)',
   cursor: 'pointer',
   userSelect: 'none',
   whiteSpace: 'nowrap',
+  display: 'inline-flex',
+  alignItems: 'center',
 };
 
 export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
@@ -565,7 +565,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 })}
               </div>
               {/* Back / forward navigation pills */}
-              <div style={{ display: 'flex', gap: 3, paddingRight: 8, flexShrink: 0 }}>
+              <div style={{ display: 'flex', gap: 4, paddingRight: 8, flexShrink: 0 }}>
                 {([
                   { dir: 'back', label: '←', title: 'Go back', enabled: !!canGoBack, handler: onGoBack },
                   { dir: 'fwd',  label: '→', title: 'Go forward', enabled: !!canGoForward, handler: onGoForward },
@@ -576,22 +576,24 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                     onClick={handler}
                     title={title}
                     style={{
-                      background: enabled ? 'var(--color-accent, #0e639c)22' : 'none',
-                      border: `1px solid ${enabled ? 'var(--color-accent, #0e639c)' : 'var(--color-border)'}`,
-                      borderRadius: 10,
-                      color: enabled ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                      opacity: enabled ? 1 : 0.28,
+                      background: enabled ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)',
+                      border: 'none',
+                      borderRadius: 'var(--radius-pill)',
+                      color: enabled ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)',
+                      opacity: enabled ? 1 : 0.4,
                       cursor: enabled ? 'pointer' : 'default',
                       fontSize: 12,
                       fontWeight: enabled ? 700 : 400,
-                      padding: '0 9px',
-                      height: 17,
-                      lineHeight: '15px',
+                      padding: '0 8px',
+                      height: 18,
+                      lineHeight: '18px',
                       userSelect: 'none',
-                      display: 'flex',
+                      display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
+                    onMouseEnter={e => { if (enabled) e.currentTarget.style.background = 'var(--color-bg-selected)'; }}
+                    onMouseLeave={e => { if (enabled) e.currentTarget.style.background = 'var(--tone-accent-bg)'; }}
                   >
                     {label}
                   </button>
@@ -669,11 +671,11 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                       onClick={handleRegenerateSummary}
                       title={summaryObsolete ? 'Summary is outdated — file has changed since it was generated' : 'Regenerate summary'}
                       style={{
-                        background: 'none',
-                        border: `1px solid ${summaryObsolete ? '#e9b44c' : 'var(--color-border)'}`,
-                        borderRadius: 4,
-                        color: summaryObsolete ? '#e9b44c' : 'var(--color-text-secondary)',
-                        fontSize: 11, padding: '2px 8px', cursor: 'pointer', flexShrink: 0,
+                        background: summaryObsolete ? 'var(--tone-warning-bg)' : 'var(--tone-neutral-bg)',
+                        border: 'none',
+                        borderRadius: 'var(--radius-pill)',
+                        color: summaryObsolete ? 'var(--tone-warning-fg)' : 'var(--tone-neutral-fg)',
+                        fontSize: 11, fontWeight: 500, padding: '3px 10px', cursor: 'pointer', flexShrink: 0,
                       }}
                     >
                       ↺ Regenerate{summaryObsolete ? ' (Obsolete)' : ''}
@@ -691,8 +693,8 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 {/* Error */}
                 {summaryError && (
                   <div style={{
-                    padding: '8px 12px', background: '#f487710a',
-                    color: '#f48771', borderRadius: 4, fontSize: 12, marginBottom: 12,
+                    padding: '8px 12px', background: 'var(--tone-error-bg)',
+                    color: 'var(--tone-error-fg)', borderRadius: 'var(--radius-sm)', fontSize: 12, marginBottom: 12,
                   }}>
                     {summaryError}
                   </div>
@@ -799,15 +801,19 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
 
           {activeFile && (showConflictsButton || showPreviewButton || showSummaryButton || showVimButton) && (
             <div style={{
-              display: 'flex', justifyContent: 'flex-end', alignItems: 'stretch',
-              height: 24, flexShrink: 0,
+              display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6,
+              height: 28, padding: '0 8px', flexShrink: 0,
               background: 'var(--color-bg-editor)', borderTop: '1px solid var(--color-border)',
             }}>
               {showConflictsButton && (
                 <button
                   onClick={() => setEditorView(v => v === 'conflicts' ? 'source' : 'conflicts')}
                   title={editorView === 'conflicts' ? 'Back to source' : 'Resolve merge conflicts'}
-                  style={{ ...btnStyle, background: editorView === 'conflicts' ? 'var(--editor-btn-active-bg, #007acc)' : '#6f4e37' }}
+                  style={{
+                    ...btnStyle,
+                    background: editorView === 'conflicts' ? 'var(--tone-accent-bg)' : 'var(--tone-warning-bg)',
+                    color: editorView === 'conflicts' ? 'var(--tone-accent-fg)' : 'var(--tone-warning-fg)',
+                  }}
                 >
                   {editorView === 'conflicts' ? 'Source' : 'Conflicts'}
                 </button>
@@ -816,7 +822,11 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 <button
                   onClick={() => { captureScrollPercentage(); setEditorView(v => v === 'preview' ? 'source' : 'preview'); }}
                   title={editorView === 'preview' ? 'Switch to source' : 'Switch to preview'}
-                  style={{ ...btnStyle, background: editorView === 'preview' ? 'var(--editor-btn-active-bg, #007acc)' : 'var(--editor-btn-neutral-bg, #3a3d41)' }}
+                  style={{
+                    ...btnStyle,
+                    background: editorView === 'preview' ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)',
+                    color: editorView === 'preview' ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)',
+                  }}
                 >
                   {editorView === 'preview' ? 'Source' : 'Preview'}
                 </button>
@@ -828,8 +838,11 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                   style={{
                     ...btnStyle,
                     background: editorView === 'summary'
-                      ? 'var(--editor-btn-active-bg, #007acc)'
-                      : cachedSummaryObsolete ? 'var(--summary-button-obsolete-bg, #7a5500)' : 'var(--summary-button-bg, #3a3d41)',
+                      ? 'var(--tone-accent-bg)'
+                      : cachedSummaryObsolete ? 'var(--tone-warning-bg)' : 'var(--tone-neutral-bg)',
+                    color: editorView === 'summary'
+                      ? 'var(--tone-accent-fg)'
+                      : cachedSummaryObsolete ? 'var(--tone-warning-fg)' : 'var(--tone-neutral-fg)',
                   }}
                 >
                   {editorView === 'summary' ? 'Source' : hasCachedSummary ? 'View Summary' : 'Generate Summary'}
@@ -839,7 +852,11 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 <button
                   onClick={() => setVimByPath(prev => ({ ...prev, [activeFile.path]: !vimEnabled }))}
                   title={vimEnabled ? 'Disable Vim keybindings for this tab' : 'Enable Vim keybindings for this tab'}
-                  style={{ ...btnStyle, background: vimEnabled ? 'var(--editor-btn-active-bg, #007acc)' : 'var(--editor-btn-neutral-bg, #3a3d41)' }}
+                  style={{
+                    ...btnStyle,
+                    background: vimEnabled ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)',
+                    color: vimEnabled ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)',
+                  }}
                 >
                   {vimEnabled ? 'Disable Vim' : 'Enable Vim'}
                 </button>

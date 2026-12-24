@@ -13,9 +13,10 @@ export function WebApprovalBlock({
 }) {
   const isPending = block.status === 'pending';
   const isApproved = block.status === 'approved';
-  const borderColor = isPending ? '#4fc1ff60' : isApproved ? '#4ec9b040' : '#f4877140';
-  const statusColor = isPending ? '#4fc1ff' : isApproved ? '#4ec9b0' : '#f48771';
-  const statusBg = isPending ? '#4fc1ff20' : isApproved ? '#4ec9b020' : '#f4877120';
+  const tone = isPending ? 'accent' : isApproved ? 'success' : 'error';
+  const borderColor = isPending ? `var(--tone-${tone}-bg)` : 'var(--color-border)';
+  const statusColor = `var(--tone-${tone}-fg)`;
+  const statusBg = `var(--tone-${tone}-bg)`;
 
   return (
     <div
@@ -44,9 +45,8 @@ export function WebApprovalBlock({
             fontSize: 10,
             color: statusColor,
             background: statusBg,
-            border: `1px solid ${statusColor}40`,
-            borderRadius: 999,
-            padding: '2px 7px',
+            borderRadius: 'var(--radius-pill)',
+            padding: '2px 8px',
           }}
         >
           {isPending ? 'waiting for approval' : isApproved ? 'approved' : 'rejected'}
@@ -79,10 +79,10 @@ export function WebApprovalBlock({
               type="button"
               onClick={onApprove}
               style={{
-                background: '#1e4a1e',
-                border: '1px solid #4ec9b060',
-                borderRadius: 999,
-                color: '#4ec9b0',
+                background: 'var(--tone-primary-bg)',
+                border: '1px solid transparent',
+                borderRadius: 'var(--radius-pill)',
+                color: 'var(--tone-primary-fg)',
                 fontSize: 11,
                 fontWeight: 600,
                 padding: '5px 13px',
@@ -95,10 +95,10 @@ export function WebApprovalBlock({
               type="button"
               onClick={onReject}
               style={{
-                background: 'none',
+                background: 'transparent',
                 border: '1px solid var(--color-border)',
-                borderRadius: 999,
-                color: 'var(--color-text-secondary)',
+                borderRadius: 'var(--radius-pill)',
+                color: 'var(--color-text-primary)',
                 fontSize: 11,
                 padding: '5px 13px',
                 cursor: 'pointer',
@@ -138,7 +138,7 @@ export function WebSourceBlock({ block }: { block: UIBlock & { type: 'web-source
           target="_blank"
           rel="noopener noreferrer"
           style={{
-            color: '#4fc1ff',
+            color: 'var(--color-preview-link)',
             textDecoration: 'underline',
             wordBreak: 'break-all',
             fontFamily: 'monospace',

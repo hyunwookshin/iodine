@@ -62,7 +62,7 @@ export function PdfViewer({ path, name }: PdfViewerProps) {
               width: '100%',
               height: '100%',
               border: 'none',
-              borderRadius: 4,
+              borderRadius: 'var(--radius-xs)',
             }}
             title={name}
             onError={() => setError(true)}

@@ -58,7 +58,18 @@ export function IogramMenu({
             type="button"
             onClick={onGenerate}
             disabled={generating}
-            style={{ border: '1px solid #c8a87040', background: 'none', borderRadius: 3, color: '#c8a870', fontSize: 11, padding: '2px 8px', cursor: 'pointer', flexShrink: 0 }}
+            style={{
+              border: 'none',
+              background: generating ? 'var(--tone-neutral-bg)' : 'var(--tone-primary-bg)',
+              borderRadius: 'var(--radius-pill)',
+              color: generating ? 'var(--tone-neutral-fg)' : 'var(--tone-primary-fg)',
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '4px 12px',
+              cursor: generating ? 'default' : 'pointer',
+              opacity: generating ? 0.55 : 1,
+              flexShrink: 0,
+            }}
           >
             {generating ? '… Analyzing' : contextTier === 'open' ? 'Generate for open files' : 'Generate'}
           </button>
@@ -68,7 +79,15 @@ export function IogramMenu({
         <div
           key={iogram.id}
           data-testid={`iogram-row-${iogram.id}`}
-          style={{ display: 'flex', alignItems: 'center', gap: 8, border: '1px solid var(--color-border)', borderRadius: 6, padding: '6px 6px 6px 10px' }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            background: 'var(--color-bg-subtle)',
+            border: '1px solid var(--color-border)',
+            borderRadius: 'var(--radius-sm)',
+            padding: '6px 6px 6px 10px',
+          }}
         >
           <button
             type="button"
@@ -78,7 +97,17 @@ export function IogramMenu({
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{iogram.title}</span>
               {iogram.id === suggestedId && (
-                <span style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em', border: '1px solid #c8a87060', color: '#c8a870', borderRadius: 999, padding: '0 5px', flexShrink: 0 }}>
+                <span style={{
+                  fontSize: 9,
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.04em',
+                  background: 'var(--tone-warning-bg)',
+                  color: 'var(--tone-warning-fg)',
+                  borderRadius: 'var(--radius-pill)',
+                  padding: '1px 7px',
+                  flexShrink: 0,
+                }}>
                   Suggested
                 </span>
               )}
@@ -92,7 +121,18 @@ export function IogramMenu({
             onClick={() => { if (window.confirm(`Delete the iogram "${iogram.title}"?`)) onDelete(iogram.id); }}
             title="Delete iogram"
             aria-label={`Delete ${iogram.title}`}
-            style={{ background: 'none', border: 'none', color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 12, padding: '0 4px', flexShrink: 0 }}
+            style={{
+              background: 'none',
+              border: 'none',
+              borderRadius: 'var(--radius-xs)',
+              color: 'var(--color-text-secondary)',
+              cursor: 'pointer',
+              fontSize: 12,
+              padding: '2px 5px',
+              flexShrink: 0,
+            }}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--tone-error-bg)'; e.currentTarget.style.color = 'var(--tone-error-fg)'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--color-text-secondary)'; }}
           >
             ✕
           </button>

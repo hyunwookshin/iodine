@@ -178,7 +178,7 @@ export function EditorTabs({ openFiles, activeFilePath, onTabClick, onTabClose, 
                   justifyContent: 'center',
                   width: 16,
                   height: 16,
-                  borderRadius: 3,
+                  borderRadius: 'var(--radius-xs)',
                   color: 'var(--color-text-secondary)',
                   position: 'absolute',
                   top: '50%',
@@ -187,8 +187,8 @@ export function EditorTabs({ openFiles, activeFilePath, onTabClick, onTabClose, 
                 }}
                 onMouseEnter={e => {
                   e.stopPropagation();
-                  (e.currentTarget as HTMLButtonElement).style.background = '#ffffff20';
-                  (e.currentTarget as HTMLButtonElement).style.color = '#fff';
+                  (e.currentTarget as HTMLButtonElement).style.background = 'var(--tone-neutral-bg)';
+                  (e.currentTarget as HTMLButtonElement).style.color = 'var(--tone-neutral-fg)';
                 }}
                 onMouseLeave={e => {
                   e.stopPropagation();

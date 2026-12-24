@@ -423,9 +423,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             style={{
               padding: '0 10px',
               height: 24,
-              borderRadius: 3,
-              background: projectMenuOpen ? 'var(--color-bg-hover)' : 'none',
-              color: 'var(--color-text-primary)',
+              borderRadius: 'var(--radius-sm)',
+              background: projectMenuOpen ? 'var(--tone-accent-bg)' : 'none',
+              color: projectMenuOpen ? 'var(--tone-accent-fg)' : 'var(--color-text-primary)',
               fontSize: 13,
             }}
             onMouseEnter={e => { if (!projectMenuOpen) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
@@ -443,10 +443,10 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 marginTop: 2,
                 background: 'var(--color-bg-sidebar)',
                 border: '1px solid var(--color-border)',
-                borderRadius: 4,
+                borderRadius: 'var(--radius-md)',
                 padding: '4px 0',
                 minWidth: 200,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                boxShadow: 'var(--shadow-lg)',
                 zIndex: 200,
               }}
             >
@@ -524,9 +524,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             style={{
               padding: '0 10px',
               height: 24,
-              borderRadius: 3,
-              background: fileMenuOpen ? 'var(--color-bg-hover)' : 'none',
-              color: 'var(--color-text-primary)',
+              borderRadius: 'var(--radius-sm)',
+              background: fileMenuOpen ? 'var(--tone-accent-bg)' : 'none',
+              color: fileMenuOpen ? 'var(--tone-accent-fg)' : 'var(--color-text-primary)',
               fontSize: 13,
             }}
             onMouseEnter={e => { if (!fileMenuOpen) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
@@ -544,10 +544,10 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 marginTop: 2,
                 background: 'var(--color-bg-sidebar)',
                 border: '1px solid var(--color-border)',
-                borderRadius: 4,
+                borderRadius: 'var(--radius-md)',
                 padding: '4px 0',
                 minWidth: 180,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                boxShadow: 'var(--shadow-lg)',
                 zIndex: 200,
               }}
             >
@@ -632,9 +632,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             style={{
               padding: '0 10px',
               height: 24,
-              borderRadius: 3,
-              background: editorMenuOpen ? 'var(--color-bg-hover)' : 'none',
-              color: 'var(--color-text-primary)',
+              borderRadius: 'var(--radius-sm)',
+              background: editorMenuOpen ? 'var(--tone-accent-bg)' : 'none',
+              color: editorMenuOpen ? 'var(--tone-accent-fg)' : 'var(--color-text-primary)',
               fontSize: 13,
             }}
             onMouseEnter={e => { if (!editorMenuOpen) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
@@ -652,10 +652,10 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 marginTop: 2,
                 background: 'var(--color-bg-sidebar)',
                 border: '1px solid var(--color-border)',
-                borderRadius: 4,
+                borderRadius: 'var(--radius-md)',
                 padding: '4px 0',
                 minWidth: 220,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                boxShadow: 'var(--shadow-lg)',
                 zIndex: 200,
               }}
             >
@@ -708,9 +708,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             style={{
               padding: '0 10px',
               height: 24,
-              borderRadius: 3,
-              background: helpMenuOpen ? 'var(--color-bg-hover)' : 'none',
-              color: 'var(--color-text-primary)',
+              borderRadius: 'var(--radius-sm)',
+              background: helpMenuOpen ? 'var(--tone-accent-bg)' : 'none',
+              color: helpMenuOpen ? 'var(--tone-accent-fg)' : 'var(--color-text-primary)',
               fontSize: 13,
             }}
             onMouseEnter={e => { if (!helpMenuOpen) e.currentTarget.style.background = 'var(--color-bg-hover)'; }}
@@ -735,10 +735,10 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 marginTop: 2,
                 background: 'var(--color-bg-sidebar)',
                 border: '1px solid var(--color-border)',
-                borderRadius: 4,
+                borderRadius: 'var(--radius-md)',
                 padding: '4px 0',
                 minWidth: 160,
-                boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
+                boxShadow: 'var(--shadow-lg)',
                 zIndex: 200,
               }}
             >
@@ -814,8 +814,8 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
           <span style={{
             marginLeft: 8,
             fontSize: 12,
-            color: projectStatus.type === 'error' ? '#f48771'
-                 : projectStatus.type === 'success' ? '#89d185'
+            color: projectStatus.type === 'error' ? 'var(--tone-error-fg)'
+                 : projectStatus.type === 'success' ? 'var(--tone-success-fg)'
                  : 'var(--color-text-secondary)',
           }}>
             {projectStatus.message}
@@ -831,7 +831,7 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
               title="Search files in workspace (⌘P)"
               style={{
                 display: 'flex', alignItems: 'center', gap: 6,
-                padding: '0 12px', height: 22, width: '40vw', borderRadius: 4,
+                padding: '0 12px', height: 22, width: '40vw', borderRadius: 'var(--radius-pill)',
                 background: 'var(--color-bg-editor)',
                 border: '1px solid var(--color-border)',
                 color: 'var(--color-text-secondary)',
@@ -846,7 +846,7 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             </button>
           )}
         </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 2 }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 3 }}>
           {(
             [
               { pane: 'left'   as const, shown: showSidebar,    onToggle: onToggleSidebar,    title: 'Toggle sidebar' },
@@ -860,14 +860,21 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
               onClick={onToggle}
               title={title}
               style={{
-                width: 28, height: 24, borderRadius: 3,
+                width: 28, height: 24, borderRadius: 'var(--radius-sm)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color: shown ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
-                background: shown ? 'var(--color-bg-hover)' : 'none',
-                opacity: shown ? 1 : 0.55,
+                color: shown ? 'var(--tone-accent-fg)' : 'var(--color-text-secondary)',
+                background: shown ? 'var(--tone-accent-bg)' : 'none',
               }}
-              onMouseEnter={e => { e.currentTarget.style.background = 'var(--color-bg-hover)'; e.currentTarget.style.opacity = '1'; }}
-              onMouseLeave={e => { e.currentTarget.style.background = shown ? 'var(--color-bg-hover)' : 'none'; e.currentTarget.style.opacity = shown ? '1' : '0.55'; }}
+              onMouseEnter={e => {
+                if (!shown) {
+                  e.currentTarget.style.background = 'var(--tone-neutral-bg)';
+                  e.currentTarget.style.color = 'var(--tone-neutral-fg)';
+                }
+              }}
+              onMouseLeave={e => {
+                e.currentTarget.style.background = shown ? 'var(--tone-accent-bg)' : 'none';
+                e.currentTarget.style.color = shown ? 'var(--tone-accent-fg)' : 'var(--color-text-secondary)';
+              }}
             >
               <PaneIcon pane={pane} />
             </button>
@@ -878,12 +885,12 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
             style={{
-              width: 28, height: 24, borderRadius: 3,
+              width: 28, height: 24, borderRadius: 'var(--radius-sm)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               color: 'var(--color-text-primary)',
             }}
-            onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
-            onMouseLeave={e => (e.currentTarget.style.background = 'none')}
+            onMouseEnter={e => { e.currentTarget.style.background = 'var(--tone-neutral-bg)'; e.currentTarget.style.color = 'var(--tone-neutral-fg)'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = 'none'; e.currentTarget.style.color = 'var(--color-text-primary)'; }}
           >
             {theme === 'dark' ? <SunIcon /> : <MoonIcon />}
           </button>
@@ -948,9 +955,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 onClick={closeFallback}
                 style={{
                   padding: '5px 14px',
-                  borderRadius: 3,
-                  color: 'var(--color-text-secondary)',
-                  background: 'var(--color-bg-hover)',
+                  borderRadius: 'var(--radius-pill)',
+                  color: 'var(--tone-neutral-fg)',
+                  background: 'var(--tone-neutral-bg)',
                   fontSize: 13,
                 }}
               >
@@ -961,9 +968,10 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 disabled={!pathInput.trim() || opening}
                 style={{
                   padding: '5px 14px',
-                  borderRadius: 3,
-                  background: !pathInput.trim() || opening ? '#ffffff18' : 'var(--color-accent)',
-                  color: !pathInput.trim() || opening ? 'var(--color-text-secondary)' : '#fff',
+                  borderRadius: 'var(--radius-pill)',
+                  background: !pathInput.trim() || opening ? 'var(--tone-neutral-bg)' : 'var(--tone-primary-bg)',
+                  color: !pathInput.trim() || opening ? 'var(--tone-neutral-fg)' : 'var(--tone-primary-fg)',
+                  opacity: !pathInput.trim() || opening ? 0.45 : 1,
                   cursor: !pathInput.trim() || opening ? 'default' : 'pointer',
                   fontSize: 13,
                   fontWeight: 600,
@@ -1011,14 +1019,12 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 onClick={handleCancelCloseAllTabs}
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 3,
-                  color: 'var(--color-text-secondary)',
-                  background: 'var(--color-bg-hover)',
+                  borderRadius: 'var(--radius-pill)',
+                  color: 'var(--tone-neutral-fg)',
+                  background: 'var(--tone-neutral-bg)',
                   fontSize: 13,
                   cursor: 'pointer',
                 }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
               >
                 Cancel
               </button>
@@ -1026,15 +1032,13 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                 onClick={handleConfirmCloseAllTabs}
                 style={{
                   padding: '6px 16px',
-                  borderRadius: 3,
-                  background: 'var(--color-accent)',
-                  color: '#fff',
+                  borderRadius: 'var(--radius-pill)',
+                  background: 'var(--tone-primary-bg)',
+                  color: 'var(--tone-primary-fg)',
                   fontSize: 13,
                   fontWeight: 600,
                   cursor: 'pointer',
                 }}
-                onMouseEnter={e => (e.currentTarget.style.opacity = '0.8')}
-                onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
               >
                 Close All
               </button>
@@ -1049,11 +1053,11 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
           style={{ position: 'fixed', inset: 0, zIndex: 500, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)' }}
           onClick={e => { if (e.target === e.currentTarget) setShowAboutDialog(false); }}
         >
-          <div style={{ background: 'var(--color-bg-sidebar)', border: '1px solid var(--color-border)', borderRadius: 6, padding: '20px 24px', width: 320, boxShadow: '0 8px 32px rgba(0,0,0,0.6)' }}>
+          <div style={{ background: 'var(--color-bg-sidebar)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-lg)', padding: '20px 24px', width: 320, boxShadow: 'var(--shadow-lg)' }}>
             <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary)' }}>Iodine</div>
             <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-text-secondary)' }}>Version {__APP_VERSION__}</div>
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
-              <button onClick={() => setShowAboutDialog(false)} style={{ padding: '6px 16px', borderRadius: 3, background: 'var(--color-bg-hover)', color: 'var(--color-text-primary)', fontSize: 13, cursor: 'pointer' }}>Close</button>
+              <button onClick={() => setShowAboutDialog(false)} style={{ padding: '6px 16px', borderRadius: 'var(--radius-pill)', background: 'var(--tone-neutral-bg)', color: 'var(--tone-neutral-fg)', fontSize: 13, cursor: 'pointer' }}>Close</button>
             </div>
           </div>
         </div>
@@ -1102,9 +1106,9 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                           setTimeout(() => setCommandsCopied(false), 2000);
                         }}
                         style={{
-                          position: 'absolute', top: 6, right: 6, padding: '4px 8px',
-                          borderRadius: 3, background: 'var(--color-bg-hover)',
-                          color: 'var(--color-text-primary)', fontSize: 11, cursor: 'pointer',
+                          position: 'absolute', top: 6, right: 6, padding: '4px 10px',
+                          borderRadius: 'var(--radius-pill)', background: 'var(--tone-neutral-bg)',
+                          color: 'var(--tone-neutral-fg)', fontSize: 11, fontWeight: 500, cursor: 'pointer',
                         }}
                       >
                         {commandsCopied ? 'Copied!' : 'Copy'}
@@ -1123,17 +1127,13 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                   setShowUpdateDialog(false);
                   onSnoozeUpdate?.();
                 }}
-                style={{ padding: '6px 14px', borderRadius: 3, background: 'var(--color-bg-hover)', color: 'var(--color-text-secondary)', fontSize: 13, cursor: 'pointer' }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
+                style={{ padding: '6px 14px', borderRadius: 'var(--radius-pill)', background: 'var(--tone-neutral-bg)', color: 'var(--tone-neutral-fg)', fontSize: 13, cursor: 'pointer' }}
               >
                 Remind me in 30 days
               </button>
               <button
                 onClick={() => { window.open(updateInfo.url, '_blank'); setShowUpdateDialog(false); }}
-                style={{ padding: '6px 14px', borderRadius: 3, background: 'var(--color-accent)', color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
-                onMouseEnter={e => (e.currentTarget.style.opacity = '0.85')}
-                onMouseLeave={e => (e.currentTarget.style.opacity = '1')}
+                style={{ padding: '6px 14px', borderRadius: 'var(--radius-pill)', background: 'var(--tone-primary-bg)', color: 'var(--tone-primary-fg)', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
               >
                 View release
               </button>
@@ -1167,7 +1167,7 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
                   </div>
                   <button
                     onClick={() => handleRemoveApproval(rule.id)}
-                    style={{ flexShrink: 0, padding: '4px 12px', borderRadius: 999, fontSize: 11, cursor: 'pointer', color: 'var(--color-error)', background: 'none', border: '1px solid var(--color-error)' }}
+                    style={{ flexShrink: 0, padding: '4px 12px', borderRadius: 'var(--radius-pill)', fontSize: 11, fontWeight: 600, cursor: 'pointer', color: 'var(--tone-error-fg)', background: 'var(--tone-error-bg)', border: 'none' }}
                   >
                     Remove
                   </button>
@@ -1177,7 +1177,7 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
               <button
                 onClick={() => setShowApprovals(false)}
-                style={{ padding: '6px 16px', borderRadius: 3, fontSize: 13, cursor: 'pointer', color: 'var(--color-text-secondary)', background: 'var(--color-bg-hover)' }}
+                style={{ padding: '6px 16px', borderRadius: 'var(--radius-pill)', fontSize: 13, cursor: 'pointer', color: 'var(--tone-neutral-fg)', background: 'var(--tone-neutral-bg)' }}
               >
                 Close
               </button>
@@ -1220,19 +1220,17 @@ export function MenuBar({ onOpenProject, onCloseProject, onCloseAllTabs, onClose
               <button
                 onClick={() => setShowClearConfirm(false)}
                 style={{
-                  padding: '6px 16px', borderRadius: 3, fontSize: 13, cursor: 'pointer',
-                  color: 'var(--color-text-secondary)', background: 'var(--color-bg-hover)',
+                  padding: '6px 16px', borderRadius: 'var(--radius-pill)', fontSize: 13, cursor: 'pointer',
+                  color: 'var(--tone-neutral-fg)', background: 'var(--tone-neutral-bg)',
                 }}
-                onMouseEnter={e => (e.currentTarget.style.background = 'var(--color-bg-selected)')}
-                onMouseLeave={e => (e.currentTarget.style.background = 'var(--color-bg-hover)')}
               >
                 Cancel
               </button>
               <button
                 onClick={handleClearMetadata}
                 style={{
-                  padding: '6px 16px', borderRadius: 3, fontSize: 13, fontWeight: 600,
-                  cursor: 'pointer', background: '#c53030', border: '1px solid #c53030', color: '#fff',
+                  padding: '6px 16px', borderRadius: 'var(--radius-pill)', fontSize: 13, fontWeight: 600,
+                  cursor: 'pointer', background: 'var(--tone-error-bg)', border: 'none', color: 'var(--tone-error-fg)',
                 }}
               >
                 Clear

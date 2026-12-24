@@ -639,13 +639,15 @@ function SystemView({
 
   // ── Render ─────────────────────────────────────────────────────────────────
   const btnBase: React.CSSProperties = {
-    background: 'none', border: '1px solid var(--color-border)', borderRadius: 3,
-    color: 'var(--color-text-secondary)', fontSize: 11, padding: '2px 8px',
+    background: 'var(--tone-neutral-bg)', border: 'none', borderRadius: 'var(--radius-pill)',
+    color: 'var(--tone-neutral-fg)', fontSize: 11, fontWeight: 500, padding: '3px 10px',
     cursor: 'pointer', flexShrink: 0,
   };
   const btnActive: React.CSSProperties = {
-    ...btnBase, background: 'var(--color-bg-hover)', color: 'var(--color-text-primary)',
+    ...btnBase, background: 'var(--tone-accent-bg)', color: 'var(--tone-accent-fg)', fontWeight: 600,
   };
+  const generateDisabled = generating || !workspacePath;
+  const saveDisabled = saving || (!dirty && view !== 'json');
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
@@ -685,18 +687,32 @@ function SystemView({
         )}
 
         <button
-          style={{ ...btnBase, color: generating ? undefined : '#c8a870', borderColor: generating ? undefined : '#c8a87040' }}
+          style={{
+            ...btnBase,
+            background: generateDisabled ? 'var(--tone-neutral-bg)' : 'var(--tone-warning-bg)',
+            color: generateDisabled ? 'var(--tone-neutral-fg)' : 'var(--tone-warning-fg)',
+            fontWeight: 600,
+            opacity: generateDisabled ? 0.45 : 1,
+            cursor: generateDisabled ? 'default' : 'pointer',
+          }}
           onClick={handleGenerate}
-          disabled={generating || !workspacePath}
+          disabled={generateDisabled}
           title={workspacePath ? 'Generate a new iogram from the files you have open' : 'Open a workspace first'}
         >
           {generating ? '… Analyzing' : 'Generate'}
         </button>
 
         {selectedIogram && <button
-          style={{ ...btnBase, color: dirty ? '#4ec9b0' : undefined, borderColor: dirty ? '#4ec9b040' : undefined }}
+          style={{
+            ...btnBase,
+            background: saveDisabled ? 'var(--tone-neutral-bg)' : 'var(--tone-success-bg)',
+            color: saveDisabled ? 'var(--tone-neutral-fg)' : 'var(--tone-success-fg)',
+            fontWeight: 600,
+            opacity: saveDisabled ? 0.45 : 1,
+            cursor: saveDisabled ? 'default' : 'pointer',
+          }}
           onClick={doSave}
-          disabled={saving || (!dirty && view !== 'json')}
+          disabled={saveDisabled}
           title="Save graph to disk"
         >
           {saving ? '…' : '✓ Save'}
@@ -707,8 +723,8 @@ function SystemView({
       {generating && genActivity && (
         <div style={{
           padding: '4px 10px', borderBottom: '1px solid var(--color-border)',
-          background: '#c8a87008', flexShrink: 0,
-          fontSize: 11, color: 'var(--color-text-secondary)',
+          background: 'var(--tone-warning-bg)', flexShrink: 0,
+          fontSize: 11, color: 'var(--tone-warning-fg)',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>
           {genActivity}
@@ -728,12 +744,12 @@ function SystemView({
 
       {/* JSON error banner */}
       {jsonError && (
-        <div style={{ padding: '6px 10px', background: '#f487710a', color: '#f48771', fontSize: 11, flexShrink: 0 }}>
+        <div style={{ padding: '6px 10px', background: 'var(--tone-error-bg)', color: 'var(--tone-error-fg)', fontSize: 11, flexShrink: 0 }}>
           {jsonError}
         </div>
       )}
       {saveError && (
-        <div style={{ padding: '6px 10px', background: '#f487710a', color: '#f48771', fontSize: 11, flexShrink: 0 }}>
+        <div style={{ padding: '6px 10px', background: 'var(--tone-error-bg)', color: 'var(--tone-error-fg)', fontSize: 11, flexShrink: 0 }}>
           Save failed: {saveError}
         </div>
       )}

@@ -129,10 +129,10 @@ export function OutlinePanel({ content, activeHeadingId, onNavigate }: OutlinePa
                   paddingBottom: 5,
                   fontSize: 12,
                   textAlign: 'left',
-                  background: isActive ? 'var(--color-accent)22' : 'transparent',
+                  background: isActive ? 'var(--tone-accent-bg)' : 'transparent',
                   boxShadow: isActive ? 'inset 3px 0 0 var(--color-accent)' : 'none',
                   color: isActive
-                    ? 'var(--color-text-active)'
+                    ? 'var(--tone-accent-fg)'
                     : 'var(--color-text-primary)',
                   fontWeight: isActive ? 700 : isAncestor ? 500 : 400,
                   cursor: 'pointer',

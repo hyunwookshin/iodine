@@ -30,9 +30,9 @@ const labelStyle: CSSProperties = { fontSize: 11, fontWeight: 600, color: 'var(-
 const pillStyle: CSSProperties = {
   fontSize: 10,
   padding: '1px 6px',
-  borderRadius: 999,
-  border: '1px solid var(--color-border)',
-  color: 'var(--color-text-secondary)',
+  borderRadius: 'var(--radius-pill)',
+  background: 'var(--tone-neutral-bg)',
+  color: 'var(--tone-neutral-fg)',
   whiteSpace: 'nowrap',
 };
 
@@ -156,7 +156,7 @@ export function SubagentRolesEditor({
               <code style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>{role.id}</code>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
                 {builtIn && <span style={pillStyle}>{modifiedBuiltIn ? 'built-in · edited' : 'built-in'}</span>}
-                {incomplete && <span style={{ ...pillStyle, color: 'var(--color-text-callout)', borderColor: 'var(--color-border-callout)' }}>incomplete</span>}
+                {incomplete && <span style={{ ...pillStyle, background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)' }}>incomplete</span>}
                 <span style={pillStyle}>{role.readOnly ? 'read-only' : 'can edit'}</span>
                 <span style={pillStyle}>{role.sophistication}</span>
               </span>

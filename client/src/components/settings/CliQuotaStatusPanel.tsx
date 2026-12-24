@@ -17,30 +17,14 @@ const RISK_LABEL: Record<QuotaRiskLevel, string> = {
 function riskBadgeStyle(risk: QuotaRiskLevel): { color: string; background: string; border: string } {
   switch (risk) {
     case 'exhausted':
-      return {
-        color: 'var(--color-error)',
-        background: 'var(--color-bg-editor)',
-        border: '1px solid var(--color-error)',
-      };
+      return { color: 'var(--tone-error-fg)', background: 'var(--tone-error-bg)', border: 'none' };
     case 'low':
     case 'moderate':
-      return {
-        color: 'var(--color-text-callout)',
-        background: 'var(--color-bg-callout)',
-        border: '1px solid var(--color-border-callout)',
-      };
+      return { color: 'var(--tone-warning-fg)', background: 'var(--tone-warning-bg)', border: 'none' };
     case 'healthy':
-      return {
-        color: 'var(--color-accent)',
-        background: 'var(--color-bg-editor)',
-        border: '1px solid var(--color-accent)',
-      };
+      return { color: 'var(--tone-success-fg)', background: 'var(--tone-success-bg)', border: 'none' };
     default:
-      return {
-        color: 'var(--color-text-secondary)',
-        background: 'var(--color-bg-editor)',
-        border: '1px solid var(--color-border)',
-      };
+      return { color: 'var(--tone-neutral-fg)', background: 'var(--tone-neutral-bg)', border: 'none' };
   }
 }
 
@@ -92,7 +76,7 @@ function QuotaProviderCard({
             fontSize: 10,
             fontWeight: 600,
             padding: '1px 6px',
-            borderRadius: 999,
+            borderRadius: 'var(--radius-pill)',
             ...badge,
           }}
         >

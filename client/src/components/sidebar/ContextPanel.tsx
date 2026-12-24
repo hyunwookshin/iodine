@@ -24,10 +24,10 @@ const badgeStyle: React.CSSProperties = {
   fontWeight: 600,
   letterSpacing: '0.04em',
   textTransform: 'uppercase',
-  border: '1px solid var(--color-border)',
-  borderRadius: 999,
-  padding: '0 5px',
-  color: 'var(--color-text-secondary)',
+  borderRadius: 'var(--radius-pill)',
+  padding: '1px 6px',
+  background: 'var(--tone-neutral-bg)',
+  color: 'var(--tone-neutral-fg)',
   flexShrink: 0,
 };
 
@@ -75,7 +75,7 @@ export function ContextPanel({ workspacePath, activeFilePath, refreshKey, contex
           onClick={() => void refresh()}
           disabled={loading || !workspacePath}
           title="Rescan past conversations"
-          style={{ background: 'none', border: '1px solid var(--color-border)', borderRadius: 4, padding: '1px 7px', fontSize: 11, color: 'var(--color-text-secondary)', cursor: loading ? 'default' : 'pointer', opacity: loading ? 0.6 : 1 }}
+          style={{ background: 'transparent', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-sm)', padding: '1px 7px', fontSize: 11, color: 'var(--color-text-primary)', cursor: loading || !workspacePath ? 'default' : 'pointer', opacity: loading || !workspacePath ? 0.6 : 1 }}
         >
           {loading ? 'Refreshing…' : 'Refresh'}
         </button>
@@ -117,7 +117,7 @@ export function ContextPanel({ workspacePath, activeFilePath, refreshKey, contex
                   disabled={inContext}
                   onClick={e => { e.stopPropagation(); onAddToContext(toNode(file)); }}
                   title={inContext ? 'Already in chat context' : 'Add to chat context'}
-                  style={{ background: 'none', border: '1px solid var(--color-border)', borderRadius: 4, padding: '1px 6px', fontSize: 11, flexShrink: 0, color: inContext ? 'var(--color-accent)' : 'var(--color-text-secondary)', cursor: inContext ? 'default' : 'pointer' }}
+                  style={{ background: inContext ? 'var(--tone-accent-bg)' : 'transparent', border: `1px solid ${inContext ? 'transparent' : 'var(--color-border)'}`, borderRadius: 'var(--radius-pill)', padding: '1px 7px', fontSize: 11, flexShrink: 0, color: inContext ? 'var(--tone-accent-fg)' : 'var(--color-text-primary)', cursor: inContext ? 'default' : 'pointer' }}
                 >
                   {inContext ? 'In context' : '+ Context'}
                 </button>

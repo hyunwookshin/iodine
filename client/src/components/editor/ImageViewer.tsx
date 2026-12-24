@@ -46,7 +46,17 @@ export function ImageViewer({ path, name }: ImageViewerProps) {
         <span
           onClick={reset}
           title="Reset zoom"
-          style={{ fontSize: 12, color: 'var(--color-text-secondary)', minWidth: 44, textAlign: 'center', cursor: 'pointer' }}
+          style={{
+            fontSize: 11,
+            fontWeight: 500,
+            color: 'var(--tone-neutral-fg)',
+            background: 'var(--tone-neutral-bg)',
+            borderRadius: 'var(--radius-pill)',
+            padding: '2px 8px',
+            minWidth: 46,
+            textAlign: 'center',
+            cursor: 'pointer',
+          }}
         >
           {Math.round(zoom * 100)}%
         </span>
@@ -92,17 +102,17 @@ export function ImageViewer({ path, name }: ImageViewerProps) {
 }
 
 const btnStyle: React.CSSProperties = {
-  width: 26,
-  height: 26,
+  width: 24,
+  height: 24,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  fontSize: 16,
-  fontWeight: 700,
-  background: 'transparent',
-  border: '1px solid var(--color-border)',
-  borderRadius: 4,
-  color: 'var(--color-text-secondary)',
+  fontSize: 15,
+  fontWeight: 600,
+  background: 'var(--tone-neutral-bg)',
+  border: 'none',
+  borderRadius: 'var(--radius-pill)',
+  color: 'var(--tone-neutral-fg)',
   cursor: 'pointer',
   lineHeight: 1,
   padding: 0,
