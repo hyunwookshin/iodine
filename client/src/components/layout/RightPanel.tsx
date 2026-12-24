@@ -6,7 +6,7 @@ import { SystemView } from '../right/SystemView';
 import type { SystemViewHandle } from '../right/SystemView';
 import { BuildAssistant } from '../right/BuildAssistant';
 import { MeetingWhiteboard } from '../right/MeetingWhiteboard';
-import type { Provider } from '../../providers';
+import { PROVIDER_ICONS, type Provider } from '../../providers';
 import type { FileNode, UIBlock } from '../../types';
 import { useIograms, type IogramOpenFile } from '../../hooks/useIograms';
 import type { SystemGraph } from '../../api/files';
@@ -171,47 +171,50 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
     },
   }), [activeTab]);
 
-  const getModelLabel = (modelId: string): string => {
-    for (const p of [provider]) {
-      const foundModel = p.models.find(m => m.id === modelId);
-      if (foundModel) return foundModel.label;
-    }
-    return modelId;
-  };
+  const modelLabel = provider.models.find(m => m.id === model)?.label ?? model;
 
-  const modelLabel = getModelLabel(model);
-
-  const renderModelInfo = (tabId: RightTab) => {
-    const isEditable = tabId === 'assistant';
-    const editableNote = isEditable ? ' <i style="color: var(--color-text-secondary);">Set in Conversation</i>' : '';
-
-    return (
-      <div
+  const renderModelInfo = () => (
+    <div
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        padding: '6px 10px',
+        borderBottom: '1px solid var(--color-border)',
+        background: 'var(--color-bg-right-panel)',
+        flexShrink: 0,
+      }}
+    >
+      <span
+        data-testid="model-info-pill"
+        title={`${provider.label} ${modelLabel}`}
         style={{
-          padding: '7px 12px',
-          borderBottom: '1px solid var(--color-border-callout)',
-          borderTop: '1px solid var(--color-border-callout)',
-          backgroundColor: 'var(--color-bg-callout)',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '3px 10px 3px 8px',
+          borderRadius: 'var(--radius-pill)',
+          background: 'var(--tone-neutral-bg)',
+          color: 'var(--tone-neutral-fg)',
           fontSize: 11.5,
-          lineHeight: '1.6',
-          flexShrink: 0,
+          lineHeight: 1.3,
+          maxWidth: '100%',
+          minWidth: 0,
         }}
       >
-        <div style={{ color: 'var(--color-text-callout)' }}>
-          <strong>Provider:</strong> {provider.label}
-        </div>
-        <div style={{ color: 'var(--color-text-callout)' }}>
-          <strong>Model:</strong> {modelLabel}
-          {editableNote && <span dangerouslySetInnerHTML={{ __html: editableNote }} />}
-        </div>
-        {tabId === 'system' && (
-          <div style={{ marginTop: 3, color: 'var(--color-text-callout)', opacity: 0.75, fontStyle: 'italic', fontSize: 10.5 }}>
-            For best results use Claude Opus+ or GPT 5.5+
-          </div>
+        {PROVIDER_ICONS[provider.id] && (
+          <img
+            src={PROVIDER_ICONS[provider.id]}
+            alt=""
+            aria-hidden="true"
+            className={`provider-logo provider-logo--${provider.id}`}
+          />
         )}
-      </div>
-    );
-  };
+        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <strong style={{ fontWeight: 600 }}>{provider.label}</strong> {modelLabel}
+        </span>
+      </span>
+    </div>
+  );
 
   return (
     <div
@@ -278,7 +281,7 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
       </div>
 
       {/* Model info section - only show for non-assistant tabs */}
-      {activeTab !== 'assistant' && renderModelInfo(activeTab)}
+      {activeTab !== 'assistant' && renderModelInfo()}
 
       {/* Tab content - keep all components mounted to preserve state */}
       <div style={{ flex: 1, display: activeTab === 'system' ? 'flex' : 'none', flexDirection: 'column', overflow: 'hidden' }}>

@@ -217,6 +217,21 @@ button {
   box-shadow: var(--focus-ring);
 }
 
+.provider-logo {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: block;
+  object-fit: contain;
+  transition: filter var(--transition-fast), opacity var(--transition-fast);
+}
+.provider-logo--anthropic { filter: grayscale(1) brightness(1.05); opacity: 0.68; }
+.provider-logo--google { filter: grayscale(1) brightness(0.88); opacity: 0.72; }
+.provider-logo--openai { filter: invert(1); opacity: 0.68; }
+:root[data-theme='light'] .provider-logo--anthropic { filter: saturate(0.65); opacity: 0.85; }
+:root[data-theme='light'] .provider-logo--google { filter: saturate(0.72) contrast(0.95); opacity: 0.88; }
+:root[data-theme='light'] .provider-logo--openai { filter: none; opacity: 0.68; }
+
 input, select, textarea {
   font-family: inherit;
   font-size: inherit;

@@ -13,6 +13,12 @@ export interface Provider {
   setupInstructions: string;
 }
 
+export const PROVIDER_ICONS: Record<string, string> = {
+  anthropic: '/icons/claude-icon.svg',
+  google: '/icons/gemini-icon.svg',
+  openai: '/icons/openai-icon.svg',
+};
+
 export const PROVIDERS: Provider[] = [
   {
     id: 'anthropic',

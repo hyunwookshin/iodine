@@ -13,7 +13,7 @@ import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, e
 import { ClaudeSessionIdDialog, type ExternalSessionProvider } from './ClaudeSessionIdDialog';
 import { WebApprovalBlock, WebSourceBlock } from './WebFetchBlocks';
 import { UIMessage, UIBlock, ChatAttachment, AttachmentMimeType } from '../../types';
-import { PROVIDERS } from '../../providers';
+import { PROVIDERS, PROVIDER_ICONS } from '../../providers';
 import type { Provider } from '../../providers';
 import type { FileNode } from '../../types';
 import { FilePathLink } from '../editor/FilePathLink';
@@ -29,12 +29,6 @@ const SPEECH_OPTIONS = [
   { id: 'google', label: 'Gemini', model: 'gemini-2.5-flash-preview-tts' },
   { id: 'openai', label: 'OpenAI', model: 'tts-1-hd' },
 ] as const;
-
-const PROVIDER_ICONS: Record<string, string> = {
-  anthropic: '/icons/claude-icon.svg',
-  google: '/icons/gemini-icon.svg',
-  openai: '/icons/openai-icon.svg',
-};
 
 function pathArgument(input: unknown): string | null {
   if (!input || typeof input !== 'object') return null;
