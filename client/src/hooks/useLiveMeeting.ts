@@ -236,9 +236,12 @@ export function useLiveMeeting(
   // ── Stop / cleanup ────────────────────────────────────────────────────────
 
   const stop = useCallback(() => {
-    if (wsRef.current) {
-      try { wsRef.current.close(); } catch { /* already gone */ }
-      wsRef.current = null;
+    // Clear the ref before closing, so onclose (which auto-stops only for closes we didn't start)
+    // doesn't re-enter stop() if the socket reports the close synchronously.
+    const ws = wsRef.current;
+    wsRef.current = null;
+    if (ws) {
+      try { ws.close(); } catch { /* already gone */ }
     }
     if (processorRef.current) {
       try { processorRef.current.disconnect(); } catch { /* ignore */ }
