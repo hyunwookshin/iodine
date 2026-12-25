@@ -631,6 +631,36 @@ async function resolveRepoRoot(cwd: string): Promise<string> {
   return stdout.trim();
 }
 
+/**
+ * Resolves a repo-relative path for a git write. Git and `rm` act on the entry itself, so its
+ * parent folders are resolved through symlinks and must stay inside the repository; a symlinked
+ * folder pointing elsewhere cannot redirect a stage or a recursive delete. Returns null when the
+ * path escapes.
+ */
+export function resolveInRepo(repoRoot: string, relPath: string): string | null {
+  // path.resolve normalizes git's forward slashes to native separators (Windows)
+  const root = path.resolve(repoRoot);
+  const absPath = path.resolve(root, relPath);
+  if (absPath === root) return absPath;
+  if (!absPath.startsWith(root + path.sep)) return null;
+
+  let realRoot: string;
+  try { realRoot = fs.realpathSync(root); } catch { return null; }
+  let parent = path.dirname(absPath);
+  let tail = '';
+  while (true) {
+    try {
+      const realParent = fs.realpathSync(parent) + tail;
+      return realParent === realRoot || realParent.startsWith(realRoot + path.sep) ? absPath : null;
+    } catch {
+      // A deleted file's folder may be gone too; walk up to the nearest one that exists.
+      if (parent === path.dirname(parent)) return null;
+      tail = path.sep + path.basename(parent) + tail;
+      parent = path.dirname(parent);
+    }
+  }
+}
+
 router.get('/git/changes', async (_req, res) => {
   if (!rootPath) return res.json({ branch: '', staged: [], unstaged: [] });
 
@@ -670,8 +700,8 @@ router.post('/git/stage', async (req, res) => {
   const { relPath } = req.body as { relPath?: string };
   if (!relPath) return res.status(400).json({ error: 'relPath is required' });
   try {
-    const repoRoot = await resolveRepoRoot(rootPath);
-    const absPath = path.resolve(path.join(repoRoot, relPath));
+    const absPath = resolveInRepo(await resolveRepoRoot(rootPath), relPath);
+    if (!absPath) return res.status(400).json({ error: 'Path outside repository' });
     await execFileAsync('git', ['add', '--', absPath], { cwd: rootPath });
     return res.json({ ok: true });
   } catch (err: unknown) {
@@ -684,8 +714,8 @@ router.post('/git/unstage', async (req, res) => {
   const { relPath } = req.body as { relPath?: string };
   if (!relPath) return res.status(400).json({ error: 'relPath is required' });
   try {
-    const repoRoot = await resolveRepoRoot(rootPath);
-    const absPath = path.resolve(path.join(repoRoot, relPath));
+    const absPath = resolveInRepo(await resolveRepoRoot(rootPath), relPath);
+    if (!absPath) return res.status(400).json({ error: 'Path outside repository' });
     await execFileAsync('git', ['restore', '--staged', '--', absPath], { cwd: rootPath });
     return res.json({ ok: true });
   } catch (err: unknown) {
@@ -708,11 +738,10 @@ router.post('/git/discard', async (req, res) => {
   const { relPath, isUntracked } = req.body as { relPath?: string; isUntracked?: boolean };
   if (!relPath) return res.status(400).json({ error: 'relPath is required' });
   try {
-    // path.resolve normalizes git's forward slashes to native separators (Windows)
     const repoRoot = path.resolve(await resolveRepoRoot(rootPath));
-    const absPath = path.resolve(repoRoot, relPath);
-    // Guard against path traversal
-    if (!absPath.startsWith(repoRoot + path.sep) && absPath !== repoRoot) {
+    const absPath = resolveInRepo(repoRoot, relPath);
+    // Discarding the repository root would delete or reset everything.
+    if (!absPath || absPath === repoRoot) {
       return res.status(400).json({ error: 'Path outside repository' });
     }
     if (isUntracked) {
@@ -932,10 +961,12 @@ router.post('/git/checkout', async (req, res) => {
   if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
   const { branch, detach } = req.body as { branch?: string; detach?: boolean };
   if (!branch) return res.status(400).json({ error: 'branch is required' });
+  // A leading '-' would be read as an option (e.g. '--orphan=x', '-f'), not a branch name.
+  if (branch.startsWith('-')) return res.status(400).json({ error: 'Invalid branch name' });
   try {
     // detach=true → 'git switch --detach <hash>' for commit checkout (detached HEAD)
     // detach=false → 'git switch <branch>' (auto-creates local tracking branch if needed)
-    const args = detach ? ['switch', '--detach', branch] : ['switch', branch];
+    const args = detach ? ['switch', '--detach', '--', branch] : ['switch', '--', branch];
     await execFileAsync('git', args, { cwd: rootPath });
     return res.json({ ok: true });
   } catch (err: unknown) {

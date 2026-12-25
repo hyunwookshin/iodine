@@ -2,8 +2,18 @@ import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { rootPath } from '../state';
+import { validatePath } from '../services/fileSystem';
 
 const router = Router();
+
+function isInsideWorkspace(target: string, root: string): boolean {
+  try {
+    validatePath(target, root);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 router.post('/files/create', async (req, res) => {
   const { path: filePath, type } = req.body as { path?: string; type?: 'file' | 'directory' };
@@ -16,14 +26,10 @@ router.post('/files/create', async (req, res) => {
   if (!currentRoot) return res.status(400).json({ error: 'No workspace open' });
 
   // Resolve against the workspace root so relative paths work correctly.
-  const resolved = path.isAbsolute(filePath)
-    ? path.resolve(filePath)
-    : path.resolve(currentRoot, filePath);
-  // Resolve symlinks on the real root; use path.resolve for the new path since it doesn't exist yet.
-  let realRoot: string;
-  try { realRoot = fs.realpathSync(currentRoot); } catch { realRoot = currentRoot; }
-  const normalizedResolved = path.resolve(resolved);
-  if (!normalizedResolved.startsWith(realRoot + path.sep) && normalizedResolved !== realRoot) {
+  const resolved = path.resolve(currentRoot, filePath);
+  // validatePath follows symlinks in the existing ancestors, so `link/x` with `link` pointing
+  // outside the workspace is refused even though the new file itself does not exist yet.
+  if (!isInsideWorkspace(resolved, currentRoot) || resolved === path.resolve(currentRoot)) {
     return res.status(400).json({ error: 'Path outside workspace' });
   }
 
@@ -58,21 +64,20 @@ router.post('/files/rename', async (req, res) => {
   const currentRoot = rootPath;
   if (!currentRoot) return res.status(400).json({ error: 'No workspace open' });
 
-  const resolvedOld = path.isAbsolute(oldPath)
-    ? path.resolve(oldPath)
-    : path.resolve(currentRoot, oldPath);
-  let realRoot: string;
-  try { realRoot = fs.realpathSync(currentRoot); } catch { realRoot = currentRoot; }
-  let realResolvedOld: string;
-  try { realResolvedOld = fs.realpathSync(resolvedOld); } catch { realResolvedOld = resolvedOld; }
-  if (!realResolvedOld.startsWith(realRoot + path.sep) && realResolvedOld !== realRoot) {
+  // A new name is a single path segment; anything else would move the entry elsewhere.
+  if (newName === '.' || newName === '..' || /[\\/]/.test(newName)) {
+    return res.status(400).json({ error: 'newName must be a plain file or folder name' });
+  }
+
+  const resolvedOld = path.resolve(currentRoot, oldPath);
+  // Symlinks are followed, so a link pointing outside the workspace is refused like before.
+  // Renaming the workspace root is never allowed.
+  if (resolvedOld === path.resolve(currentRoot) || !isInsideWorkspace(resolvedOld, currentRoot)) {
     return res.status(400).json({ error: 'Path outside workspace' });
   }
 
   const newPath = path.join(path.dirname(resolvedOld), newName);
-  // Check the new path against the real workspace root too
-  const realNewPath = path.join(path.dirname(realResolvedOld), newName);
-  if (!realNewPath.startsWith(realRoot + path.sep) && realNewPath !== realRoot) {
+  if (!isInsideWorkspace(newPath, currentRoot)) {
     return res.status(400).json({ error: 'New path outside workspace' });
   }
 

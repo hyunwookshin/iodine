@@ -12,11 +12,15 @@ router.delete('/files', async (req, res) => {
   if (!filePath) return res.status(400).json({ error: 'path query param is required' });
 
   try {
-    const resolved = path.resolve(filePath);
+    // Relative paths are workspace-relative, never relative to the server's cwd.
+    const resolved = path.resolve(rootPath, filePath);
     // Resolve symlinks so a symlink inside workspace pointing outside is caught
     const realResolved = fs.realpathSync(resolved);
     const realRoot = fs.realpathSync(rootPath);
-    if (!realResolved.startsWith(realRoot + path.sep) && realResolved !== realRoot) {
+    if (realResolved === realRoot) {
+      return res.status(400).json({ error: 'Cannot delete the workspace root' });
+    }
+    if (!realResolved.startsWith(realRoot + path.sep)) {
       return res.status(400).json({ error: 'Path outside workspace' });
     }
 
