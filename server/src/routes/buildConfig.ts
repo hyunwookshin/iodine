@@ -3,14 +3,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
-import { GoogleGenAI } from '@google/genai';
 import { rootPath } from '../state';
-import { loadApiKey } from '../services/anthropicAgent';
-import { loadOpenAIKey } from '../services/openaiAgent';
-import { loadGeminiKey } from '../services/geminiAgent';
 import { lowestRankedModel } from '../services/subagents/types';
+import { runSseTextGeneration } from './llmStream';
 
 const router = Router();
 
@@ -130,84 +125,19 @@ router.post('/build-config/generate', async (req, res) => {
   if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
   if (!type) return res.status(400).json({ error: 'Missing type' });
 
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-
-  const abortSignal = { aborted: false };
-  res.on('close', () => { abortSignal.aborted = true; });
-
-  const projectInfo     = probeWorkspace(rootPath);
+  const projectInfo = probeWorkspace(rootPath);
   const selectedProvider = providerId || 'anthropic';
-  const selectedModel   = model || lowestRankedModel(selectedProvider);
-  const userMsg         = makeUserPrompt(type, projectInfo);
+  const selectedModel = model || lowestRankedModel(selectedProvider);
+  const userMsg = makeUserPrompt(type, projectInfo);
 
-  const push = (text: string) => {
-    if (!abortSignal.aborted) res.write(`event: text_delta\ndata: ${JSON.stringify({ text })}\n\n`);
-  };
-
-  try {
-    if (selectedProvider === 'openai') {
-      const apiKey = await loadOpenAIKey();
-      const client = new OpenAI({ apiKey });
-      const stream = await client.chat.completions.create({
-        model: selectedModel,
-        max_completion_tokens: 128,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user',   content: userMsg },
-        ],
-        stream: true,
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        const text = chunk.choices[0]?.delta?.content ?? '';
-        if (text) push(text);
-      }
-
-    } else if (selectedProvider === 'google') {
-      const apiKey = await loadGeminiKey();
-      const ai = new GoogleGenAI({ apiKey });
-      const stream = await ai.models.generateContentStream({
-        model: selectedModel,
-        contents: [{ role: 'user', parts: [{ text: userMsg }] }],
-        config: { systemInstruction: SYSTEM_PROMPT },
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        for (const part of (chunk.candidates?.[0]?.content?.parts ?? [])) {
-          if (typeof part.text === 'string' && part.text) push(part.text);
-        }
-      }
-
-    } else {
-      // Anthropic (default)
-      const apiKey = await loadApiKey();
-      const client = new Anthropic({ apiKey });
-      const stream = client.messages.stream({
-        model: selectedModel,
-        max_tokens: 128,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: userMsg }],
-      });
-      for await (const event of stream) {
-        if (abortSignal.aborted) break;
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          push(event.delta.text);
-        }
-      }
-    }
-
-    if (!abortSignal.aborted) res.write(`event: done\ndata: {}\n\n`);
-  } catch (err: unknown) {
-    if (!abortSignal.aborted) {
-      const msg = err instanceof Error ? err.message : 'Generation failed';
-      res.write(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`);
-    }
-  } finally {
-    if (!abortSignal.aborted) res.end();
-  }
+  await runSseTextGeneration(res, {
+    provider: selectedProvider,
+    model: selectedModel,
+    systemPrompt: SYSTEM_PROMPT,
+    userMessage: userMsg,
+    maxTokens: 128,
+    errorFallback: 'Generation failed',
+  });
 });
 
 export default router;

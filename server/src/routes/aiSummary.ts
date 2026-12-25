@@ -3,40 +3,76 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import Anthropic from '@anthropic-ai/sdk';
-import OpenAI from 'openai';
-import { GoogleGenAI } from '@google/genai';
 import { rootPath } from '../state';
 import { validatePath } from '../services/fileSystem';
 import { listIograms, readIogram, toWorkspaceRelative } from '../services/iogramStore';
 import { rankIograms } from '../services/iogramMatch';
-import { loadApiKey } from '../services/anthropicAgent';
-import { loadOpenAIKey } from '../services/openaiAgent';
-import { loadGeminiKey } from '../services/geminiAgent';
 import { SUMMARY_SYSTEM_PROMPT } from '../prompts/summarySystem';
 import { DIRECTORY_SUMMARY_SYSTEM_PROMPT } from '../prompts/directorySummarySystem';
 import { lowestRankedModel } from '../services/subagents/types';
+import { runSseTextGeneration } from './llmStream';
 
 const router = Router();
 
-// ── Cache helpers ──────────────────────────────────────────────────────────────
+type SummaryCache = {
+  dir: string;
+  contentHash: string;
+  suffix: string;
+  latestName: string;
+};
 
-function summaryDir(workspaceRoot: string, relPath: string): string {
+function summaryCache(workspaceRoot: string, relPath: string, contentHash: string, directory: boolean): SummaryCache {
   const wh = crypto.createHash('md5').update(workspaceRoot).digest('hex');
   const ph = crypto.createHash('md5').update(relPath).digest('hex');
-  return path.join(os.homedir(), '.iodine', wh, ph);
+  return {
+    dir: path.join(os.homedir(), '.iodine', wh, ph),
+    contentHash,
+    suffix: directory ? '_ai_dir_summary.md' : '_ai_summary.md',
+    latestName: directory ? 'latest_ai_dir_summary.md' : 'latest_ai_summary.md',
+  };
 }
 
-function summaryFilePath(dir: string, contentHash: string): string {
-  return path.join(dir, `${contentHash}_ai_summary.md`);
+async function readSummaryCache(cache: SummaryCache): Promise<{ content: string; obsolete?: boolean } | null> {
+  try {
+    return { content: await fs.promises.readFile(path.join(cache.dir, `${cache.contentHash}${cache.suffix}`), 'utf-8') };
+  } catch { /* exact hash miss — check latest */ }
+
+  try {
+    return { content: await fs.promises.readFile(path.join(cache.dir, cache.latestName), 'utf-8'), obsolete: true };
+  } catch {
+    return null;
+  }
+}
+
+async function writeSummaryCache(cache: SummaryCache, content: string): Promise<void> {
+  await fs.promises.mkdir(cache.dir, { recursive: true });
+  const filename = `${cache.contentHash}${cache.suffix}`;
+  try {
+    const existing = await fs.promises.readdir(cache.dir);
+    await Promise.all(
+      existing
+        .filter((file) => file.endsWith(cache.suffix) && file !== filename)
+        .map((file) => fs.promises.unlink(path.join(cache.dir, file)).catch(() => {})),
+    );
+  } catch { /* directory may be empty or unreadable */ }
+
+  await fs.promises.writeFile(path.join(cache.dir, filename), content, 'utf-8');
+  // Windows may disallow symlinks; the hash-named cache remains usable either way.
+  const latestPath = path.join(cache.dir, cache.latestName);
+  try {
+    try { await fs.promises.unlink(latestPath); } catch { /* didn't exist */ }
+    await fs.promises.symlink(filename, latestPath);
+  } catch {
+    try { await fs.promises.writeFile(latestPath, content, 'utf-8'); } catch { /* non-fatal */ }
+  }
 }
 
 // ── GET /api/ai-summary — check cache ─────────────────────────────────────────
 
 router.get('/ai-summary', async (req, res) => {
-  const relPath        = req.query.path as string;
-  const overrideWs     = req.query.workspacePath as string | undefined;
-  const effectiveRoot  = overrideWs || rootPath;
+  const relPath = req.query.path as string;
+  const overrideWs = req.query.workspacePath as string | undefined;
+  const effectiveRoot = overrideWs || rootPath;
   if (!relPath || !effectiveRoot) return res.json({ content: null });
 
   const absPath = path.join(effectiveRoot, relPath);
@@ -44,28 +80,13 @@ router.get('/ai-summary', async (req, res) => {
   try {
     validatePath(absPath, effectiveRoot);
     fileContent = await fs.promises.readFile(absPath, 'utf-8');
-  } catch (err: unknown) {
-    // OUTSIDE_ROOT from validatePath → treat as cache miss, not a traversal vector
-    return res.json({ content: null });
-  }
-
-  const dir         = summaryDir(effectiveRoot, relPath);
-  const contentHash = crypto.createHash('md5').update(fileContent).digest('hex');
-  const sfp         = summaryFilePath(dir, contentHash);
-
-  try {
-    const cached = await fs.promises.readFile(sfp, 'utf-8');
-    return res.json({ content: cached });
-  } catch { /* exact hash miss — fall through to latest symlink */ }
-
-  // Check the "latest" symlink for an obsolete (but existing) summary
-  const latestLink = path.join(dir, 'latest_ai_summary.md');
-  try {
-    const cached = await fs.promises.readFile(latestLink, 'utf-8');
-    return res.json({ content: cached, obsolete: true });
   } catch {
     return res.json({ content: null });
   }
+
+  const contentHash = crypto.createHash('md5').update(fileContent).digest('hex');
+  const cached = await readSummaryCache(summaryCache(effectiveRoot, relPath, contentHash, false));
+  return res.json(cached ?? { content: null });
 });
 
 // ── POST /api/ai-summary/generate — generate, stream, cache ───────────────────
@@ -94,136 +115,36 @@ router.post('/ai-summary/generate', async (req, res) => {
     return res.status(404).json({ error: 'File not found' });
   }
 
-  // Truncate very large files to avoid context-limit errors
-  const MAX_CHARS = 80_000;
-  const fileExcerpt = fileContent.length > MAX_CHARS
-    ? fileContent.slice(0, MAX_CHARS) + '\n\n[... content truncated at 80 000 characters ...]'
+  const maxChars = 80_000;
+  const fileExcerpt = fileContent.length > maxChars
+    ? fileContent.slice(0, maxChars) + '\n\n[... content truncated at 80 000 characters ...]'
     : fileContent;
-
-  // Use the iogram that best covers this file as architecture context, if any does.
-  let graphText = '';
   const relPath = toWorkspaceRelative(effectiveRoot, filePath);
   const [best] = relPath ? rankIograms(listIograms(effectiveRoot), [{ path: relPath, weight: 1 }]) : [];
   const iogram = best?.covers ? readIogram(effectiveRoot, best.id) : null;
-  if (iogram) graphText = JSON.stringify(iogram.graph, null, 2);
-
-  const selectedProvider = providerId || 'anthropic';
-  const selectedModel    = model      || lowestRankedModel(selectedProvider);
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-
-  const abortSignal = { aborted: false };
-  res.on('close', () => { abortSignal.aborted = true; });
-
+  const graphText = iogram ? JSON.stringify(iogram.graph, null, 2) : '';
   const userMessage = [
     `File: ${filePath}`,
     '---',
     fileExcerpt,
     '---',
-    graphText
-      ? `System Architecture (JSON):\n${graphText}`
-      : 'System Architecture: not available',
+    graphText ? `System Architecture (JSON):\n${graphText}` : 'System Architecture: not available',
   ].join('\n');
 
   const contentHash = crypto.createHash('md5').update(fileContent).digest('hex');
-  const dir         = summaryDir(effectiveRoot, filePath);
-  const sfp         = summaryFilePath(dir, contentHash);
+  const cache = summaryCache(effectiveRoot, filePath, contentHash, false);
+  const selectedProvider = providerId || 'anthropic';
+  const selectedModel = model || lowestRankedModel(selectedProvider);
 
-  let accumulated = '';
-  const push = (text: string) => {
-    accumulated += text;
-    if (!abortSignal.aborted) res.write(`event: text_delta\ndata: ${JSON.stringify({ text })}\n\n`);
-  };
-
-  try {
-    if (selectedProvider === 'openai') {
-      const apiKey = await loadOpenAIKey();
-      const client = new OpenAI({ apiKey });
-      const stream = await client.chat.completions.create({
-        model: selectedModel,
-        messages: [
-          { role: 'system', content: SUMMARY_SYSTEM_PROMPT },
-          { role: 'user',   content: userMessage },
-        ],
-        stream: true,
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        const text = chunk.choices[0]?.delta?.content ?? '';
-        if (text) push(text);
-      }
-
-    } else if (selectedProvider === 'google') {
-      const apiKey = await loadGeminiKey();
-      const ai     = new GoogleGenAI({ apiKey });
-      const stream = await ai.models.generateContentStream({
-        model: selectedModel,
-        contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-        config: { systemInstruction: SUMMARY_SYSTEM_PROMPT },
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        for (const part of (chunk.candidates?.[0]?.content?.parts ?? [])) {
-          if (part.text) push(part.text);
-        }
-      }
-
-    } else {
-      // Anthropic (default)
-      const apiKey = await loadApiKey();
-      const client = new Anthropic({ apiKey });
-      const stream = client.messages.stream({
-        model: selectedModel,
-        max_tokens: 8192,
-        system: SUMMARY_SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: userMessage }],
-      });
-      for await (const event of stream) {
-        if (abortSignal.aborted) break;
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          push(event.delta.text);
-        }
-      }
-    }
-
-    // Persist to cache and update "latest" symlink
-    if (!abortSignal.aborted && accumulated) {
-      await fs.promises.mkdir(dir, { recursive: true });
-      // Remove stale hash files before writing the new one
-      try {
-        const existing = await fs.promises.readdir(dir);
-        await Promise.all(
-          existing
-            .filter(f => f.endsWith('_ai_summary.md') && f !== `${contentHash}_ai_summary.md`)
-            .map(f => fs.promises.unlink(path.join(dir, f)).catch(() => {}))
-        );
-      } catch { /* dir may be empty or unreadable */ }
-      await fs.promises.writeFile(sfp, accumulated, 'utf-8');
-      // Update the "latest" pointer. Creating symlinks requires elevated rights or
-      // Developer Mode on Windows (EPERM otherwise), so fall back to a plain copy
-      // — the hash-named cache file above is already persisted either way.
-      const latestLink = path.join(dir, 'latest_ai_summary.md');
-      try {
-        try { await fs.promises.unlink(latestLink); } catch { /* didn't exist */ }
-        await fs.promises.symlink(`${contentHash}_ai_summary.md`, latestLink);
-      } catch {
-        try { await fs.promises.writeFile(latestLink, accumulated, 'utf-8'); } catch { /* non-fatal */ }
-      }
-    }
-
-    if (!abortSignal.aborted) res.write(`event: done\ndata: {}\n\n`);
-
-  } catch (err: unknown) {
-    if (!abortSignal.aborted) {
-      const msg = err instanceof Error ? err.message : 'Generation error';
-      res.write(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`);
-    }
-  } finally {
-    if (!abortSignal.aborted) res.end();
-  }
+  await runSseTextGeneration(res, {
+    provider: selectedProvider,
+    model: selectedModel,
+    systemPrompt: SUMMARY_SYSTEM_PROMPT,
+    userMessage,
+    onComplete: async (accumulated, abortSignal) => {
+      if (!abortSignal.aborted && accumulated) await writeSummaryCache(cache, accumulated);
+    },
+  });
 });
 
 // ── Directory summary helpers ──────────────────────────────────────────────────
@@ -234,34 +155,20 @@ function walkDir(root: string, base: string = root): string[] {
   try {
     entries = fs.readdirSync(root, { withFileTypes: true });
   } catch {
-    return []; // skip unreadable directories (e.g. permission denied)
+    return [];
   }
   const results: string[] = [];
   for (const entry of entries) {
-    // Skip hidden dirs and node_modules
     if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === '__pycache__') continue;
     const absPath = path.join(root, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...walkDir(absPath, base));
-    } else {
-      results.push(path.relative(base, absPath));
-    }
+    if (entry.isDirectory()) results.push(...walkDir(absPath, base));
+    else results.push(path.relative(base, absPath));
   }
   return results.sort();
 }
 
 function dirContentsHash(files: string[]): string {
   return crypto.createHash('md5').update(files.join('\n')).digest('hex');
-}
-
-function dirSummaryDir(workspaceRoot: string, relPath: string): string {
-  const wh = crypto.createHash('md5').update(workspaceRoot).digest('hex');
-  const ph = crypto.createHash('md5').update(relPath).digest('hex');
-  return path.join(os.homedir(), '.iodine', wh, ph);
-}
-
-function dirSummaryFilePath(dir: string, contentsHash: string): string {
-  return path.join(dir, `${contentsHash}_ai_dir_summary.md`);
 }
 
 // ── GET /api/ai-directory-summary — check cache ────────────────────────────────
@@ -279,22 +186,9 @@ router.get('/ai-directory-summary', async (req, res) => {
   }
 
   const files = walkDir(absPath);
-  const contentsHash = dirContentsHash(files);
-  const dir = dirSummaryDir(rootPath, relPath);
-  const sfp = dirSummaryFilePath(dir, contentsHash);
-
-  try {
-    const cached = await fs.promises.readFile(sfp, 'utf-8');
-    return res.json({ content: cached });
-  } catch { /* exact hash miss — fall through to latest symlink */ }
-
-  const latestLink = path.join(dir, 'latest_ai_dir_summary.md');
-  try {
-    const cached = await fs.promises.readFile(latestLink, 'utf-8');
-    return res.json({ content: cached, obsolete: true });
-  } catch {
-    return res.json({ content: null });
-  }
+  const contentHash = dirContentsHash(files);
+  const cached = await readSummaryCache(summaryCache(rootPath, relPath, contentHash, true));
+  return res.json(cached ?? { content: null });
 });
 
 // ── POST /api/ai-directory-summary/generate — generate, stream, cache ─────────
@@ -323,117 +217,22 @@ router.post('/ai-directory-summary/generate', async (req, res) => {
   }
 
   const files = walkDir(absPath);
-  const contentsHash = dirContentsHash(files);
-  const dir = dirSummaryDir(rootPath, dirPath);
-  const sfp = dirSummaryFilePath(dir, contentsHash);
-
-  const selectedProvider = providerId || 'anthropic';
-  const selectedModel    = model      || lowestRankedModel(selectedProvider);
-
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-
-  const abortSignal = { aborted: false };
-  res.on('close', () => { abortSignal.aborted = true; });
-
-  const fileList = files.length > 0
-    ? files.map(f => `  ${f}`).join('\n')
-    : '  (empty directory)';
-
+  const contentHash = dirContentsHash(files);
+  const cache = summaryCache(rootPath, dirPath, contentHash, true);
+  const fileList = files.length > 0 ? files.map((file) => `  ${file}`).join('\n') : '  (empty directory)';
   const userMessage = `Directory: ${dirPath}\n\nFiles (${files.length} total):\n${fileList}`;
+  const selectedProvider = providerId || 'anthropic';
+  const selectedModel = model || lowestRankedModel(selectedProvider);
 
-  let accumulated = '';
-  const push = (text: string) => {
-    accumulated += text;
-    if (!abortSignal.aborted) res.write(`event: text_delta\ndata: ${JSON.stringify({ text })}\n\n`);
-  };
-
-  try {
-    if (selectedProvider === 'openai') {
-      const apiKey = await loadOpenAIKey();
-      const client = new OpenAI({ apiKey });
-      const stream = await client.chat.completions.create({
-        model: selectedModel,
-        messages: [
-          { role: 'system', content: DIRECTORY_SUMMARY_SYSTEM_PROMPT },
-          { role: 'user',   content: userMessage },
-        ],
-        stream: true,
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        const text = chunk.choices[0]?.delta?.content ?? '';
-        if (text) push(text);
-      }
-
-    } else if (selectedProvider === 'google') {
-      const apiKey = await loadGeminiKey();
-      const ai     = new GoogleGenAI({ apiKey });
-      const stream = await ai.models.generateContentStream({
-        model: selectedModel,
-        contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-        config: { systemInstruction: DIRECTORY_SUMMARY_SYSTEM_PROMPT },
-      });
-      for await (const chunk of stream) {
-        if (abortSignal.aborted) break;
-        for (const part of (chunk.candidates?.[0]?.content?.parts ?? [])) {
-          if (part.text) push(part.text);
-        }
-      }
-
-    } else {
-      // Anthropic (default)
-      const apiKey = await loadApiKey();
-      const client = new Anthropic({ apiKey });
-      const stream = client.messages.stream({
-        model: selectedModel,
-        max_tokens: 8192,
-        system: DIRECTORY_SUMMARY_SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: userMessage }],
-      });
-      for await (const event of stream) {
-        if (abortSignal.aborted) break;
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          push(event.delta.text);
-        }
-      }
-    }
-
-    if (!abortSignal.aborted && accumulated) {
-      await fs.promises.mkdir(dir, { recursive: true });
-      try {
-        const existing = await fs.promises.readdir(dir);
-        await Promise.all(
-          existing
-            .filter(f => f.endsWith('_ai_dir_summary.md') && f !== `${contentsHash}_ai_dir_summary.md`)
-            .map(f => fs.promises.unlink(path.join(dir, f)).catch(() => {}))
-        );
-      } catch { /* dir may be empty or unreadable */ }
-      await fs.promises.writeFile(sfp, accumulated, 'utf-8');
-      // Update the "latest" pointer. Creating symlinks requires elevated rights or
-      // Developer Mode on Windows (EPERM otherwise), so fall back to a plain copy
-      // — the hash-named cache file above is already persisted either way.
-      const latestLink = path.join(dir, 'latest_ai_dir_summary.md');
-      try {
-        try { await fs.promises.unlink(latestLink); } catch { /* didn't exist */ }
-        await fs.promises.symlink(`${contentsHash}_ai_dir_summary.md`, latestLink);
-      } catch {
-        try { await fs.promises.writeFile(latestLink, accumulated, 'utf-8'); } catch { /* non-fatal */ }
-      }
-    }
-
-    if (!abortSignal.aborted) res.write(`event: done\ndata: {}\n\n`);
-
-  } catch (err: unknown) {
-    if (!abortSignal.aborted) {
-      const msg = err instanceof Error ? err.message : 'Generation error';
-      res.write(`event: error\ndata: ${JSON.stringify({ message: msg })}\n\n`);
-    }
-  } finally {
-    if (!abortSignal.aborted) res.end();
-  }
+  await runSseTextGeneration(res, {
+    provider: selectedProvider,
+    model: selectedModel,
+    systemPrompt: DIRECTORY_SUMMARY_SYSTEM_PROMPT,
+    userMessage,
+    onComplete: async (accumulated, abortSignal) => {
+      if (!abortSignal.aborted && accumulated) await writeSummaryCache(cache, accumulated);
+    },
+  });
 });
 
 export default router;

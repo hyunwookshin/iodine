@@ -12,6 +12,7 @@ import {
 } from '../services/conversationIcons';
 import { PROACTIVE_REPHRASE_SYSTEM } from '../prompts/proactiveSystem';
 import { WATCH_SYSTEM } from '../prompts/watchSystem';
+import { runSseTextGeneration } from './llmStream';
 
 const router = Router();
 
@@ -73,14 +74,6 @@ router.post('/proactive/watch', async (req, res) => {
     model: string;
   };
 
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-
-  const send = (event: string, data: unknown) => {
-    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  };
-
   const SNAPSHOT_TIMES = [4, 10, 20];
   const diffsText = diffSnapshots
     .map((d, i) => {
@@ -94,56 +87,14 @@ router.post('/proactive/watch', async (req, res) => {
   const userContent =
     `My previous reply:\n---\n${previousReply}\n---\n\nGit diff snapshots:\n${diffsText}`;
 
-  try {
-    if (provider === 'anthropic') {
-      const client = new Anthropic({ apiKey: await loadApiKey() });
-      const stream = client.messages.stream({
-        model,
-        max_tokens: 300,
-        system: WATCH_SYSTEM,
-        messages: [{ role: 'user', content: userContent }],
-      });
-      for await (const event of stream) {
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {
-          send('text_delta', { text: event.delta.text });
-        }
-      }
-
-    } else if (provider === 'openai') {
-      const client = new OpenAI({ apiKey: await loadOpenAIKey() });
-      const stream = await client.chat.completions.create({
-        model,
-        max_completion_tokens: 300,
-        stream: true,
-        messages: [
-          { role: 'system', content: WATCH_SYSTEM },
-          { role: 'user', content: userContent },
-        ],
-      });
-      for await (const chunk of stream) {
-        const text = chunk.choices[0]?.delta?.content;
-        if (text) send('text_delta', { text });
-      }
-
-    } else if (provider === 'gemini') {
-      const ai = new GoogleGenAI({ apiKey: await loadGeminiKey() });
-      const stream = await ai.models.generateContentStream({
-        model,
-        contents: [{ role: 'user', parts: [{ text: userContent }] }],
-        config: { systemInstruction: WATCH_SYSTEM },
-      });
-      for await (const chunk of stream) {
-        const text = chunk.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text) send('text_delta', { text });
-      }
-    }
-
-    send('done', {});
-  } catch (err) {
-    send('error', { message: err instanceof Error ? err.message : 'Unknown error' });
-  } finally {
-    res.end();
-  }
+  await runSseTextGeneration(res, {
+    provider,
+    model,
+    systemPrompt: WATCH_SYSTEM,
+    userMessage: userContent,
+    maxTokens: 300,
+    errorFallback: 'Unknown error',
+  });
 });
 
 const MEETING_SUMMARY_SYSTEM = `You are a meeting notes assistant. Given the transcript of a voice conversation between a developer and an AI coding assistant, produce clean, concise meeting notes in markdown.
