@@ -1,6 +1,6 @@
 # Source Control Integration
 
-Iodine provides three layers of live git integration: a **Source Control panel** (stage, unstage, commit, and discard changes), **file tree status indicators** (showing which files have changed), and **inline editor diff decorations** (showing exactly which lines changed, with expandable deleted-line views).
+Iodine provides live Git integration through a **Source Control panel**, **file tree status indicators**, and **inline editor diff decorations**. The panel also includes branch switching, remote push/pull and tag fetching, stash-before-switch, commit history, and commit-diff inspection. Git commands run from the open workspace, but operate on its containing repository (including changes outside a workspace that is only a subdirectory of that repository).
 
 ---
 
@@ -64,35 +64,56 @@ Discarding always shows a confirmation dialog. For untracked files the dialog wa
 }
 ```
 
-**Server: mutation endpoints** (`server/src/routes/files.ts`)
+**Server: Source Control endpoints** (`server/src/routes/files.ts`)
 
-All use `execFileAsync` (no shell injection) and resolve absolute paths from `repoRoot + relPath` before passing to git.
+The routes run Git with the workspace as `cwd`; path-taking write routes resolve paths against the repository root and reject paths that escape the repo (including via symlinked parent folders). Git is invoked with argument arrays rather than a shell. These app routes do not show an approval prompt; the panel itself asks for confirmation before discarding. A workspace inside a larger repo displays and mutates the larger repo's changes.
 
-| Method | Path | Git command |
-|--------|------|-------------|
-| `POST` | `/api/git/stage` | `git add -- <absPath>` |
-| `POST` | `/api/git/unstage` | `git restore --staged -- <absPath>` |
-| `POST` | `/api/git/stage-all` | `git add -A` |
-| `POST` | `/api/git/discard` | `git restore -- <absPath>` (or `fs.unlink` for untracked) |
-| `POST` | `/api/git/commit` | `git commit -m <message>` |
+| Method | Path | Effect |
+|--------|------|--------|
+| `GET` | `/api/git/changes` | Current branch plus staged and unstaged path lists/status letters. |
+| `POST` | `/api/git/stage` `{ relPath }` | `git add -- <path>`; stages one path. |
+| `POST` | `/api/git/unstage` `{ relPath }` | `git restore --staged -- <path>`; removes one path from the index. |
+| `POST` | `/api/git/stage-all` | `git add -A`; stages all repository changes, not just the visible workspace subfolder. |
+| `POST` | `/api/git/discard` `{ relPath, isUntracked }` | Tracked: `git restore -- <path>` restores from the index (staged content is retained). Untracked: recursively deletes the entry; the repository root is refused. |
+| `POST` | `/api/git/commit` `{ message }` | `git commit -m <message>`; commits staged changes only. |
+| `POST` | `/api/git/pull` | `git pull --rebase`; refuses tracked staged or unstaged changes. Untracked files do not block it. |
+| `POST` | `/api/git/push` | `git push --set-upstream origin HEAD`. |
+| `POST` | `/api/git/fetch-tags` | `git fetch --tags`; allowed with local changes. |
+| `POST` | `/api/git/stash` | `git stash`; does not include untracked files. There is no panel pop/apply action. |
+| `POST` | `/api/git/checkout` `{ branch, detach? }` | `git switch [--detach] -- <branch-or-commit>`; rejects names beginning with `-`. |
+| `GET` | `/api/git/branches`, `/api/git/log` | Local/remote branch metadata and up to 80 commits across refs. |
+| `GET` | `/api/git/commit-diff?hash=…` | Commit metadata and patch for the history viewer. |
+| `GET` | `/api/git/ref-url?ref=…` | Produces a GitHub branch/tag URL when `origin` is a recognized GitHub URL; otherwise returns null. |
 
-All mutation endpoints require `{ relPath }` in the request body (except `stage-all` and `commit`). `discard` also accepts `{ isUntracked: boolean }` to select the delete path.
+`/api/git/changes` returns empty lists and a blank branch when there is no open workspace or Git lookup fails. Errors from mutation routes are HTTP errors. Pull's UI prevents starting when it sees any staged or unstaged change; the server independently rejects tracked changes and responds with `status: "unstaged_changes"` (including staged changes).
 
 **Client: `useSourceControl` hook** (`client/src/hooks/useSourceControl.ts`)
 
-Polls `GET /api/git/changes` every 3 seconds and on `window focus`. Returns `{ branch, staged, unstaged, loaded, loading, commitMessage, setCommitMessage, stage, unstage, stageAllChanges, discard, commit }`.
+Polls `/api/git/changes`, `/api/git/log`, and `/api/git/branches` together every 3 seconds and on `window focus`. It supplies the commit composer, mutations, branch switching, history, push/pull state, and confirmation dialog to the panel. The `loaded` flag distinguishes "not yet fetched" from "no branch" (not a git repo), preventing a flash of the "Not a git repository" message on first load.
 
-The `loaded` flag distinguishes "not yet fetched" from "no branch" (not a git repo), preventing a flash of the "Not a git repository" message on first load.
+Stage, unstage, stage-all, discard, and commit refresh the panel after the request; their hook currently swallows mutation errors. Commits require at least one staged path and a nonblank message; click **Commit** or press Ctrl+Enter/Cmd+Enter in the message box. The composer clears after a successful request.
 
 **Client: `SourceControlPanel`** (`client/src/components/sidebar/SourceControlPanel.tsx`)
 
 Receives `workspacePath` from `Sidebar`. Renders the commit area and two `ChangeSection` sub-components. File rows use per-row `hovered` state (via `onMouseEnter`/`onMouseLeave`) to toggle between the status badge and action buttons.
 
-### Assistant commit-message composition
+### Branches, remotes, and history
 
-The `git_commit_compose` assistant tool accepts a required `message` and populates the Source Control commit textarea. Its server handler emits an SSE event rather than invoking `git commit`; the client opens the sidebar and Source Control view, then applies the proposed message. The user remains in control of the final action and must review the message and click **Commit** (or press Ctrl+Enter) to create the commit.
+The panel's header shows the current branch and offers **Pull (rebase)**, **Fetch tags**, and **Push**. Pull is disabled in the UI while any staged or unstaged changes are listed; fetch-tags remains available. Push targets `origin` and the current `HEAD`, establishing/updating its upstream. Pull runs `git pull --rebase` and does not autostash. Both operations display a transient status icon; errors are available in the button tooltip.
 
-The assistant system prompt instructs models to use `git_commit_compose` instead of running `git commit`.
+The local-branch list is expanded by default; choosing another branch switches to it. The remote-branch list is collapsed by default; choosing a remote branch switches to the corresponding local name (Git may create a tracking branch). When the panel sees staged or unstaged changes, branch switching first asks whether to stash and switch or cancel. `git stash` does not include untracked files, and the panel has no stash-pop workflow. The history list shows up to 80 commits; selecting a non-HEAD commit opens its diff, while its checkout action asks before entering detached HEAD. A commit diff can be sent to the Assistant as context with **Ask Assistant**.
+
+The history viewer also has a direct **Checkout** action. Unlike the history-row checkout flow, that action currently bypasses the panel's stash and detached-HEAD confirmation dialogs; ensure the workspace is safe before using it.
+
+### Assistant commit tools
+
+`git_commit_compose { message }` sends an event to the client; the panel opens and places the proposed text in its message box. It does **not** run Git. Review the text and explicitly click **Commit** (or use Ctrl/Cmd+Enter); the panel endpoint commits staged content only.
+
+`git_commit { message, files?, stage_all? }` is a separate assistant tool that **creates a commit immediately without requiring approval**. With only `message`, it checks whether anything is staged: if the index is empty, it runs `git add -A` and commits all changes (including untracked files); if staged changes exist, it commits only those. `stage_all: true` explicitly stages everything; `stage_all: false` means commit only staged content. `files` stages the listed workspace paths and then commits; `files` and `stage_all: true` cannot be combined. The tool validates listed paths against the workspace, but may run configured Git commit hooks. The system prompt distinguishes drafting via `git_commit_compose` from direct commits via `git_commit`; the panel's review step is not a universal assistant-commit safeguard.
+
+`git_sync { remote?, branch? }` pulls with rebase when possible and then pushes. Defaults are `origin` and the current branch. On a clean working tree, it runs without a command-approval prompt. When tracked changes are staged or unstaged, it asks once before running and uses `--autostash`; untracked files are excluded from its dirty check. It rejects detached HEAD unless a branch is supplied, and if a remote branch does not yet exist it skips the pull before pushing. This differs from the panel's Pull and Push buttons, which are separate operations and do not use `git_sync`.
+
+Assistant git tools are not the same as user panel operations: planning mode blocks them, and subagent permissions may also restrict them. The HTTP endpoints listed above do not request approval themselves.
 
 ---
 
@@ -107,7 +128,7 @@ Files in the explorer are styled to reflect their git index and working tree sta
 | Staged + further modified | **Bold + underlined** | Staged, but additional working tree changes on top |
 | Clean | Normal | No changes relative to HEAD |
 
-Untracked (`??`) files are not highlighted — only already-tracked files.
+Untracked (`??`) files are reported as `unstaged` and receive the same bold styling. `FileExplorer` also aggregates a changed descendant's state to its parent directories, combining staged and unstaged descendants as `both`.
 
 ### How It Works
 
@@ -180,7 +201,7 @@ This matters because the two sides of a hunk **need not be the same length**. An
 Clicking any gutter marker opens `client/src/components/editor/DiffHunkDialog.tsx`:
 
 - Two stacked blocks — a red "before" block rendering `originalLines`, and a green "after" block rendering the hunk's current text (snapshotted from the Monaco model at click time). A pure addition has an empty before-block; a pure deletion has an empty after-block.
-- When the two sides have the **same** line count, each row is word-diffed with `diffWordsWithSpace` from the [`diff`](https://www.npmjs.com/package/diff) package, so only the changed words are tinted — showing the exact area modified rather than just "this line changed". When the counts differ there is no meaningful per-line pairing, so each side renders plainly and the block tint alone carries the meaning (the same thing GitHub does).
+- When the two sides have the **same** line count, each row is word-diffed with `diffWordsWithSpace` from the [`diff`](https://www.npmjs.com/package/diff) package (for reasonably sized text; word diff is skipped above 2,000 combined characters), so only the changed words are tinted. When the counts differ there is no meaningful per-line pairing, so each side renders plainly and the block tint alone carries the meaning.
 - **Revert** replaces the hunk's whole range with `originalLines` in a single `executeEdits` call, so the change is restored atomically and stays on the undo stack. **Cancel**, the backdrop, or **Escape** close without changing anything.
 - The snapshot is taken once, when the dialog opens. If the buffer no longer matches it by the time Revert is clicked (further edits, or a diff refresh that made the hunk stale), Revert is a no-op and the dialog just closes — it never overwrites newer edits.
 
