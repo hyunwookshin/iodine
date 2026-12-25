@@ -82,7 +82,7 @@ npm run typecheck
 Iodine's AI features are designed to help developers understand and contribute to unfamiliar codebases:
 
 - **Coding Assistant** — A tool-using assistant that can read, search, write, and modify workspace files.
-- **Tutor Mode** — A read-only, step-by-step walkthrough that opens files and highlights relevant lines without writing code.
+- **Mentor Mode** (Tutor Mode internally) — A read-only, step-by-step walkthrough that opens files and highlights relevant lines without writing code.
 - **AI Summary** — Cached tutorial-style explanations for files and directories.
 - **Build Assistant** — Project-aware generation of test, build, and run commands.
 - **System View** — Interactive architecture diagrams generated from the source code, with links back to implementation.
@@ -120,12 +120,11 @@ Agent tools are declared once and exposed to Anthropic, Gemini, and OpenAI autom
 1. Add the tool's description and JSON parameter schema to `TOOL_SCHEMAS` in `server/src/services/fileTools.ts`. Use a stable `snake_case` name, precise parameter descriptions, and list every mandatory argument in `required`.
 2. Implement ordinary workspace/file operations in `executeTool` in the same file. Return a `ToolResult` with `content`, a concise `preview`, and an `error` flag; validate `rootPath`, inputs, and paths before performing work.
 3. Implement interactive or client-facing tools in `executeAgentTool` in `server/src/services/agentTools.ts`, before the fallback to `executeTool`. Emit an SSE event with `res.write(...)`, respect `abortSignal.aborted`, and return a normal `ToolResult`. Tools requiring user approval, such as terminal commands, should remain in this layer.
-4. Handle any new SSE event in `client/src/hooks/useCodingAssistant.ts`, then connect it to the owning UI state or component. For example, `git_commit_compose` dispatches a browser event that `client/src/hooks/useSourceControl.ts` consumes to populate the commit editor.
-5. Add a phrase in `client/src/hooks/useToolNarration.ts` when Tutor Mode should narrate the action. Also decide whether the tool is safe to include in `SKIPPABLE_TOOLS`; mutating or otherwise meaningful actions should generally remain unskippable.
-6. Update `server/src/prompts/systemPrompt.ts` when the assistant needs explicit guidance about when or how to use the tool. Update specialized prompts as needed, and document user-facing behavior in the closest reference guide.
-7. Run `npm run typecheck` and `npm run build`, then test the tool with each supported provider. For client-facing tools, verify the SSE event reaches the UI and that cancellation or missing input fails safely.
+4. Handle any new SSE event in `client/src/hooks/useCodingAssistant.ts`, then connect it to the owning UI state or component. For example, `git_commit_compose` dispatches the `iodine:git-commit-compose` browser event. `WorkbenchLayout` is always mounted, so it listens for the event, stores `pendingCommitMessage`, and opens the Source Control view; `SourceControlPanel` then applies the message once it mounts. Keep listeners for events that can open another view in an ancestor that stays mounted.
+5. Update `server/src/prompts/systemPrompt.ts` when the assistant needs explicit guidance about when or how to use the tool. Update specialized prompts as needed, and document user-facing behavior in the closest reference guide.
+6. Run `npm run typecheck` and `npm run build`, then test the tool with each supported provider. For client-facing tools, verify the SSE event reaches the UI and that cancellation or missing input fails safely.
 
-A tool usually touches only `fileTools.ts` when it can execute entirely on the server. Tools that trigger UI behavior commonly also touch `agentTools.ts`, `useCodingAssistant.ts`, the relevant UI hook/component, `useToolNarration.ts`, and the system prompt.
+A tool usually touches only `fileTools.ts` when it can execute entirely on the server. Tools that trigger UI behavior commonly also touch `agentTools.ts`, `useCodingAssistant.ts`, the relevant UI hook/component, and the system prompt.
 
 ### Add a user setting
 
@@ -151,7 +150,7 @@ Example: `editor.vimMode` sets the default for every editor tab. The per-tab **E
 ## Design Principles
 
 - Help users understand before asking them to act.
-- Keep Tutor Mode read-only and explicit about what it is showing.
+- Keep Mentor Mode (Tutor Mode internally) read-only and explicit about what it is showing.
 - Ground explanations in files and line ranges from the actual workspace.
 - Require explicit approval before running shell commands.
 - Prefer shared theme variables over hard-coded colors.

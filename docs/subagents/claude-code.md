@@ -2,7 +2,7 @@
 
 The `claude-code` runtime lets a parent Iodine agent fork a child subagent that runs as a **headless Claude Code CLI process** (`claude -p`) in the open workspace, instead of as an Iodine-hosted LLM loop. The child uses the user's logged-in Claude Code account rather than Iodine's Anthropic API key. Its Claude Code **session ID** is saved on the Iodine conversation record, so the session can be resumed for follow-up turns, reopened by the user in a terminal, and synced back into Iodine afterwards.
 
-Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code'`, model ID `CLAUDE_CODE_MODEL_ID = 'claude-code'`, provider `'claude-code'`.
+Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code'`, settings/fallback model ID `CLAUDE_CODE_MODEL_ID = 'claude-code'`, provider `'claude-code'` (stored records set `model` to the chosen approved Claude model ID, keeping `'claude-code'` only when no Claude model is approved or on legacy records).
 
 ## File Map
 
@@ -103,6 +103,7 @@ stdout is split into lines and each line is parsed as JSON. Lines that fail to p
 | `assistant` → `tool_use` | Adds a pending `tool` UI block keyed by `id`, de-duplicated through `toolBlockById`. Emits `tool_call`. |
 | `user` → `tool_result` | Fills in the matching tool block's `result` (via `extractToolResultPreview`, limited to 1500 characters) and `error`. Emits `tool_result`. |
 | `result` | `result` becomes the fallback reply text. If `is_error: true`, it records `errors.join('; ')`, falling back to `result` or `'Claude Code returned an error.'`. |
+| `rate_limit_event` (`rate_limit_info` / `rate_limits` / `rateLimits`) and rate-limit errors | Recorded to Claude Code quota telemetry (`recordClaudeCodeRateLimit` / `recordClaudeCodeRateLimitError`) for `check_cli_quota` and Settings quota display. |
 
 `state_snapshot` events (`{ history, uiMessages, claudeSessionId? }`) are throttled to one every 200 ms. Text, tool, and session-ID events bypass the throttle.
 
@@ -130,7 +131,7 @@ Claude Code runs with `--dangerously-skip-permissions`, so it never waits on an 
 | 1 (Read-only Research), 2 (Verify & Ops) | `Agent,Task,Edit,Write,NotebookEdit,Bash(git commit *),Bash(git push *),Bash(git add *)` |
 
 - `Agent` / `Task` are **always** blocked, so a Claude Code subagent can never start its own children. This matches `canFork: false`. The child prompt also says "You are running in headless Claude Code mode: you CANNOT fork further child subagents beneath you."
-- Levels 1–2 approximate the local runtime losing `edit_file`, `write_file`, `git_commit`, and `git_sync` in `computeAllowedSubagentTools`.
+- Levels 1–2 approximate the local runtime losing `edit_file`, `write_file`, `git_commit`, and `git_sync` (plus `set_plan_step` at levels 1–2 and `append_plan_note` at level 1) in `computeAllowedSubagentTools`.
 - The child's system prompt describes it as "a headless Claude Code CLI subagent filling the role of a local agent in this workspace" and tells it not to edit plan files under `~/.iodine`. It should report finished work to its parent, which updates the shared plan.
 
 ## Session ID Persistence, Resume & Audit

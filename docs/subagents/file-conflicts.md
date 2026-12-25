@@ -10,7 +10,7 @@ When the parent and its subagents run at the same time, two of them can edit the
 - When an agent's turn ends (completes, errors, aborts or is cancelled), only the markers it still owns are cleared.
 - Calls on the same file are serialized by a per-file lock, so the check and the write can't interleave.
 
-There is one guard per `SubagentManager`, which lives for one parent chat turn. Paths are compared after `path.resolve`, so a different capitalisation on a case-insensitive disk or a symlinked path is treated as a different file.
+There is one guard per `SubagentManager`, which lives across parent chat turns for a root conversation (via `getOrCreateSubagentManager`) until no parent turn, running background subagent, or undelivered notice remains. Paths are compared after `path.resolve`, so a different capitalisation on a case-insensitive disk or a symlinked path is treated as a different file.
 
 ## Parent markers
 
@@ -20,7 +20,7 @@ The parent's turn lasts the whole request, so its markers would otherwise block 
 
 | Runtime | Guarded? | How |
 |---------|----------|-----|
-| Parent agent | Yes | `onToolIntercept` in `routes/agent.ts` (skipped in planning mode). |
+| Parent agent | Yes | `onToolIntercept` in `routes/agent.ts` (skipped in planning mode and for the workspace `plan.md` file via `shouldGuardParentFileCall`). |
 | Local subagents | Yes | `read_file` / `write_file` / `edit_file` are in the worker's `RPC_TOOLS`, so every child process goes through the single guard in the server process. |
 | Claude Code, Antigravity | **Advisory only** | See below. |
 
@@ -29,7 +29,7 @@ The parent's turn lasts the whole request, so its markers would otherwise block 
 These CLIs read and write files with their own tools (`Read`, `Edit`, `Write`, `replace_file_content`, …), not Iodine's, so the guard **cannot block them**. The rule works one way only:
 
 - **Their edits are recorded.** `SubagentManager` watches their live `tool_call` events and records a marker for any write/edit tool with a file path (`EXTERNAL_CLI_WRITE_TOOL_NAMES`). Local agents and the parent are then blocked as usual. The marker is recorded when the tool is *requested*, so a denied or failed edit still leaves one until the turn ends.
-- **Other agents' edits are shown to them, not enforced.** Each CLI subagent gets a JSON file at `~/.iodine/<workspace-md5>/file-markers/<subagentId>.json` that lists exactly the markers that would block it (`FileConflictGuard.markersBlocking`). The file is rewritten on every turn or marker change. Its prompt tells it to read the file before every edit or write, keep the listed agents' changes, and stop and tell the parent if its change would conflict. Whether it does so is up to the model.
+- **Other agents' edits are shown to them, not enforced.** Each CLI subagent gets a JSON file at `~/.iodine/<workspace-md5>/file-markers/<subagentId>.json` that lists exactly the markers that would block it (`FileConflictGuard.markersBlocking`). The file is rewritten on every turn or marker change. Its prompt tells it to read the file before every edit or write (and before relying on a file read earlier), keep the listed agents' changes, and stop and tell the parent if its change would conflict. Whether it does so is up to the model.
 - The files are removed when the manager is disposed.
 
 ```json

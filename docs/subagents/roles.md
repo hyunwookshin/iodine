@@ -59,7 +59,7 @@ Resurrection via `message_subagent` uses the stored copy, so a subagent keeps th
 
 - **local**: `computeAllowedSubagentTools` removes `edit_file`, `write_file`, `git_commit`, `git_sync` and `set_plan_step`.
 - **claude-code**: `computeClaudeCodeDisallowedTools` blocks `Edit`, `Write`, `NotebookEdit` and `git commit|push|add`.
-- **antigravity**: the level-2 session settings deny `write_file`.
+- **antigravity**: the level-2 session settings deny `write_file(*)` and `command(git commit|push|add)`.
 
 The subagent's prompt also switches to the level-2 guidance. As with levels 1–2 generally, shell commands can still change files on Claude Code and agy, so read-only is strong but not absolute there.
 

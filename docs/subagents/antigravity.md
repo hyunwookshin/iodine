@@ -1,6 +1,6 @@
 # Antigravity CLI (`agy`) Subagent Provider
 
-Iodine supports running the headless **Antigravity CLI** (`agy`) as a subagent runtime (`runtime: "antigravity"`, `model: "antigravity"`). An Antigravity subagent operates directly in the workspace like a local coding agent, uses your signed-in Google/Workspace Antigravity account quota instead of API-key billing, persists its Antigravity conversation ID for resumable follow-ups and external terminal auditing, and synchronizes external turns back into Iodine's conversation view.
+Iodine supports running the headless **Antigravity CLI** (`agy`) as a subagent runtime (`runtime: "antigravity"`, settings model option `ANTIGRAVITY_MODEL_ID = "antigravity"`). An Antigravity subagent operates directly in the workspace like a local coding agent, uses your signed-in Google/Workspace Antigravity account quota instead of API-key billing, persists its Antigravity conversation ID for resumable follow-ups and external terminal auditing, and synchronizes external turns back into Iodine's conversation view.
 
 ---
 
@@ -94,6 +94,7 @@ Additional flags depend on delegation level, session resume state, and prompt si
 |-----------|-------------|-------|
 | Delegation levels `1` or `2` | `--settings <JSON>` | Built by `buildAntigravitySessionSettings(level)` (see table below). |
 | Delegation level `1` | `--sandbox` | Runs `agy` with its terminal restrictions enabled (the CLI's own description). It is not a read-only guarantee. |
+| Gemini model selected (`agyModel` set) | `--model <agyModel>` | Mapped from Iodine's Gemini ID via `matchAgyModelId`; passed on every turn, including resumes. |
 | Resuming existing session | `--conversation <id>` | Added when `conversationId` is present and passes `isValidId`. |
 | Prompt `<= 16 KB` (`MAX_INLINE_PROMPT_BYTES`) | `-p <prompt>` | Passed inline; `stdinPayload` is `null`. |
 | Prompt `> 16 KB` | `-p "Follow the instructions provided on standard input."` | Full prompt is written to `child.stdin` to stay below OS `argv` limits. A no-op `error` listener on `child.stdin` prevents uncaught `EPIPE` if `agy` exits early. |
@@ -163,7 +164,7 @@ Process cleanup and shutdown safety:
 Antigravity CLI subagents cannot fork child subagents. Only the runtime stream guard (item 3) actually stops `agy`: items 1 and 2 shape Iodine's own tools and prompts, and `agy` uses its own built-in tools regardless.
 
 1. **Capabilities & tool filtering (`server/src/services/subagents/types.ts`)**:
-   `RUNTIME_CAPABILITIES.antigravity` sets `canFork: false` and `canUpdatePlanTask: false` (while `canReadFiles`, `canEditFiles`, `canWriteFiles`, and `canRunCommands` are `true`). `computeAllowedSubagentTools` removes `SUBAGENT_ORCHESTRATION_TOOLS` (`fork_subagent`, `wait_subagent`, `message_subagent`, `list_subagents`) and `SUBAGENT_PLAN_PROGRESS_TOOLS` (`set_plan_step`, `append_plan_note`).
+   `RUNTIME_CAPABILITIES.antigravity` sets `canFork: false` and `canUpdatePlanTask: false` (while `canReadFiles`, `canEditFiles`, `canWriteFiles`, and `canRunCommands` are `true`). `computeAllowedSubagentTools` removes `SUBAGENT_ORCHESTRATION_TOOLS` (`fork_subagent`, `wait_subagent`, `message_subagent`, `list_subagents`, `check_cli_quota`) and `SUBAGENT_PLAN_PROGRESS_TOOLS` (`set_plan_step`, `append_plan_note`).
 2. **System prompts (`server/src/services/subagents/subagentPrompt.ts`)**:
    - `buildParentSubagentGuidance` informs the parent that `antigravity` cannot fork further child subagents.
    - `buildSubagentSystemPrompt` explicitly tells the child it is running in headless Antigravity CLI (`agy`) mode, cannot fork further child subagents, and must not directly edit plan files under `~/.iodine`.
@@ -191,7 +192,7 @@ Antigravity CLI subagents cannot fork child subagents. Only the runtime stream g
 
 - `runtime: 'antigravity'`
 - `provider: 'antigravity'`
-- `model: 'antigravity'`
+- `model: string` — the chosen approved Gemini model ID (e.g. `'gemini-4-neon'`, falling back to `'gemini-4-hydrogen'`), or `'antigravity'` on legacy records created before model selection
 - `antigravityConversationId?: string` — validated with `isValidId` (`^[A-Za-z0-9_-]+$`, max 128 chars)
 - `antigravitySyncedAt?: number` — last synced `mtimeMs` of Antigravity's `transcript.jsonl`
 
@@ -277,7 +278,7 @@ Defined in `server/src/routes/antigravity.ts` and mounted under `/api` in `serve
 | Method & Path | Request | Response | Behavior |
 |---------------|---------|----------|----------|
 | `GET /api/antigravity/status` | — | `AgyStatus` JSON (HTTP 500 with fallback `AgyStatus` on unexpected error) | Calls `probeAgyStatus(options.executable)`. |
-| `POST /api/antigravity/test-run` | `{ workspacePath?: string }` | `{ ok: true, conversationId, response }` or `{ ok: false, conversationId?, error }` | Verifies `agy` is installed, spawns `AntigravitySubagentRuntime` with a read-only system prompt (`'Respond concisely without modifying any files or running commands.'`), sends `'Reply with exactly: AGY_OK'` with `redactSecrets: true` and a 45-second abort timeout, then disposes the handle. |
+| `POST /api/antigravity/test-run` | `{ workspacePath?: string }` | `{ ok: true, conversationId, response }` or `{ ok: false, conversationId?, error }` | Verifies `agy` is installed, spawns `AntigravitySubagentRuntime` (at default delegation level 3, without `--settings`/`--sandbox`) with a read-only system prompt (`'Respond concisely without modifying any files or running commands.'`), sends `'Reply with exactly: AGY_OK'` with `redactSecrets: true` and a 45-second abort timeout, then disposes the handle. |
 
 Client wrappers live in `client/src/api/antigravity.ts` (`fetchAntigravityStatus`, `runAntigravityTestRun`).
 
@@ -289,7 +290,7 @@ Client wrappers live in `client/src/api/antigravity.ts` (`fetchAntigravityStatus
 
 - **Schema** (`client/src/settings/schema.ts`):
   - `assistant.subagentModels` includes `ANTIGRAVITY_MODEL_ID` (`'antigravity'`), labeled **Antigravity CLI**, grouped under `Antigravity CLI` with badge `'Antigravity'` (`badgeVariant: 'antigravity'`). It is **disabled by default** (not in `DEFAULT_SUBAGENT_MODEL_SET`).
-  - Related settings that govern Antigravity subagents: `assistant.autoApproveCommands` (prerequisite to fork/resurrect), `assistant.subagentDelegationLevel` (0–5, controls `--sandbox` and `--settings`), `assistant.subagentMaxDepth`, `assistant.subagentMaxCount`, and `privacy.redactSecrets`.
+  - Related settings that govern Antigravity subagents: `assistant.autoApproveCommands` (prerequisite to fork/resurrect), `assistant.subagentDelegationLevel` (0–5, controls `--sandbox` and `--settings`), `assistant.subagentMaxDepth`, `assistant.subagentMaxCount`, `assistant.optimizeSubscriptionUsage`, `assistant.subagentRoles`, and `privacy.redactSecrets`.
 - **Settings row** (`client/src/components/settings/SettingRow.tsx`):
   - Renders the Antigravity option with indigo styling (`data-antigravity-option="true"`) alongside a **Setup & Verify…** button (`data-testid="open-antigravity-setup"`) that opens `AntigravitySetupDialog`.
   - `SettingsPage` threads `workspacePath` and `onRunInTerminal` into `SettingRow` so setup commands can run directly in Iodine's terminal tray.
@@ -330,7 +331,7 @@ Implemented in `client/src/components/settings/AntigravitySetupDialog.tsx`:
 
 | Test Suite | Coverage |
 |------------|----------|
-| `server/tests/antigravitySubagent.test.ts` (7 tests) | Binary probing (missing, signed-out, signed-in, `~/.gemini/bin/agy` off-`PATH`); capability/prompt no-fork rules & delegation `--settings`/`--sandbox`/stdin piping; end-to-end fork, `GEMINI_API_KEY`/`GOOGLE_API_KEY` stripping, conversation ID persistence, external `transcript.jsonl` sync, and `--conversation` resume; early-exit `EPIPE` resilience on 256 KB piped prompt; secret redaction & stale `'running'` crash recovery; real `USER_INPUT`/`PLANNER_RESPONSE`/`GENERIC` transcript parsing & wrapper stripping; immediate process kill on `step_type: "subagent"`. |
+| `server/tests/antigravitySubagent.test.ts` (9 tests) | Binary probing (missing, signed-out, signed-in, `~/.gemini/bin/agy` off-`PATH`); capability/prompt no-fork rules & delegation `--settings`/`--sandbox`/stdin piping; end-to-end fork, `GEMINI_API_KEY`/`GOOGLE_API_KEY` stripping, conversation ID persistence, external `transcript.jsonl` sync, and `--conversation` resume; approved Gemini pool selection & `--model` mapping; early-exit `EPIPE` resilience on 256 KB piped prompt; secret redaction & stale `'running'` crash recovery; `transcript_full.jsonl` sync & repair of truncated-preamble records; real `USER_INPUT`/`PLANNER_RESPONSE`/`GENERIC` transcript parsing & wrapper stripping; immediate process kill on `step_type: "subagent"`. |
 | `client/src/components/settings/SettingsPage.test.tsx` | Verifies Antigravity option rendering (`data-antigravity-option="true"`), off-`PATH` setup wizard detection, `agy install` / `agy usage` terminal actions, `POST /api/antigravity/test-run`, and auto-enabling `'antigravity'` in `assistant.subagentModels`. |
 | `client/src/components/right/ConversationTreeList.test.tsx` | Verifies `ClaudeSessionIdDialog` with `provider="antigravity"` generates `cd '<workspace>' && agy --conversation <id>`, copies the command, and triggers **Open in agy Terminal** with `agy --conversation <id>`. |
 

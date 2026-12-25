@@ -13,6 +13,7 @@ Several features have branded display names shown in the UI. These names must **
 | **Iogram** | `systemView` / `system` / `SystemView` |
 | **IOPEDIA** | `outline` / `OutlinePanel` |
 | **Conversation** | `codingAssistant` / `CodingAssistant` |
+| **Mentor** | `tutorMode` / `isTutorMode` / `TUTOR_*` |
 
 Examples of correct usage:
 - Tab id: `'system'` ✓ — not `'iogram'`
@@ -345,7 +346,7 @@ The coding assistant can delegate subtasks to isolated child subagents via `fork
 - **Claude Code (`claude-code`)**: [`docs/subagents/claude-code.md`](docs/subagents/claude-code.md) — spawns `claude -p --output-format stream-json`, uses the user's logged-in Claude Code account, and syncs transcripts from `~/.claude/projects/`.
 - **Antigravity (`antigravity`)**: [`docs/subagents/antigravity.md`](docs/subagents/antigravity.md) — spawns `agy` with `stream-json`, uses signed-in Antigravity account quota, and syncs transcripts from `~/.gemini/`.
 
-The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
+The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits (a read-only role caps delegation at level 2: levels 0 and 3+ drop to 2, while level 1 stays 1 rather than being raised) and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
 
 When agents run in parallel, a `write_file` / `edit_file` leaves an ephemeral marker, and other agents' `read_file` / `write_file` / `edit_file` on that file fail until they pass `acknowledge_modified_by` naming the last modifier. Claude Code and Antigravity subagents are not blocked: they get a JSON file of others' markers to read before editing. See [`docs/subagents/file-conflicts.md`](docs/subagents/file-conflicts.md).
 
@@ -396,12 +397,12 @@ The coding assistant has two tools for writing files, each suited to a different
 | `edit_file(path, old_string, new_string)` | Modifying an existing file | Reads the file, verifies `old_string` matches **exactly once**, replaces it, writes back. Returns an error if the string is missing or ambiguous — the model then reads the file and retries with more surrounding context. |
 | `write_file(path, content)` | Creating a brand-new file | Writes the full content; creates parent directories as needed. |
 
-The system prompt lives in **one place** — `systemPrompt.ts`'s `buildSystemPrompt(activeFile, tutorMode)` — and all three providers call it. It instructs the model to prefer `edit_file` for modifications and reserve `write_file` for new files only (this avoids sending entire large files as output tokens when only a few lines change), and to **fall back to `write_file` (read fully, then rewrite fully) when `edit_file` fails to apply cleanly after a retry or the target block is ambiguous/repeated**.
+The system prompt lives in **one place** — `server/src/prompts/systemPrompt.ts`'s `buildSystemPrompt(activeFile, tutorMode, planningMode?, subagentConfig?, …)` — and all three providers call it. It instructs the model to prefer `edit_file` for modifications and reserve `write_file` for new files only (this avoids sending entire large files as output tokens when only a few lines change), and to **fall back to `write_file` (read fully, then rewrite fully) when `edit_file` fails to apply cleanly after a retry or the target block is ambiguous/repeated**.
 
 | File | Role |
 |------|------|
 | `server/src/services/fileTools.ts` | `edit_file` executor: reads file, counts occurrences of `old_string`, rejects on 0 or >1 matches with an actionable error message, replaces and writes back. Schema registered in `TOOL_SCHEMAS` (auto-picked up by all three provider tool lists). |
-| `server/src/services/systemPrompt.ts` | **Single source of truth** for the shared system prompt: workspace/active-file context, the `edit_file`-vs-`write_file` guidance including the ambiguity/failure fallback, and the tutor-mode addendum. Reads `rootPath` directly from state. |
+| `server/src/prompts/systemPrompt.ts` | **Single source of truth** for the shared system prompt: workspace/active-file context, the `edit_file`-vs-`write_file` guidance including the ambiguity/failure fallback, and the tutor-mode addendum. Reads `rootPath` directly from state. |
 | `server/src/services/anthropicAgent.ts` | Imports and calls `buildSystemPrompt(activeFile, tutorMode)` when no `customSystemPrompt` is supplied. No inline prompt. |
 | `server/src/services/geminiAgent.ts` | Same — imports and calls `buildSystemPrompt`. No inline prompt. |
 | `server/src/services/openaiAgent.ts` | Same — imports and calls `buildSystemPrompt`. |
@@ -455,9 +456,9 @@ New rules saved through **Always allow** auto-approve matching commands on macOS
 
 `redteam.test.ts` holds the pairs that must never match, plus control cases so a matcher that always says no cannot pass it. A failure there means a command ran without the user being asked, so the file only grows.
 
-#### Tutor Mode
+#### Tutor Mode (UI: Mentor)
 
-The **Tutor** toggle in the Coding Assistant (left of the Send button) switches the AI into a read-only guidance mode: it walks through the codebase, points to relevant lines, and tells the user what to change without writing any code itself.
+The **Mentor** toggle (internally Tutor Mode) in the Coding Assistant (left of the Send button) switches the AI into a read-only guidance mode: it walks through the codebase, points to relevant lines, and tells the user what to change without writing any code itself.
 
 | File | Role |
 |------|------|
@@ -468,9 +469,7 @@ The **Tutor** toggle in the Coding Assistant (left of the Send button) switches 
 | `client/src/components/layout/EditorArea.tsx` | `EditorAreaHandle` now exposes `navigateToLine(filePath, line, endLine?)`. Stores pending navigation in `pendingNavigationRef`; applies it immediately when the editor is already active, or in `onEditorMount` when a new file mounts. Uses `editor.revealLineInCenter` + `editor.deltaDecorations` with CSS classes `tutor-line-highlight` / `tutor-line-gutter`. |
 | `client/src/index.css` | `.tutor-line-highlight` (blue background tint) and `.tutor-line-gutter` (3 px blue left bar) decoration classes. |
 | `server/src/routes/agent.ts` | Extracts `tutorMode` from request body; passes to all three agent loop functions. |
-| `server/src/services/anthropicAgent.ts` | Appends `TUTOR_SYSTEM_ADDENDUM` to system prompt when `tutorMode` is true. |
-| `server/src/services/openaiAgent.ts` | Same tutor mode addendum applied to `buildSystemPrompt`. |
-| `server/src/services/geminiAgent.ts` | Same tutor mode addendum applied to `buildSystemInstruction`. |
+| `server/src/services/anthropicAgent.ts`, `openaiAgent.ts`, `geminiAgent.ts` | Pass `tutorMode` to `buildSystemPrompt` (`server/src/prompts/systemPrompt.ts`), which appends `TUTOR_SYSTEM_ADDENDUM` from `server/src/prompts/tutorSystem.ts`. No agent appends it itself. |
 | `server/src/services/fileTools.ts` | Adds `open_file` tool schema (path, line, end_line). |
 | `server/src/services/agentTools.ts` | Handles `open_file` tool by emitting `open_file` SSE event then returning success; no filesystem writes occur. |
 
@@ -556,8 +555,10 @@ When the agent edits a server source file mid-turn, a naive watcher would restar
 
 | File | Role |
 |------|------|
-| `server/src/routes/agent.ts` | `acquireLock()` writes `AGENT_LOCK_FILE` (`os.tmpdir()/iodine-agent.lock`) at the start of every `/agent/chat` SSE handler; `releaseLock()` deletes it in the `finally` block so it is always cleaned up even on error or abort. |
-| `server/watch-dev.mjs` | Replaces `tsx watch`. Watches `src/**/*.ts` with a 300 ms debounce. On change, polls `AGENT_LOCK_FILE` every second; while it exists the restart is held and a status line is printed. After the lock clears (or after a 2-minute safety timeout), the server process receives SIGTERM and is restarted once it exits. Forwards SIGTERM/SIGINT to the child so `concurrently` can tear down the whole tree cleanly. |
+| `server/src/services/agentLock.ts` | `holdAgentLock()` is a reference-counted lock on `AGENT_LOCK_FILE` (`os.tmpdir()/iodine-agent.lock`). The first holder writes the file and the last release deletes it. It returns a release function. |
+| `server/src/routes/agent.ts` | Each `/agent/chat` SSE handler calls `holdAgentLock()` when the turn starts and releases it when the turn ends. |
+| `server/src/services/subagents/subagentManager.ts` | `SubagentManager` also holds the lock for every running subagent turn, so background subagents keep deferring restarts after the parent's turn ends (see **Background Subagents**). |
+| `server/watch-dev.mjs` | Replaces `tsx watch`. Watches `src/**/*.ts` with a 300 ms debounce. On change, polls `AGENT_LOCK_FILE` every second; while it is held the restart is deferred and a status line is printed. A lock whose writing process is gone is ignored. After the lock clears (or after the 65-minute safety timeout, `LOCK_TIMEOUT_MS`, just above `MAX_SUBAGENT_TURN_MS`), the server process receives SIGTERM and is restarted once it exits. Forwards SIGTERM/SIGINT to the child so `concurrently` can tear down the whole tree cleanly. |
 
 **Dev script:** `server/package.json` `"dev"` runs `node watch-dev.mjs` instead of `tsx watch src/index.ts`.
 

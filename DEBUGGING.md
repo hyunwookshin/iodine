@@ -81,12 +81,12 @@ These four data points together pinpointed that:
 
 After successfully opening a workspace and verifying it worked, the Coding Assistant would
 show "No workspace open" after a server restart. The left sidebar also lost its file tree.
-`tsx watch` restarts the server automatically when any server-side file is edited.
+The dev watcher (`server/watch-dev.mjs`) restarts the server automatically when any server-side file is edited.
 
 ### Root Cause
 
 `rootPath` is a module-level `export let` variable in `server/src/state.ts`. When
-`tsx watch` detects a file change and restarts the Node process, all in-memory state
+the dev watcher (`watch-dev.mjs`) detects a file change and restarts the Node process, all in-memory state
 resets. The React client still held the old `workspacePath` in its own state, creating a
 split-brain situation: client thought workspace was set, server did not.
 
@@ -422,9 +422,9 @@ Also made the WebSocket URL in `TerminalPanel.tsx` dynamic (protocol + host deri
 `window.location`) instead of hardcoded to `ws://localhost:3001`, so terminals work
 correctly in production builds served from non-localhost origins.
 
-### Root Cause 2 — Orphaned PTY children from `tsx watch` restarts
+### Root Cause 2 — Orphaned PTY children from dev-watcher restarts
 
-`tsx watch` monitors server source files and sends SIGTERM to the Node process on each
+The dev watcher (`watch-dev.mjs`, originally `tsx watch`) monitors server source files and sends SIGTERM to the Node process on each
 file save, then immediately relaunches. When the server process exited without explicitly
 killing its `node-pty` children, those child processes stayed alive and kept their
 pseudoterminal file descriptors open. After several file-save/restart cycles, the
@@ -454,7 +454,7 @@ so the set stays accurate regardless of which side closes first.
 
 ### Root Cause 3 — Transient `EAGAIN` on spawn (race with restarting server)
 
-Even with the SIGTERM handler in place, there is a brief window during `tsx watch`
+Even with the SIGTERM handler in place, there is a brief window during dev-watcher
 restarts where the old process's fds are not yet fully released and the new process
 tries to spawn a PTY. This produces a transient `posix_spawnp failed` if the user opens
 a terminal tab immediately after a file-save reload.
@@ -705,34 +705,32 @@ so it is safe to call at any time including while the SVG is hidden.
 
 ---
 
-## AI Assistant Agent Loop Stops After `edit_file` (Dogfooding Scenario)
+## AI Assistant Agent Loop Stops After `edit_file` (Dogfooding Scenario) — Resolved
 
 ### Symptom
 
-When asking the Coding Assistant to edit a TypeScript source file, the agent loop stops immediately after the `edit_file` tool completes — no further text or tool calls appear, and the response ends as if finished. Editing markdown files does not trigger this.
+When asking the Coding Assistant to edit a TypeScript source file, the agent loop stopped immediately after the `edit_file` tool completed — no further text or tool calls appeared, and the response ended as if finished. Editing markdown files did not trigger this.
 
 ### Root Cause
 
-The server runs with `tsx watch src/index.ts`. When any TypeScript file imported by the server (anything under `server/src/`) is modified on disk, `tsx watch` restarts the Node process. This kills the active SSE connection for the ongoing agent loop. The client's `reader.read()` resolves with `done: true`, the stream handler exits, and `isLoading` is set to `false` — identical to a normal response end.
+The server used to run with `tsx watch src/index.ts`. When any TypeScript file imported by the server (anything under `server/src/`) changed on disk, `tsx watch` restarted the Node process. This killed the active SSE connection for the ongoing agent loop. The client's `reader.read()` resolved with `done: true`, the stream handler exited, and `isLoading` was set to `false` — identical to a normal response end.
 
-Markdown files are fine because `tsx watch` only restarts on changes to files it imports (TypeScript/JavaScript). `.md` files are never imported.
+Markdown files were fine because only TypeScript/JavaScript changes trigger a restart.
 
-This only manifests in the **dogfooding scenario**: using iodine to edit iodine's own server source files while running `npm run dev` on the same project.
+This only manifested in the **dogfooding scenario**: using iodine to edit iodine's own server source files while running `npm run dev` on the same project.
 
-### Files involved
+### Fix
+
+`server/package.json` `"dev"` now runs `node watch-dev.mjs`, which defers restarts while an agent turn holds the lock.
 
 | File | Role |
 |------|------|
-| `server/package.json` | `"dev": "tsx watch src/index.ts"` — the watcher |
-| `server/src/routes/agent.ts` | `res.on('close', () => { abortSignal.aborted = true; })` — abort on connection close |
-| `server/src/services/anthropicAgent.ts` | Agent loop checks `abortSignal.aborted` and returns early |
-| `client/src/hooks/useCodingAssistant.ts` | SSE reader exits on `done: true`; no reconnect logic |
+| `server/watch-dev.mjs` | Dev watcher (replaces `tsx watch`). On a source change it holds the restart while `os.tmpdir()/iodine-agent.lock` is held, up to a 65-minute safety ceiling (`LOCK_TIMEOUT_MS`). A lock left by a process that no longer exists is ignored. |
+| `server/src/services/agentLock.ts` | `holdAgentLock()` — reference-counted lock on the lock file, held by chat turns and running subagent turns. |
+| `server/src/routes/agent.ts` | `/agent/chat` holds the lock for the whole turn and releases it when the turn ends. |
+| `server/src/services/subagents/subagentManager.ts` | Holds the lock for each running subagent turn, so background subagents also defer restarts. |
 
-### Workarounds
-
-1. **Run the built server** — `npm run build && node server/dist/index.js` — no hot reload, agent edits no longer restart the server.
-2. **Batch edits into one turn** — if the agent must touch multiple server files, ask it to do them all at once so the tsx restart happens at the end rather than mid-turn.
-3. **Use Claude Code CLI for server-side edits** — the CLI runs outside the iodine process so server restarts do not affect it.
+No workaround is needed: restarts wait until the turn finishes.
 
 ---
 
