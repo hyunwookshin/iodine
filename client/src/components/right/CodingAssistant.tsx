@@ -9,6 +9,8 @@ import remarkGfm from 'remark-gfm';
 import { useCodingAssistant } from '../../hooks/useCodingAssistant';
 import { openWorkspace, fetchOverallDiff } from '../../api/files';
 import { fetchConversations, fetchConversationById, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
+import { SUBAGENT_STALE_MS, SubagentActivity } from './SubagentActivity';
+import { AgentTree } from './AgentTree';
 import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, externalSessionIdOf, getConversationAncestry, isAntigravityConversation, isClaudeCodeConversation } from './ConversationTreeList';
 import { ClaudeSessionIdDialog, type ExternalSessionProvider } from './ClaudeSessionIdDialog';
 import { WebApprovalBlock, WebSourceBlock } from './WebFetchBlocks';
@@ -92,31 +94,7 @@ export function resolveSubagentId(block: UIBlock & { type: 'tool' }, subagentIds
     ?? (block.name === 'fork_subagent' ? subagentIdsByToolCall?.get(block.id) ?? null : null);
 }
 
-/** A subagent with no update for this long shows "…" instead of a spinner. */
-export const SUBAGENT_STALE_MS = 30_000;
-
-/** Content of a running subagent's status dot: a spinner while updates arrive, "…" once quiet for 30 s. */
-export function SubagentActivity({ lastUpdateAt }: { lastUpdateAt: number }) {
-  const [stale, setStale] = useState(() => Date.now() - lastUpdateAt >= SUBAGENT_STALE_MS);
-  useEffect(() => {
-    const left = lastUpdateAt + SUBAGENT_STALE_MS - Date.now();
-    setStale(left <= 0);
-    if (left <= 0) return;
-    const timer = setTimeout(() => setStale(true), left);
-    return () => clearTimeout(timer);
-  }, [lastUpdateAt]);
-  return stale ? (
-    <span data-testid="subagent-activity" data-state="stale" title="No update in the last 30 seconds">…</span>
-  ) : (
-    <span
-      data-testid="subagent-activity"
-      data-state="active"
-      title="Working"
-      aria-label="Working"
-      style={{ width: 8, height: 8, boxSizing: 'border-box', border: '1.5px solid currentColor', borderTopColor: 'transparent', borderRadius: '50%', animation: 'subagent-spin 0.8s linear infinite' }}
-    />
-  );
-}
+export { SUBAGENT_STALE_MS, SubagentActivity };
 
 export function ToolBlock({ block, subagentId = extractSubagentId(block), subagentActivity = null, workspacePath, onNavigateToLine, onReverted, onOpenSubagent, externalSubagentProvider }: { block: UIBlock & { type: 'tool' }; subagentId?: string | null; /** Set while the linked subagent is running: when its last update arrived. */ subagentActivity?: { lastUpdateAt: number } | null; workspacePath: string | null; onNavigateToLine?: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void; onReverted?: (path: string) => void; onOpenSubagent?: (subagentId: string) => void; externalSubagentProvider?: ExternalSessionProvider | null }) {
   const [expanded, setExpanded] = useState(false);
@@ -527,11 +505,14 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   // Follow new parent messages, but not while a subagent's conversation is on screen.
   // viewingSubagentId is left out of the deps on purpose: returning to the parent should
   // restore its saved position (below), not jump to the bottom.
-  useEffect(() => { if (!showConversations && !viewingSubagentId && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [uiMessages, showConversations]);
+  // Chat | Agents toggle above the parent conversation, shown once it has subagents.
+  const [chatView, setChatView] = useState<'chat' | 'agents'>('chat');
+  const agentsViewActive = chatView === 'agents' && !showConversations && !viewingSubagentId;
+  useEffect(() => { if (!showConversations && !viewingSubagentId && !agentsViewActive && scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight; }, [uiMessages, showConversations]);
 
   // Each view (parent chat, each subagent) keeps its own scroll position, so going back to the
   // parent returns to where you were instead of wherever the shorter subagent view left it.
-  const scrollViewKey = showConversations ? '__conversations__' : (viewingSubagentId ?? `root:${activeConversationId ?? ''}`);
+  const scrollViewKey = showConversations ? '__conversations__' : (viewingSubagentId ?? `${agentsViewActive ? 'agents' : 'root'}:${activeConversationId ?? ''}`);
   const handleChatScroll = useViewScrollMemory(scrollRef, scrollViewKey, {
     enabled: !showConversations,
     startAtBottom: viewingSubagentId !== null,
@@ -670,6 +651,18 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     [hasLiveSubagents, conversationTree.roots.length, pastConversations],
   );
   const viewingSubagent = viewingSubagentId ? (conversationTree.byId.get(viewingSubagentId) ?? null) : null;
+  const subagentCount = useMemo(() => {
+    let count = 0;
+    const queue = [activeConversationId];
+    for (let i = 0; i < queue.length; i++) {
+      for (const child of conversationTree.childrenByParent.get(queue[i]) ?? []) {
+        count++;
+        queue.push(child.id);
+      }
+    }
+    return count;
+  }, [conversationTree, activeConversationId]);
+  useEffect(() => { if (subagentCount === 0) setChatView('chat'); }, [subagentCount]);
   const viewingAncestry = useMemo(
     () => (viewingSubagent ? getConversationAncestry(viewingSubagent.id, conversationTree.byId) : []),
     [viewingSubagent, conversationTree.byId],
@@ -1061,6 +1054,31 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
           )}
         </div>
       )}
+      {!showConversations && !viewingSubagent && subagentCount > 0 && (
+        <div role="tablist" aria-label="Conversation view" style={{ display: 'flex', gap: 4, padding: '6px 10px', borderBottom: '1px solid var(--color-border)', flexShrink: 0 }}>
+          {(['chat', 'agents'] as const).map(view => (
+            <button
+              key={view}
+              type="button"
+              role="tab"
+              aria-selected={chatView === view}
+              onClick={() => setChatView(view)}
+              style={{
+                border: 'none',
+                borderRadius: 'var(--radius-pill)',
+                padding: '3px 12px',
+                fontSize: 11,
+                fontWeight: 600,
+                cursor: 'pointer',
+                background: chatView === view ? 'var(--tone-accent-bg)' : 'transparent',
+                color: chatView === view ? 'var(--tone-accent-fg)' : 'var(--color-text-secondary)',
+              }}
+            >
+              {view === 'chat' ? 'Chat' : `Agents (${subagentCount})`}
+            </button>
+          ))}
+        </div>
+      )}
       <div ref={scrollRef} onScroll={handleChatScroll} style={{ flex: 1, overflowY: 'auto', padding: showConversations || (!viewingSubagent && uiMessages.length === 0) ? '0' : '12px 10px' }}>
         {showConversations || (!viewingSubagent && uiMessages.length === 0 && rootConversationCount > 0) ? (
           <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -1119,7 +1137,15 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
             <p style={{ fontSize: 12, margin: 0 }}>Ask about your code</p>
           </div>
         ) : null}
-        {!showConversations && !viewingSubagent && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} sendWebApproval={sendWebApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
+        {agentsViewActive && subagentCount > 0 && (
+          <AgentTree
+            rootId={activeConversationId}
+            childrenByParent={conversationTree.childrenByParent}
+            activityOf={subagentActivityOf}
+            onOpenChat={handleOpenSubagentById}
+          />
+        )}
+        {!showConversations && !viewingSubagent && !(agentsViewActive && subagentCount > 0) && uiMessages.map((msg, i) => <MessageBubble key={msg.id} msg={msg} isLast={i === uiMessages.length - 1} sendApproval={sendApproval} sendWebApproval={sendWebApproval} onSuggestion={handleSuggestion} onAnswers={isLoading || conversationsLoading || meetingActive ? undefined : text => {
           sendMessage(text, activeFilePath, getEditorContext?.() ?? null, undefined, isTutorMode, false);
           onMessageSent?.();
         }} onVerbally={msg.role === 'assistant' ? (text) => handleVerbally(msg.id, text) : undefined} isSpeaking={speakingMsgId === msg.id} isVerballyLoading={verballyLoadingId === msg.id} onReverted={handleEditReverted} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onAcknowledge={() => handleAcknowledge(msg.id)} acknowledgeDisabled={isLoading || meetingActive} onOpenSubagent={handleOpenSubagentById} externalSubagentProviders={externalSubagentProviders} subagentIdsByToolCall={subagentIdsByToolCall} subagentActivityOf={subagentActivityOf} />)}

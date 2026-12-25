@@ -334,6 +334,80 @@ textarea:focus-visible {
 }
 
 /* Proactive help — right-panel attention pulse (loops until dismissed) */
+/* Agent tree (Chat | Agents toggle): branches drawn downward from each expanded agent. */
+.agent-tree-children {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+.agent-tree-children::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 12px;
+  border-left: 1px solid var(--color-border);
+}
+.agent-tree-child {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 6px 0;
+}
+.agent-tree-child::before,
+.agent-tree-child::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 12px;
+  border-top: 1px solid var(--color-border);
+}
+.agent-tree-child::before { right: 50%; }
+.agent-tree-child::after { left: 50%; border-left: 1px solid var(--color-border); }
+.agent-tree-child:first-child::before,
+.agent-tree-child:last-child::after { border-top: none; }
+.agent-tree-child:only-child::before { display: none; }
+.agent-node-label {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+  font-size: 10px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+  z-index: 2;
+}
+.agent-node-inline-label {
+  margin-top: 3px;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  text-align: center;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.agent-node-doing {
+  font-size: 9px;
+  font-style: italic;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.agent-node:hover .agent-node-label,
+.agent-node:focus-visible .agent-node-label { opacity: 1; }
+
 @keyframes subagent-spin {
   to { transform: rotate(360deg); }
 }
