@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { usePolling } from './usePolling';
 import { fetchFileDiffWithContent, type DiffData } from '../api/files';
 
 export type { DiffData };
@@ -19,40 +20,29 @@ export function useFileDiff(
     return fetchFileDiffWithContent(path, contentRef.current);
   }, []);
 
-  /** Force an immediate content-based refresh (used after in-editor reverts). */
-  const refreshDiff = useCallback(async () => {
+  const pollDiff = useCallback(async (isCurrent: () => boolean) => {
+    if (!filePathRef.current) {
+      if (isCurrent()) setDiff(null);
+      return;
+    }
     try {
       const data = await fetchDiff();
-      setDiff(data);
+      if (isCurrent()) setDiff(data);
     } catch {
-      setDiff(null);
+      if (isCurrent()) setDiff(null);
     }
   }, [fetchDiff]);
 
+  const runPoll = usePolling(pollDiff, !!filePath, 3000, filePath);
+
+  /** Force an immediate content-based refresh (used after in-editor reverts). */
+  const refreshDiff = useCallback(() => {
+    void runPoll();
+  }, [runPoll]);
+
   useEffect(() => {
-    if (!filePath) { setDiff(null); return; }
-
-    let cancelled = false;
-
-    const poll = async () => {
-      try {
-        const data = await fetchDiff();
-        if (!cancelled) setDiff(data);
-      } catch {
-        if (!cancelled) setDiff(null);
-      }
-    };
-
-    poll();
-    const interval = setInterval(poll, 3000);
-    window.addEventListener('focus', poll);
-
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-      window.removeEventListener('focus', poll);
-    };
-  }, [filePath, fetchDiff]);
+    if (!filePath) setDiff(null);
+  }, [filePath]);
 
   return { diff, refreshDiff };
 }

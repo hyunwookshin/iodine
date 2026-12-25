@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { usePolling } from './usePolling';
 import {
   fetchGitChanges, fetchGitLog, fetchGitBranches,
   stageFile, unstageFile, stageAll, discardFile, commitChanges,
@@ -32,11 +33,13 @@ export function useSourceControl(workspacePath: string | null) {
   const [pullError, setPullError] = useState('');
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialog>({ type: null, label: '', message: '', onConfirm: async () => {}, onCancel: () => {} });
 
-  const refresh = useCallback(async () => {
+  const refresh = usePolling(async isCurrent => {
     if (!workspacePath) {
-      setBranch(''); setStaged([]); setUnstaged([]);
-      setCommits([]); setLocalBranches([]); setRemoteBranches([]);
-      setLoaded(false);
+      if (isCurrent()) {
+        setBranch(''); setStaged([]); setUnstaged([]);
+        setCommits([]); setLocalBranches([]); setRemoteBranches([]);
+        setLoaded(false);
+      }
       return;
     }
     try {
@@ -45,6 +48,7 @@ export function useSourceControl(workspacePath: string | null) {
         fetchGitLog(),
         fetchGitBranches(),
       ]);
+      if (!isCurrent()) return;
       setBranch(changesData.branch);
       setStaged(changesData.staged);
       setUnstaged(changesData.unstaged);
@@ -52,20 +56,17 @@ export function useSourceControl(workspacePath: string | null) {
       setLocalBranches(branchesData.local);
       setRemoteBranches(branchesData.remote);
     } catch {
+      if (!isCurrent()) return;
       setBranch(''); setStaged([]); setUnstaged([]);
       setCommits([]); setLocalBranches([]); setRemoteBranches([]);
     } finally {
-      setLoaded(true);
+      if (isCurrent()) setLoaded(true);
     }
-  }, [workspacePath]);
+  }, true, 3000, workspacePath);
 
   useEffect(() => {
     setLoaded(false);
-    refresh();
-    const interval = setInterval(refresh, 3000);
-    window.addEventListener('focus', refresh);
-    return () => { clearInterval(interval); window.removeEventListener('focus', refresh); };
-  }, [refresh]);
+  }, [workspacePath]);
 
   const stage = async (relPath: string) => {
     try { await stageFile(relPath); } catch { /* ignore */ }
