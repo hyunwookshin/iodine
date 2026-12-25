@@ -97,7 +97,6 @@ interface EditorAreaProps {
 }
 
 export interface EditorAreaHandle {
-  save: () => void;
   getVisibleContext: () => string | null;
   navigateToLine: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => void;
   scrollToHeading: (id: string) => void;
@@ -147,7 +146,6 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const vimEnabled = !!activeFile && (vimByPath[activeFile.path] ?? globalVim);
 
     const [editorView, setEditorView] = useState<EditorView>('source');
-    const [isFolded, setIsFolded] = useState(false);
 
     // Pending navigation request: open a file at a line and highlight a range.
     // Stored in a ref so it can be applied when the Monaco editor mounts for the target file.
@@ -163,7 +161,6 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     // Directories always go straight to summary view.
     useEffect(() => {
       const saved = activeFile?.path ? viewByPathRef.current.get(activeFile.path) : undefined;
-      setIsFolded(false);
       const view: EditorView = (() => {
         if (activeFile?.isDirectory) return 'summary';
         if (!saved || saved === 'conflicts') return 'source';
@@ -331,7 +328,6 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     }, [editorView, onEditorViewChange]);
 
     useImperativeHandle(ref, () => ({
-      save: () => {},
       navigateToLine: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => {
         const resolvedEndLine = endLine ?? line;
         pendingNavigationRef.current = { filePath, line, endLine: resolvedEndLine, startCol, endCol };
@@ -407,7 +403,6 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const showSummaryButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && (!!workspacePath || !!activeFile.isExternal) && !activeFile.path.endsWith('.md');
     const showConflictsButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && !activeFile.isExternal && hasConflictMarkers(activeFile.content ?? '');
     const showVimButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash;
-    const showFoldButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash;
 
     /** Convert an absolute file path to a workspace-relative path. */
     const toRelPath = (abs: string) => {

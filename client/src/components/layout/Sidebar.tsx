@@ -12,7 +12,6 @@ interface SidebarProps {
   onFileClick: (node: FileNode) => void;
   onDeleteSuccess: (deletedPath: string) => void;
   onRenameSuccess: (oldPath: string, newPath: string) => void;
-  localTree?: FileNode | null;
   onDirSummary?: (node: FileNode) => void;
   onFileSummary?: (node: FileNode) => void;
   onAddToContext?: (node: FileNode) => void;
@@ -54,7 +53,6 @@ export function Sidebar({
   onFileClick,
   onDeleteSuccess,
   onRenameSuccess,
-  localTree,
   onDirSummary,
   onFileSummary,
   onAddToContext,
@@ -110,7 +108,6 @@ export function Sidebar({
           onFileClick={onFileClick}
           onDeleteSuccess={onDeleteSuccess}
           onRenameSuccess={onRenameSuccess}
-          localTree={localTree}
           onDirSummary={onDirSummary}
           onFileSummary={onFileSummary}
           onAddToContext={onAddToContext}

@@ -8,7 +8,7 @@ import { parseQuestions, PlanningQuestions } from './PlanningQuestions';
 import remarkGfm from 'remark-gfm';
 import { useCodingAssistant } from '../../hooks/useCodingAssistant';
 import { openWorkspace, fetchOverallDiff } from '../../api/files';
-import { fetchConversations, fetchConversationById, clearConversations as apiClearConversations, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
+import { fetchConversations, fetchConversationById, deleteConversation as apiDeleteConversation, type ConversationRecord } from '../../api/conversations';
 import { SUBAGENT_STALE_MS, SubagentActivity } from './SubagentActivity';
 import { AgentTree } from './AgentTree';
 import { AncestryBreadcrumb, ConversationTreeList, buildConversationTreeIndex, externalSessionIdOf, getConversationAncestry, isAntigravityConversation, isClaudeCodeConversation } from './ConversationTreeList';

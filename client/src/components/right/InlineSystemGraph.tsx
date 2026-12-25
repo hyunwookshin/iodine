@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GraphEdge, GraphFileRef, GraphNode, SystemGraph } from '../../api/files';
 import { SystemGraphCanvas, type GraphSelection, type SystemGraphCanvasHandle } from './SystemGraphCanvas';
 
-const NODE_W = 132, NODE_H = 54;
 // Estimated canvas width — close enough for centering; actual SVG may differ slightly.
 const EMBED_W = 330, EMBED_H = 180;
 

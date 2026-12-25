@@ -2,30 +2,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { fetchFileTree } from '../api/files';
 import type { FileNode } from '../types';
 
-export function useFileTree(workspacePath: string | null, localTree?: FileNode | null) {
-  const [serverTree, setServerTree] = useState<FileNode | null>(null);
+export function useFileTree(workspacePath: string | null) {
+  const [tree, setTree] = useState<FileNode | null>(null);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const autoExpand = useCallback((root: FileNode) => {
-    const expanded = new Set<string>();
-    expanded.add(root.path);
-    if (root.children) {
-      root.children
-        .filter(n => n.type === 'directory')
-        .slice(0, 5)
-        .forEach(n => expanded.add(n.path));
-    }
-    setExpandedPaths(expanded);
-  }, []);
 
   const loadTree = useCallback(async (_wsPath: string) => {
     setLoading(true);
     setError(null);
     try {
       const result = await fetchFileTree();
-      setServerTree(result);
+      setTree(result);
       // Preserve the user's expanded folders on refresh; only choose defaults on the initial load.
       setExpandedPaths(previous => {
         if (previous.size > 0) return previous;
@@ -44,23 +32,14 @@ export function useFileTree(workspacePath: string | null, localTree?: FileNode |
     }
   }, []);
 
-  // Server mode: fetch when workspacePath changes (skip if a local tree is active)
   useEffect(() => {
-    if (localTree) return;
     if (!workspacePath) {
-      setServerTree(null);
+      setTree(null);
       setExpandedPaths(new Set());
       return;
     }
     loadTree(workspacePath);
-  }, [workspacePath, localTree, loadTree]);
-
-  // Local mode: auto-expand when local tree changes
-  useEffect(() => {
-    if (localTree) autoExpand(localTree);
-  }, [localTree, autoExpand]);
-
-  const tree = localTree ?? serverTree;
+  }, [workspacePath, loadTree]);
 
   const toggleExpand = useCallback((nodePath: string, forceExpand?: boolean) => {
     setExpandedPaths(prev => {
@@ -77,9 +56,8 @@ export function useFileTree(workspacePath: string | null, localTree?: FileNode |
   }, []);
 
   const refetch = useCallback(() => {
-    if (localTree) return; // no-op in local mode
     if (workspacePath) loadTree(workspacePath);
-  }, [workspacePath, localTree, loadTree]);
+  }, [workspacePath, loadTree]);
 
   return { tree, expandedPaths, toggleExpand, loading, error, refetch };
 }

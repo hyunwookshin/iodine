@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef, type MouseEvent as RMouseEvent } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, useImperativeHandle, forwardRef } from 'react';
 import Editor from '@monaco-editor/react';
 import type { SystemGraph, GraphNode, GraphEdge, GraphFileRef, IogramContextInput, IogramContextTier, IogramGitSource, IogramSummary } from '../../api/files';
 import type { Provider } from '../../providers';
@@ -10,11 +10,6 @@ const API_BASE = import.meta.env.DEV ? 'http://localhost:3001' : '';
 // ── Node geometry ─────────────────────────────────────────────────────────────
 const NW = 132;  // node width
 const NH = 54;   // node height
-
-// ── Arrow colours (SVG markers must have fixed fill, context-stroke not universally supported) ──
-const COL_DIRECTED   = '#7ab0cc';
-const COL_BIDI       = '#c8a870';
-const COL_UNDIRECTED = '#6a7a8a';
 
 /** Force-directed layout (Fruchterman-Reingold).
  *  Nodes repel each other; edges act as springs. Runs 400 iterations with
@@ -92,141 +87,6 @@ function ensurePositions(g: SystemGraph): SystemGraph {
   const needsLayout = g.nodes.some(n => n.x == null || n.y == null);
   if (!needsLayout || !g.nodes.length) return g;
   return withPositions(g, autoLayout(g.nodes, g.edges));
-}
-
-// ── Sub-components ────────────────────────────────────────────────────────────
-
-type PosMap = Record<string, { x: number; y: number }>;
-
-function EdgeSvg({ edge, posMap, isSelected, onClick }: {
-  edge: GraphEdge; posMap: PosMap;
-  isSelected?: boolean;
-  onClick?: () => void;
-}) {
-  const src = posMap[edge.source], tgt = posMap[edge.target];
-  if (!src || !tgt || edge.source === edge.target) return null;
-
-  const isUnd  = edge.type === 'undirected';
-  const isBidi = edge.type === 'bidirectional';
-  const isDir  = !isUnd && !isBidi;
-  const color  = isBidi ? COL_BIDI : isUnd ? COL_UNDIRECTED : COL_DIRECTED;
-  const markId = isBidi ? 'arrow-bidi' : 'arrow-dir';
-
-  // Orthogonal elbow routing: choose horizontal or vertical exit based on
-  // which axis has the greater separation between the two node centres.
-  const dx = tgt.x - src.x, dy = tgt.y - src.y;
-  const useHoriz = Math.abs(dx) >= Math.abs(dy);
-
-  let p1: { x: number; y: number }, p2: { x: number; y: number }, pathD: string;
-
-  if (useHoriz) {
-    const sign = dx >= 0 ? 1 : -1;
-    p1 = { x: src.x + sign * NW / 2, y: src.y };
-    p2 = { x: tgt.x - sign * NW / 2, y: tgt.y };
-    const midX = (p1.x + p2.x) / 2;
-    pathD = `M ${p1.x},${p1.y} H ${midX} V ${p2.y} H ${p2.x}`;
-  } else {
-    const sign = dy >= 0 ? 1 : -1;
-    p1 = { x: src.x, y: src.y + sign * NH / 2 };
-    p2 = { x: tgt.x, y: tgt.y - sign * NH / 2 };
-    const midY = (p1.y + p2.y) / 2;
-    pathD = `M ${p1.x},${p1.y} V ${midY} H ${p2.x} V ${p2.y}`;
-  }
-
-  const lx = (p1.x + p2.x) / 2, ly = (p1.y + p2.y) / 2;
-
-  return (
-    <g>
-      {/* Selection highlight rendered behind the main path */}
-      {isSelected && (
-        <path d={pathD} fill="none" stroke="var(--color-accent)" strokeWidth={5} opacity={0.35}
-          strokeLinejoin="miter" style={{ pointerEvents: 'none' }} />
-      )}
-      <path
-        d={pathD}
-        fill="none"
-        stroke={color}
-        strokeWidth={1.5}
-        strokeLinejoin="miter"
-        strokeDasharray={isUnd ? '6,4' : isDir ? '12,8' : undefined}
-        style={isDir ? { animation: 'edge-flow 0.7s linear infinite' } : undefined}
-        markerEnd={!isUnd ? `url(#${markId})` : undefined}
-        markerStart={isBidi ? `url(#${markId}-rev)` : undefined}
-      />
-      {edge.label && (() => {
-        const labelW = edge.label.length * 6.2 + 8;
-        return (
-          <>
-            <rect x={lx - labelW / 2} y={ly - 8} width={labelW} height={15}
-              fill="var(--color-bg-editor)" rx={3} opacity={0.85} />
-            <text x={lx} y={ly + 3.5} textAnchor="middle" fill={color}
-              fontSize={9} fontFamily="monospace" style={{ pointerEvents: 'none' }}>
-              {edge.label}
-            </text>
-          </>
-        );
-      })()}
-      {/* Transparent wide hit area for easy clicking */}
-      <path
-        d={pathD}
-        fill="none"
-        stroke="transparent"
-        strokeWidth={12}
-        strokeLinejoin="miter"
-        style={{ cursor: 'pointer' }}
-        onMouseDown={e => e.stopPropagation()}
-        onClick={onClick}
-      />
-    </g>
-  );
-}
-
-function NodeSvg({
-  node, pos, isDragging, isSelected,
-  onMouseDown,
-}: {
-  node: GraphNode; pos: { x: number; y: number }; isDragging: boolean; isSelected?: boolean;
-  onMouseDown: (e: RMouseEvent<SVGGElement>) => void;
-}) {
-  const fill = node.color ?? '#1e4e6e';
-  const x = pos.x - NW / 2, y = pos.y - NH / 2;
-  const hasSubname = !!node.subname;
-
-  return (
-    <g
-      onMouseDown={onMouseDown}
-      style={{ cursor: isDragging ? 'grabbing' : 'grab', userSelect: 'none' }}
-    >
-      {/* Selection ring */}
-      {isSelected && (
-        <rect x={x - 3} y={y - 3} width={NW + 6} height={NH + 6} rx={8}
-          fill="none" stroke="var(--color-accent)" strokeWidth={2} opacity={0.8}
-          style={{ pointerEvents: 'none' }} />
-      )}
-      <rect x={x} y={y} width={NW} height={NH} rx={6}
-        fill={fill} stroke="#ffffff28" strokeWidth={1}
-        filter={isDragging ? 'drop-shadow(0 2px 6px #0007)' : undefined}
-      />
-      <text
-        x={pos.x} y={pos.y + (hasSubname ? -5 : 5)}
-        textAnchor="middle" dominantBaseline="middle"
-        fill="#ffffffe8" fontSize={12} fontWeight="600"
-        style={{ pointerEvents: 'none' }}
-      >
-        {node.name}
-      </text>
-      {hasSubname && (
-        <text
-          x={pos.x} y={pos.y + 11}
-          textAnchor="middle" dominantBaseline="middle"
-          fill="#ffffff70" fontSize={10}
-          style={{ pointerEvents: 'none' }}
-        >
-          {node.subname}
-        </text>
-      )}
-    </g>
-  );
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -483,13 +343,6 @@ function SystemView({
     onNavigateToLine(filePath, f.line ?? 1, f.endLine);
   }, [onNavigateToLine, workspacePath]);
 
-  // ── Build posMap for rendering (memoised so lookupByPosition can close over it) ──
-  const posMap = useMemo<PosMap>(() => {
-    const m: PosMap = {};
-    for (const n of localGraph.nodes) m[n.id] = { x: n.x ?? 0, y: n.y ?? 0 };
-    return m;
-  }, [localGraph.nodes]);
-
   // ── Reverse lookup: editor position → node/edge ───────────────────────────
   useImperativeHandle(ref, () => ({
     hasGraph: (): boolean => localGraph.nodes.length > 0 || localGraph.edges.length > 0,
@@ -623,7 +476,7 @@ function SystemView({
       canvasRef.current?.focusItem(selected);
     },
 
-  }), [localGraph, posMap, workspacePath, handleGenerate, selected]);
+  }), [localGraph, workspacePath, handleGenerate, selected]);
 
   // ── Selected item info for the file-references drawer ─────────────────────
   const selectedItem: GraphNode | GraphEdge | null = selected === null ? null

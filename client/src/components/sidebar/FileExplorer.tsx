@@ -12,7 +12,6 @@ interface FileExplorerProps {
   onFileClick: (node: FileNode) => void;
   onDeleteSuccess: (deletedPath: string) => void;
   onRenameSuccess: (oldPath: string, newPath: string) => void;
-  localTree?: FileNode | null;
   onDirSummary?: (node: FileNode) => void;
   onFileSummary?: (node: FileNode) => void;
   onAddToContext?: (node: FileNode) => void;
@@ -72,7 +71,6 @@ export function FileExplorer({
   onFileClick,
   onDeleteSuccess,
   onRenameSuccess,
-  localTree,
   onDirSummary,
   onFileSummary,
   onAddToContext,
@@ -80,7 +78,7 @@ export function FileExplorer({
   expandToPath,
   refreshKey,
 }: FileExplorerProps) {
-  const { tree, expandedPaths, toggleExpand, loading, error, refetch } = useFileTree(workspacePath, localTree);
+  const { tree, expandedPaths, toggleExpand, loading, error, refetch } = useFileTree(workspacePath);
   const rawGitStatus = useGitStatus(workspacePath);
 
   // Memoise aggregated status to avoid unnecessary recalculations.
@@ -279,7 +277,7 @@ export function FileExplorer({
             {workspacePath ? tree?.name ?? 'Explorer' : 'Explorer'}
           </span>
         </div>
-        <div style={{ display: (workspacePath || localTree) && tree ? 'flex' : 'none', alignItems: 'center', gap: 2 }}>
+        <div style={{ display: workspacePath && tree ? 'flex' : 'none', alignItems: 'center', gap: 2 }}>
           {/* New file / folder */}
           <div style={{ position: 'relative', display: 'flex' }}>
             <button
@@ -372,7 +370,7 @@ export function FileExplorer({
 
       {/* Content */}
       <div ref={scrollContainerRef} style={{ flex: 1, overflow: 'auto' }}>
-        {!workspacePath && !localTree ? (
+        {!workspacePath ? (
           <div style={{ padding: '24px 16px' }}>
             <p style={{ color: 'var(--color-text-secondary)', fontSize: 12, lineHeight: 1.6, textAlign: 'center' }}>
               No folder open.

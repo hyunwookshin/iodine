@@ -463,15 +463,6 @@ export function WorkbenchLayout() {
     }
   }, []);
 
-  const handlePreview = useCallback(() => {
-    // Only allow preview for markdown files
-    if (activeFilePath && /\.(md|markdown)$/i.test(activeFilePath)) {
-      setCurrentEditorView('preview');
-      setActiveView('outline');
-      setActiveHeadingId(null);
-    }
-  }, [activeFilePath]);
-
   const handleOutlineNavigate = useCallback((id: string) => {
     setActiveHeadingId(id);
     editorAreaRef.current?.scrollToHeading(id);
@@ -566,9 +557,6 @@ export function WorkbenchLayout() {
     })),
     [iogramOpenFilesKey],
   );
-
-  // Check if preview button should be enabled
-  const canPreview = !!activeFilePath && /\.(md|markdown)$/i.test(activeFilePath);
 
   return (
     <div

@@ -81,10 +81,6 @@ const BUST_CENTER = (
   </>
 );
 
-export function hasBuiltInRoleAvatar(roleId: string): boolean {
-  return roleId in ROLE_ITEMS;
-}
-
 export function RoleAvatar({ roleId, size = 16, title }: { roleId: string; size?: number; title?: string }) {
   const item = ROLE_ITEMS[roleId];
   return (

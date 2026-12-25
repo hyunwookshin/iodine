@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
+import { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import { fetchCommitDiff } from '../../api/files';
 import type { CommitDiffData } from '../../api/files';

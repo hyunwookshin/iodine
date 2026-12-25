@@ -26,14 +26,6 @@ export interface CliQuotaSnapshot {
   claudeCode: CliQuotaReport;
 }
 
-export async function fetchSubagentQuota(): Promise<CliQuotaSnapshot> {
-  const res = await fetch('/api/subagents/quota');
-  if (!res.ok) {
-    throw new Error(`Failed to fetch CLI quota (HTTP ${res.status})`);
-  }
-  return res.json() as Promise<CliQuotaSnapshot>;
-}
-
 export async function refreshSubagentQuota(probeClaudeCode = false): Promise<CliQuotaSnapshot> {
   const res = await fetch('/api/subagents/quota/refresh', {
     method: 'POST',
