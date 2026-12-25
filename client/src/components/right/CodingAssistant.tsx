@@ -399,9 +399,6 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
 
   const [redactSecretsEnabled] = useSetting('privacy.redactSecrets');
   const { uiMessages, history, activeConversationId, activeSummary, activeIcon, liveSubagents, subagentUpdatedAt, applySubagentUpdate, isLoading, isWatching, conversationPersistenceError, canRetryConversationSave, conversationSaveRevision, sendMessage, queue, enqueueMessage, removeQueuedMessage, resumeQueue, enqueueEventContext, stopExecution, clearMessages, sendApproval, sendWebApproval, injectProactiveMessage, showPendingProactive, markAcknowledged, notifyEditorActivity, loadConversation, retryConversationSave, clearAllConversations } = useCodingAssistant(provider, model, workspacePath, onNavigateToLine, onWatchTrigger, onAssistantReply, onFileTreeRefresh, onSummaryRequest, redactSecretsEnabled, !!meetingActive);
-  // Keep a ref to sendMessage so callbacks (like transcribeAndSend) never capture a stale closure.
-  const sendMessageRef = useRef(sendMessage);
-  sendMessageRef.current = sendMessage;
   const isLoadingRef = useRef(isLoading);
   isLoadingRef.current = isLoading;
   const handleEditReverted = useCallback((path: string) => {
@@ -531,6 +528,26 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
     if (added.length > 0) setAttachments(prev => [...prev, ...added]);
   };
   const queueing = isLoading || queue.items.length > 0;
+  const submitMessage = (text: string) => {
+    if ((!text && !attachments.length) || conversationsLoading || meetingActive) return false;
+    const fresh = showConversations && !queueing;
+    if (fresh) clearMessages();
+    const paths = contextNodes.map(n => workspacePath && n.path.startsWith(workspacePath + '/')
+      ? n.path.slice(workspacePath.length + 1) : n.path);
+    enqueueMessage(text, activeFilePath, getEditorContext?.() ?? null, paths.length ? paths : undefined,
+      isTutorMode, fresh, commitDiffContext?.content, attachments.length ? attachments : undefined);
+    setShowConversations(false);
+    setInput('');
+    setAttachments([]);
+    setAttachmentError(null);
+    onClearContextNodes();
+    onClearCommitDiffContext?.();
+    onMessageSent?.();
+    return true;
+  };
+  const submitMessageRef = useRef(submitMessage);
+  submitMessageRef.current = submitMessage;
+
   // Wake-up timers from the agent's set_timer tool fire as a message into their own conversation.
   const { timers: activeTimers, now: timerNow, cancelTimer } = useConversationTimers({
     activeConversationId,
@@ -563,21 +580,7 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
   };
 
   const handleSend = () => {
-    const text = input.trim();
-    if ((!text && !attachments.length) || conversationsLoading || meetingActive) return;
-    const fresh = showConversations && !queueing;
-    if (fresh) clearMessages();
-    const paths = contextNodes.map(n => workspacePath && n.path.startsWith(workspacePath + '/')
-      ? n.path.slice(workspacePath.length + 1) : n.path);
-    enqueueMessage(text, activeFilePath, getEditorContext?.() ?? null, paths.length ? paths : undefined,
-      isTutorMode, fresh, commitDiffContext?.content, attachments.length ? attachments : undefined);
-    setShowConversations(false);
-    setInput('');
-    setAttachments([]);
-    setAttachmentError(null);
-    onClearContextNodes();
-    onClearCommitDiffContext?.();
-    onMessageSent?.();
+    submitMessage(input.trim());
   };
   // Merge persisted conversations, live streaming subagents, and the active root conversation
   // so both the folded chat menu and ancestry breadcrumbs stay live and consistent.
@@ -853,21 +856,13 @@ export const CodingAssistant = forwardRef<CodingAssistantHandle, CodingAssistant
         throw new Error(body.error ?? `HTTP ${r.status}`);
       }
       const { text } = await r.json() as { text: string };
-      if (text?.trim()) {
-        const trimmedText = text.trim();
-        const isFresh = showConversations;
-        setShowConversations(false);
-        if (isFresh) { clearMessages(); }
-        sendMessageRef.current(trimmedText, activeFilePath, getEditorContext?.() ?? null, undefined, isTutorMode, isFresh);
-        onMessageSent?.();
-      }
+      if (text?.trim()) submitMessageRef.current(text.trim());
     } catch (err) {
       console.error('[STT]', err);
     } finally {
       setIsTranscribing(false);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [speechOption.id, activeFilePath, isTutorMode, showConversations, clearMessages]);
+  }, [speechOption.id]);
 
   const startRecording = useCallback(async () => {
     const wasSpeaking = Boolean(audioRef.current);
