@@ -82,6 +82,19 @@ These actions are wired in `MenuBar.tsx` via callbacks from `WorkbenchLayout.tsx
 
 The "Close All Tabs" action **requires confirmation**. "Close Unedited Files" runs immediately with no dialog since it only affects clean files. All three buttons are disabled when no tabs are open.
 
+#### Diff Mode
+
+**Settings → Editor → View mode** switches between File Mode (default) and Diff Mode. In Diff Mode, a workspace file with uncommitted changes opens in the **Changes view**: every changed file against git HEAD in one scrollable view, hunks only (3 lines of context), each file collapsible, with old/new line numbers. Files without changes open in the editor as usual, with a "View all changes" button. Outside a git repository everything stays in File Mode.
+
+| File | Role |
+|------|------|
+| `server/src/services/workingDiff.ts` | `git diff HEAD --relative -M` (so paths are workspace-relative even inside a larger repo) parsed into files and hunks, plus new untracked, non-ignored files as all-added hunks. Binary files are marked; very large diffs are capped. Before the first commit, everything counts as new. |
+| `server/src/routes/files.ts` | `GET /api/git/working-diff` returns `{ repo, files, truncated? }`. |
+| `client/src/components/editor/ChangesView.tsx` | Renders the files. Clicking a line opens that file at that line in File Mode (deleted and binary files aren't clickable). `focus` scrolls to a file and the row nearest a line; `getVisibleContext` returns the top visible file's diff as text. |
+| `client/src/components/layout/EditorArea.tsx` | Polls the working diff while Diff Mode is on and shows `ChangesView` when the active file has changes. `navigateToLine` (open_file, Mentor) on a changed file scrolls the view to that hunk instead of the editor; the visual context sent with chat messages is the visible diff. Files opened from the view to edit stay in File Mode until **Back to changes**. |
+
+The view is read-only and rendered from git's own diff, so it doesn't depend on Monaco's diff worker (which never finished computing inside the app). Comparing against the start of an agent's turn instead of HEAD is a planned follow-up.
+
 #### Image & PDF Viewers
 
 Binary files (images and PDFs) are displayed in dedicated viewers instead of being loaded into the text editor.

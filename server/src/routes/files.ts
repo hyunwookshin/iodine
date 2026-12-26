@@ -8,6 +8,7 @@ import { promisify } from 'util';
 import { buildTree, readFileContent, writeFileContent, readExternalFile, writeExternalFile, resolveWorkspacePath, validatePath } from '../services/fileSystem';
 import { rootPath, setRootPath, clearRootPath } from '../state';
 import { deleteIogram, isStoredGraph, listIograms, readIogram, saveIogram } from '../services/iogramStore';
+import { workingDiff } from '../services/workingDiff';
 import { parseContextInput, rankIograms, resolveGitContext, resolveIogramContext } from '../services/iogramMatch';
 
 const execAsync = promisify(exec);
@@ -526,6 +527,19 @@ router.get('/git/diff', async (req, res) => {
     return res.json(parseDiff(stdout));
   } catch {
     return res.json({ hunks: [] });
+  }
+});
+
+/**
+ * Every uncommitted change in the workspace against HEAD (tracked edits plus new files), parsed
+ * into hunks, for the editor's Diff Mode. `repo: false` outside a git repository.
+ */
+router.get('/git/working-diff', async (_req, res) => {
+  if (!rootPath) return res.status(400).json({ error: 'No workspace open' });
+  try {
+    return res.json(await workingDiff(rootPath));
+  } catch (err) {
+    return res.status(500).json({ error: err instanceof Error ? err.message : 'git diff failed' });
   }
 });
 

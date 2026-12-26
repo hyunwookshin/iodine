@@ -146,6 +146,35 @@ export async function fetchFileDiff(filePath: string): Promise<DiffData> {
 }
 
 /** Diff the provided in-memory content against HEAD without requiring a disk save. */
+export interface DiffLine {
+  type: 'context' | 'add' | 'del';
+  text: string;
+  oldLine?: number;
+  newLine?: number;
+}
+
+export interface DiffFile {
+  /** Workspace-relative path. */
+  path: string;
+  oldPath?: string;
+  status: 'modified' | 'added' | 'deleted' | 'renamed';
+  binary?: boolean;
+  additions: number;
+  deletions: number;
+  hunks: { header: string; oldStart: number; newStart: number; lines: DiffLine[] }[];
+}
+
+/** Every uncommitted change against HEAD, for Diff Mode. `repo: false` outside a git repository. */
+export interface WorkingDiff {
+  repo: boolean;
+  files: DiffFile[];
+  truncated?: boolean;
+}
+
+export function fetchWorkingDiff(): Promise<WorkingDiff> {
+  return request<WorkingDiff>('/api/git/working-diff');
+}
+
 export async function fetchFileDiffWithContent(filePath: string, content: string): Promise<DiffData> {
   return request<DiffData>('/api/git/diff', {
     method: 'POST',

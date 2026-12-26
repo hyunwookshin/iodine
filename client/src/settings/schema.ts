@@ -188,6 +188,18 @@ export const SETTINGS = {
       'Enable Vim keybindings in all editor tabs by default. The per-tab "Enable/Disable Vim" button still overrides this for individual tabs.',
     default: false,
   },
+  'editor.viewMode': {
+    type: 'select',
+    section: 'editor',
+    label: 'View mode',
+    description:
+      'File Mode shows files as they are. Diff Mode shows every uncommitted change in the workspace against the last commit (git HEAD) in one scrollable view, hunks only, with each file collapsible; click a line to edit it. Files without changes open normally. Outside a git repository files always open in File Mode.',
+    options: [
+      { value: 'file', label: 'File Mode' },
+      { value: 'diff', label: 'Diff Mode' },
+    ],
+    default: 'file',
+  },
   'voice.ttsProvider': {
     type: 'select',
     section: 'voice',

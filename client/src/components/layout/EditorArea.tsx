@@ -11,6 +11,9 @@ import { ImageViewer } from '../editor/ImageViewer';
 import { PdfViewer } from '../editor/PdfViewer';
 import MergeConflictView from '../editor/MergeConflictView';
 import { CommitDiffView } from '../editor/CommitDiffView';
+import { ChangesView, type ChangesFocus, type ChangesViewHandle } from '../editor/ChangesView';
+import { fetchWorkingDiff, type WorkingDiff } from '../../api/files';
+import { usePolling } from '../../hooks/usePolling';
 import { LiveMeetingCard } from '../editor/LiveMeetingCard';
 import { FilePathLink } from '../editor/FilePathLink';
 import { SettingsPage } from '../settings/SettingsPage';
@@ -146,6 +149,49 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const vimEnabled = !!activeFile && (vimByPath[activeFile.path] ?? globalVim);
 
     const [editorView, setEditorView] = useState<EditorView>('source');
+
+    // Diff Mode: workspace files with uncommitted changes show in one scrollable Changes view
+    // (hunks only, against git HEAD); files without changes open in the editor as usual.
+    const [viewMode] = useSetting('editor.viewMode');
+    const diffModeOn = viewMode === 'diff' && !!workspacePath;
+    const [workingChanges, setWorkingChanges] = useState<WorkingDiff | null>(null);
+    usePolling(async isCurrent => {
+      try {
+        const diff = await fetchWorkingDiff();
+        if (isCurrent()) setWorkingChanges(diff);
+      } catch {
+        if (isCurrent()) setWorkingChanges(null);
+      }
+    }, diffModeOn, 4000, workspacePath);
+    useEffect(() => { if (!diffModeOn) setWorkingChanges(null); }, [diffModeOn]);
+    const workspaceRelative = (abs: string) => (workspacePath && abs.startsWith(`${workspacePath}/`) ? abs.slice(workspacePath.length + 1) : null);
+    const activeRel = activeFile && !activeFile.isExternal && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl
+      && !activeFile.isDirectory && !activeFile.isSettings && !activeFile.plan ? workspaceRelative(activeFile.path) : null;
+    const changedFiles = workingChanges?.repo ? workingChanges.files : [];
+    const hasChanges = (rel: string | null) => !!rel && changedFiles.some(f => f.path === rel);
+    const activeHasChanges = hasChanges(activeRel);
+    // Files opened from the Changes view to edit stay in File Mode until "Back to changes".
+    const [editingFromChanges, setEditingFromChanges] = useState<ReadonlySet<string>>(new Set());
+    // The Changes view on request (toolbar) while an unchanged file is active.
+    const [showChangesAnyway, setShowChangesAnyway] = useState(false);
+    useEffect(() => { setShowChangesAnyway(false); }, [activeFilePath]);
+    const [changesFocus, setChangesFocus] = useState<ChangesFocus | null>(null);
+    const changesViewRef = useRef<ChangesViewHandle>(null);
+    const showChangesView = diffModeOn && !!workingChanges?.repo && editorView === 'source' && !activeCommitHash && !!activeRel
+      && ((activeHasChanges && !editingFromChanges.has(activeFile!.path)) || showChangesAnyway);
+    // Bring the active file's section into view when it becomes active.
+    useEffect(() => {
+      if (showChangesView && activeRel && activeHasChanges) setChangesFocus(f => ({ path: activeRel, key: (f?.key ?? 0) + 1 }));
+    }, [activeRel, showChangesView]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Read by the imperative handle (open_file navigation, visible context) without re-creating it.
+    const diffStateRef = useRef({ diffModeOn, changedFiles, editingFromChanges, showChangesView });
+    diffStateRef.current = { diffModeOn, changedFiles, editingFromChanges, showChangesView };
+    const openFromChanges = (rel: string, line: number) => {
+      const abs = `${workspacePath}/${rel}`;
+      setEditingFromChanges(prev => new Set(prev).add(abs));
+      pendingNavigationRef.current = { filePath: abs, line, endLine: line };
+      if (abs !== activeFilePath) onOpenFile?.(abs);
+    };
 
     // Pending navigation request: open a file at a line and highlight a range.
     // Stored in a ref so it can be applied when the Monaco editor mounts for the target file.
@@ -329,6 +375,14 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
 
     useImperativeHandle(ref, () => ({
       navigateToLine: (filePath: string, line: number, endLine?: number, startCol?: number, endCol?: number) => {
+        // Diff Mode: a file with changes is shown in the Changes view, so jump there instead.
+        const diffState = diffStateRef.current;
+        const rel = workspaceRelative(filePath);
+        if (diffState.diffModeOn && rel && diffState.changedFiles.some(f => f.path === rel) && !diffState.editingFromChanges.has(filePath)) {
+          pendingNavigationRef.current = null;
+          setChangesFocus(f => ({ path: rel, line, key: (f?.key ?? 0) + 1 }));
+          return;
+        }
         const resolvedEndLine = endLine ?? line;
         pendingNavigationRef.current = { filePath, line, endLine: resolvedEndLine, startCol, endCol };
         // If the target file is already active and Monaco is mounted, apply immediately
@@ -357,6 +411,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
         container.scrollTo({ top: offset - 16, behavior: 'smooth' });
       },
       getVisibleContext: () => {
+        if (diffStateRef.current.showChangesView) return changesViewRef.current?.getVisibleContext() ?? null;
         const fileName = activeFile?.name ?? '';
 
         // When the user is viewing the generated summary, send that content
@@ -402,7 +457,39 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const showPreviewButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && isPreviewable(activeFile.path);
     const showSummaryButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && (!!workspacePath || !!activeFile.isExternal) && !activeFile.path.endsWith('.md');
     const showConflictsButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && !activeFile.isExternal && hasConflictMarkers(activeFile.content ?? '');
-    const showVimButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash;
+    const showVimButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash && !showChangesView;
+
+    /**
+     * Mount handler for the source editor, in File Mode or Diff Mode (the diff's editable side):
+     * the ref used by open_file, highlights and the visible context, scroll memory, and any
+     * navigation that arrived before the editor existed.
+     */
+    const mountSourceEditor = (editor: MonacoEditorAPI.IStandaloneCodeEditor) => {
+      const file = activeFile;
+      if (!file) return;
+      monacoEditorRef.current = editor;
+      // Track Monaco scroll continuously so the position is saved
+      // to scrollByPathRef before this editor instance unmounts.
+      const filePath = file.path;
+      editor.onDidScrollChange(() => {
+        const scrollable = editor.getScrollHeight() - editor.getLayoutInfo().height;
+        const pct = scrollable > 0 ? editor.getScrollTop() / scrollable : 0;
+        scrollPercentageRef.current = pct;
+        scrollByPathRef.current.set(filePath, pct);
+      });
+      // Apply any pending navigation for this file
+      const nav = pendingNavigationRef.current;
+      if (nav && nav.filePath === file.path) {
+        pendingNavigationRef.current = null;
+        applyNavigation(editor, nav.line, nav.endLine, nav.startCol, nav.endCol);
+      }
+      restoreScrollPercentage('source');
+    };
+    const diffStatus = !diffModeOn || !workingChanges || !activeRel ? null
+      : !workingChanges.repo ? 'not a git repository'
+      : showChangesView ? `${changedFiles.length} file${changedFiles.length === 1 ? '' : 's'} changed since HEAD`
+      : activeHasChanges ? 'editing'
+      : 'no changes in this file';
 
     /** Convert an absolute file path to a workspace-relative path. */
     const toRelPath = (abs: string) => {
@@ -753,7 +840,9 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 />
               </div>
 
-            ) : activeFile.isDirectory ? null : (
+            ) : activeFile.isDirectory ? null : showChangesView && workingChanges ? (
+              <ChangesView ref={changesViewRef} diff={workingChanges} focus={changesFocus} onOpenLine={openFromChanges} />
+            ) : (
               /* Monaco source editor */
               <MonacoEditor
                 key={activeFile.path}
@@ -762,25 +851,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                 diffData={diffData}
                 onActivity={onActivity}
                 vimMode={vimEnabled}
-                onEditorMount={editor => {
-                  monacoEditorRef.current = editor;
-                  // Track Monaco scroll continuously so the position is saved
-                  // to scrollByPathRef before this editor instance unmounts.
-                  const filePath = activeFile.path;
-                  editor.onDidScrollChange(() => {
-                    const scrollable = editor.getScrollHeight() - editor.getLayoutInfo().height;
-                    const pct = scrollable > 0 ? editor.getScrollTop() / scrollable : 0;
-                    scrollPercentageRef.current = pct;
-                    scrollByPathRef.current.set(filePath, pct);
-                  });
-                  // Apply any pending navigation for this file
-                  const nav = pendingNavigationRef.current;
-                  if (nav && nav.filePath === activeFile.path) {
-                    pendingNavigationRef.current = null;
-                    applyNavigation(editor, nav.line, nav.endLine, nav.startCol, nav.endCol);
-                  }
-                  restoreScrollPercentage('source');
-                }}
+                onEditorMount={mountSourceEditor}
                 onAfterRevert={() => {
                   // Monaco's onChange fires synchronously from executeEdits, so
                   // content state updates in the same microtask batch. A short
@@ -794,12 +865,30 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
           )}
           </div>
 
-          {activeFile && (showConflictsButton || showPreviewButton || showSummaryButton || showVimButton) && (
+          {activeFile && (showConflictsButton || showPreviewButton || showSummaryButton || showVimButton || (diffStatus && editorView === 'source')) && (
             <div style={{
               display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6,
               height: 28, padding: '0 8px', flexShrink: 0,
               background: 'var(--color-bg-editor)', borderTop: '1px solid var(--color-border)',
             }}>
+              {diffStatus && editorView === 'source' && (
+                <span style={{ marginRight: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <span data-testid="diff-status" title="Diff Mode shows uncommitted changes against git HEAD. Switch in Settings → Editor → View mode." style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>
+                    Diff Mode · {diffStatus}
+                  </span>
+                  {activeFile && activeHasChanges && editingFromChanges.has(activeFile.path) && (
+                    <button style={btnStyle} onClick={() => setEditingFromChanges(prev => { const next = new Set(prev); next.delete(activeFile.path); return next; })}>
+                      Back to changes
+                    </button>
+                  )}
+                  {!activeHasChanges && changedFiles.length > 0 && !showChangesView && (
+                    <button style={btnStyle} onClick={() => setShowChangesAnyway(true)}>View all changes ({changedFiles.length})</button>
+                  )}
+                  {showChangesAnyway && !activeHasChanges && (
+                    <button style={btnStyle} onClick={() => setShowChangesAnyway(false)}>Show file</button>
+                  )}
+                </span>
+              )}
               {showConflictsButton && (
                 <button
                   onClick={() => setEditorView(v => v === 'conflicts' ? 'source' : 'conflicts')}
