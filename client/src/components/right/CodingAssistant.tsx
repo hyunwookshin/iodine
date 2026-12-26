@@ -21,6 +21,7 @@ import type { FileNode } from '../../types';
 import { FilePathLink } from '../editor/FilePathLink';
 import { parseFilePath, resolveFromRoot } from '../../utils/filePath';
 import { RevertButton } from './RevertButton';
+import { TurnCopyOverlay } from './TurnCopyOverlay';
 import { InlineSystemGraph } from './InlineSystemGraph';
 import type { SystemGraph } from '../../api/files';
 import { useSetting } from '../../settings';
@@ -325,13 +326,15 @@ function AttachmentChip({ attachment, onRemove }: { attachment: ChatAttachment; 
 
 function UserMessageBubble({ msg, label = 'You' }: { msg: UIMessage & { role: 'user' }; label?: string }) {
   return (
-    <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'flex-end' }}>
-      <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', maxWidth: '100%' }}>
-        <div style={{ alignSelf: 'stretch', fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}><span>{label}</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div>
-        {msg.attachments && msg.attachments.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginBottom: msg.content ? 4 : 0 }}>{msg.attachments.map(att => <AttachmentChip key={att.id} attachment={att} />)}</div>}
-        {msg.content && <div style={{ background: 'var(--color-bg-user-bubble)', borderRadius: 16, padding: '8px 10px', fontSize: 13, color: 'var(--color-text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', textAlign: 'left' }}>{msg.content}</div>}
-      </div>
-    </div>
+    <TurnCopyOverlay
+      align="user"
+      headerLabel={label}
+      timestampText={formatTime(msg.timestamp)}
+      copyText={msg.content}
+    >
+      {msg.attachments && msg.attachments.length > 0 && <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 4, marginBottom: msg.content ? 4 : 0 }}>{msg.attachments.map(att => <AttachmentChip key={att.id} attachment={att} />)}</div>}
+      {msg.content && <div style={{ background: 'var(--color-bg-user-bubble)', borderRadius: 16, padding: '8px 10px', fontSize: 13, color: 'var(--color-text-primary)', whiteSpace: 'pre-wrap', wordBreak: 'break-word', textAlign: 'left' }}>{msg.content}</div>}
+    </TurnCopyOverlay>
   );
 }
 
@@ -349,7 +352,8 @@ function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, 
   if (msg.role === 'user') return <UserMessageBubble msg={msg} label={readOnly ? 'Parent Agent' : 'You'} />;
   const isStreaming = msg.isStreaming;
   const hasFileTool = !readOnly && msg.blocks.some(block => block.type === 'tool' && (block.name === 'read_file' || block.name === 'write_file'));
-  const verballyText = !readOnly && !isStreaming ? msg.blocks.filter((b): b is UIBlock & { type: 'text' } => b.type === 'text').map(b => b.content).join('\n\n').trim() : '';
+  const assistantText = !isStreaming ? msg.blocks.filter((b): b is UIBlock & { type: 'text' } => b.type === 'text').map(b => b.content).join('\n\n').trim() : '';
+  const verballyText = !readOnly ? assistantText : '';
   const chipStyle = (active: boolean): React.CSSProperties => ({ background: active ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)', border: '1px solid transparent', borderRadius: 'var(--radius-pill)', color: active ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)', cursor: 'pointer', fontSize: 11, padding: active ? '5px 22px' : '5px 10px', marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 5, transition: 'padding 0.4s ease, background 0.2s ease, border-color 0.2s ease, color 0.2s ease' });
   // Paths only become links once the message is complete — a half-streamed path can match too.
   const codeComponent = ({ className, children, ...props }: React.ComponentPropsWithoutRef<'code'>) => {
@@ -361,7 +365,7 @@ function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, 
     }
     return <code className="md-code-inline" {...props}>{children}</code>;
   };
-  return <div style={{ marginBottom: 12 }}><div style={{ fontSize: 11, color: 'var(--color-text-secondary)', marginBottom: 4, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}><span>{readOnly ? 'Subagent' : 'Assistant'}</span><span style={{ fontWeight: 400, fontSize: 10 }}>{formatTime(msg.timestamp)}</span></div><div>{msg.blocks.map((block, i) => { if (block.type === 'text') {
+  return <TurnCopyOverlay headerLabel={readOnly ? 'Subagent' : 'Assistant'} timestampText={formatTime(msg.timestamp)} copyText={assistantText} disabled={isStreaming}>{msg.blocks.map((block, i) => { if (block.type === 'text') {
     const lastBlock = i === msg.blocks.length - 1;
     const marker = block.content.indexOf('```planning-questions');
     if (marker >= 0) {
@@ -377,7 +381,7 @@ function MessageBubble({ msg, isLast, sendApproval, sendWebApproval, onAnswers, 
         {markdown(quiz.after)}
       </div>;
     }
-    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; const linkedSubagentId = resolveSubagentId(block, subagentIdsByToolCall); return <ToolBlock key={i} block={block} subagentId={linkedSubagentId} subagentActivity={linkedSubagentId ? subagentActivityOf?.(linkedSubagentId) ?? null : null} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} externalSubagentProvider={linkedSubagentId ? (externalSubagentProviders?.get(linkedSubagentId) ?? null) : null} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</div></div>;
+    const showCursor = isStreaming && isLast && lastBlock; return <div key={i}><div className="md-body"><ReactMarkdown remarkPlugins={[remarkGfm]} components={{ code: codeComponent }}>{block.content}</ReactMarkdown>{showCursor && <span style={{ animation: 'blink 1s step-end infinite', opacity: 1 }}>▌</span>}</div></div>; } if (block.type === 'thought') return <ThoughtBlock key={i} block={block} />; if (block.type === 'collapsible') return <details key={i} style={{ margin: '8px 0', fontSize: 12 }}><summary style={{ cursor: 'pointer', color: 'var(--color-text-secondary)', fontWeight: 600 }}>{block.title}</summary><div className="md-body" style={{ marginTop: 6 }}><ReactMarkdown remarkPlugins={[remarkGfm]}>{block.content}</ReactMarkdown></div></details>; if (block.type === 'acknowledge') return !readOnly && block.status === 'pending' && onAcknowledge ? <div key={i} style={{ margin: '8px 0' }}><button onClick={onAcknowledge} disabled={acknowledgeDisabled} className={acknowledgeDisabled ? undefined : 'ack-pulse'} style={{ ...chipStyle(false), cursor: acknowledgeDisabled ? 'default' : 'pointer', opacity: acknowledgeDisabled ? 0.5 : 1, ...(acknowledgeDisabled ? {} : { background: 'var(--tone-warning-bg)', color: 'var(--tone-warning-fg)', fontWeight: 600 }) }}>Acknowledge</button></div> : null; if (block.type === 'command-approval') return <CommandApprovalBlock key={block.id} block={block} onApprove={scope => void sendApproval(block.id, true, scope)} onReject={() => void sendApproval(block.id, false)} />; if (block.type === 'web-approval') return <WebApprovalBlock key={block.id} block={block} readOnly={readOnly} onApprove={() => void sendWebApproval(block.id, true)} onReject={() => void sendWebApproval(block.id, false)} />; if (block.type === 'web-source') return <WebSourceBlock key={`${block.toolCallId}-${block.url}`} block={block} />; const linkedSubagentId = resolveSubagentId(block, subagentIdsByToolCall); return <ToolBlock key={i} block={block} subagentId={linkedSubagentId} subagentActivity={linkedSubagentId ? subagentActivityOf?.(linkedSubagentId) ?? null : null} workspacePath={workspacePath} onNavigateToLine={onNavigateToLine} onReverted={readOnly ? undefined : onReverted} onOpenSubagent={onOpenSubagent} externalSubagentProvider={linkedSubagentId ? (externalSubagentProviders?.get(linkedSubagentId) ?? null) : null} />; })}{!readOnly && !isStreaming && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>{hasFileTool && <button onClick={() => onSuggestion('Open file for me')} style={chipStyle(false)}>Open file for me</button>}{verballyText.length > 120 && onVerbally && <button onClick={() => onVerbally(verballyText)} style={chipStyle(isSpeaking ?? false)} disabled={isVerballyLoading}>{isVerballyLoading ? 'Preparing…' : isSpeaking ? <SpeakingWave /> : 'Voice Memo'}</button>}</div>}{isStreaming && msg.blocks.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', animation: 'blink 1s step-end infinite' }}>▌</span>}</TurnCopyOverlay>;
 }
 
 export interface CodingAssistantHandle {
