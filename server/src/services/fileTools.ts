@@ -4,8 +4,10 @@ import { buildTree, readFileContent, writeFileContent, validatePath } from './fi
 import { saveSnapshot } from './editSnapshots';
 import { gitCommit } from './gitTools';
 import { rootPath } from '../state';
+import { imageMediaType, readToolImage, type ToolImage } from './toolImages';
 
-export type ToolResult = { content: string; preview: string; error: boolean };
+/** `images` carries pictures read with read_file; agent loops attach them to the model's context. */
+export type ToolResult = { content: string; preview: string; error: boolean; images?: ToolImage[] };
 
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '__pycache__']);
 
@@ -105,6 +107,18 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
               if (isAgentAccessBlocked(absForCheck, wsRoot, blockPatterns)) {
                 return { content: `Access denied: "${input.path}" is restricted by .NO_AGENT_ACCESS.`, preview: 'Access denied', error: true };
               }
+              if (imageMediaType(absForCheck)) {
+                validatePath(absForCheck, wsRoot);
+                const image = await readToolImage(absForCheck, String(input.path));
+                if ('error' in image) return { content: image.error, preview: image.error, error: true };
+                const kb = Math.max(1, Math.round(Buffer.byteLength(image.data, 'base64') / 1024));
+                return {
+                  content: `${input.path} is an image (${image.mediaType}, ${kb} KB). It is attached so you can look at it.`,
+                  preview: `Image: ${input.path} (${kb} KB)`,
+                  error: false,
+                  images: [image],
+                };
+              }
               const full = await readFileContent(absForCheck, wsRoot);
               const startLine = typeof input.start_line === 'number' ? input.start_line : null;
               const endLine = typeof input.end_line === 'number' ? input.end_line : null;
@@ -187,7 +201,7 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
 
             export const TOOL_SCHEMAS = {
               read_file: {
-                description: 'Read the contents of a file in the workspace. Use start_line and end_line to read a specific range instead of the whole file — prefer this for large files to avoid unnecessary context.',
+                description: 'Read the contents of a file in the workspace. Use start_line and end_line to read a specific range instead of the whole file — prefer this for large files to avoid unnecessary context. Images (png, jpg, gif, webp, up to 5 MB) are attached for you to look at, e.g. screenshots, mockups or diagrams; line ranges do not apply to them.',
                 parameters: {
                   type: 'object' as const,
                   properties: {

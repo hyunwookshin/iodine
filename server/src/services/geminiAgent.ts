@@ -3,6 +3,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
+import { geminiImageParts } from './toolImages';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toGeminiParts } from './chatAttachments';
 
@@ -188,6 +189,7 @@ export async function runGeminiAgentLoop(
           response: { result: result.content },
         },
       });
+      responseParts.push(...geminiImageParts(result.images));
     }
 
     // Append user turn with all function responses

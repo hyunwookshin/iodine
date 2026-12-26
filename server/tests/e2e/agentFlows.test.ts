@@ -288,6 +288,24 @@ describe('end-to-end agent flows (scripted model)', () => {
     expect(blocks[0].result).toMatch(/^Blocked \(edit_file\): "src\/shared\.ts" modified by Racer A \(/);
   }, 60_000);
 
+  it('lets a subagent read an image file, which comes back attached rather than as text', async () => {
+    // 1x1 red PNG.
+    fs.mkdirSync(path.join(workspace, 'shots'), { recursive: true });
+    fs.writeFileSync(path.join(workspace, 'shots/ui.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64'));
+    script(
+      { when: 'look at the screenshot', steps: [
+        { tool: { name: 'fork_subagent', input: { summary: 'Image reader', task: 'READ_IMAGE', model: 'scripted-child', wait: true } } },
+      ] },
+      { when: 'READ_IMAGE', steps: [{ tool: { name: 'read_file', input: { path: 'shots/ui.png' } } }, { text: 'Seen.' }] },
+    );
+
+    const results = toolResults(await chat(randomUUID(), 'look at the screenshot'));
+    expect(results).toEqual([expect.objectContaining({ name: 'fork_subagent', error: false })]);
+    const blocks = ((subagentRecord('Image reader').uiMessages as { blocks?: { type: string; name?: string; error?: boolean; result?: string }[] }[])
+      .flatMap(m => m.blocks ?? []).filter(b => b.type === 'tool'));
+    expect(blocks).toEqual([expect.objectContaining({ name: 'read_file', error: false, result: 'Image: shots/ui.png (1 KB)' })]);
+  }, 60_000);
+
   it('stops a running background subagent on request without waking the parent', async () => {
     script(
       { when: 'start a stuck job', steps: [

@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
+import { openaiChatImageMessage, openaiResponsesImageMessage, type ToolImage } from './toolImages';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toOpenAIChatMessage, toOpenAIResponsesInput } from './chatAttachments';
 
@@ -107,6 +108,7 @@ async function runResponsesAgentLoop(
     // Echo the model's own output items back before appending tool results.
     input.push(...(outputItems as OpenAI.Responses.ResponseInputItem[]));
 
+    const images: ToolImage[] = [];
     for (const tc of toolCalls) {
       if (abortSignal.aborted) return;
       let parsed: Record<string, unknown> = {};
@@ -116,7 +118,11 @@ async function runResponsesAgentLoop(
       writeSSE(res, 'tool_result', { tool_use_id: tc.callId, name: tc.name, preview: result.preview, error: result.error });
 
       input.push({ type: 'function_call_output', call_id: tc.callId, output: result.content });
+      images.push(...(result.images ?? []));
     }
+    // Tool outputs are text; images read this turn follow as one user message.
+    const imageMessage = openaiResponsesImageMessage(images);
+    if (imageMessage) input.push(imageMessage as OpenAI.Responses.ResponseInputItem);
   }
 }
 
@@ -202,6 +208,7 @@ export async function runOpenAIAgentLoop(
       tool_calls: toolCalls.map(tc => ({ id: tc.id, type: 'function' as const, function: { name: tc.name, arguments: tc.args } })),
     });
 
+    const images: ToolImage[] = [];
     for (const tc of toolCalls) {
       if (abortSignal.aborted) return;
       let input: Record<string, unknown> = {};
@@ -210,6 +217,10 @@ export async function runOpenAIAgentLoop(
       const result = await executeAgentTool(tc.name, input, res, abortSignal, tc.id, redact, options);
       writeSSE(res, 'tool_result', { tool_use_id: tc.id, name: tc.name, preview: result.preview, error: result.error });
       history.push({ role: 'tool', tool_call_id: tc.id, content: result.content });
+      images.push(...(result.images ?? []));
     }
+    // Tool messages must directly follow the tool calls, so images come after all of them.
+    const imageMessage = openaiChatImageMessage(images);
+    if (imageMessage) history.push(imageMessage);
   }
 }

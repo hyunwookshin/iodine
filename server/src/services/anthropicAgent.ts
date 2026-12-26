@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
+import { anthropicToolResultContent } from './toolImages';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 
@@ -124,7 +125,7 @@ export async function runAgentLoop(
       toolResults.push({
         type: 'tool_result',
         tool_use_id: toolUse.id,
-        content: result.content,
+        content: anthropicToolResultContent(result.content, result.images),
         is_error: result.error,
       });
     }

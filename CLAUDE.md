@@ -411,6 +411,17 @@ The system prompt lives in **one place** — `server/src/prompts/systemPrompt.ts
 - `old_string not found` → model re-reads the file and retries with exact text
 - `old_string matches N locations` → model adds more surrounding lines to make the match unique
 
+#### Agents Reading Images
+
+`read_file` on a png, jpg, gif or webp (up to 5 MB) returns the picture in `ToolResult.images` instead of text, so agents and subagents can look at screenshots, mockups and diagrams in the workspace without the user pasting them. `.NO_AGENT_ACCESS` and the workspace boundary still apply.
+
+| File | Role |
+|------|------|
+| `server/src/services/toolImages.ts` | Reads the image and converts it per provider: inside the tool result for Anthropic; a user message after the tool outputs for OpenAI (Responses `input_image`, Chat Completions `image_url`), since their tool outputs are text; inline data parts beside the function response for Gemini. |
+| `anthropicAgent.ts`, `openaiAgent.ts`, `geminiAgent.ts` | Attach `result.images` when building the next request. |
+
+Subagents get this for free: their `read_file` runs in the server through the file guard RPC, and the whole result, images included, crosses the worker boundary. Images stay in context for the rest of that turn only; saved transcripts keep the text preview. Claude Code and Antigravity subagents read images with their own tools.
+
 #### Reverting Agent Edits
 
 Successful `write_file` and `edit_file` tool blocks show a **Revert** button in their expanded panel, which puts the file back to its contents from before that edit.
