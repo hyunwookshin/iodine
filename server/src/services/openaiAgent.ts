@@ -3,6 +3,7 @@ import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { openaiChatImageMessage, openaiResponsesImageMessage, type ToolImage } from './toolImages';
+import { ToolResultCompactor, toolCallLabel, toolResultSize } from './toolResultCompaction';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toOpenAIChatMessage, toOpenAIResponsesInput } from './chatAttachments';
 
@@ -60,6 +61,7 @@ async function runResponsesAgentLoop(
   options?: AgentLoopOptions,
 ) {
   const input: OpenAI.Responses.ResponseInputItem[] = messages.map(toOpenAIResponsesInput);
+  const compactor = new ToolResultCompactor();
   const tools = options?.allowedTools ? RESPONSES_TOOLS.filter(t => options.allowedTools!.has(t.name)) : RESPONSES_TOOLS;
 
   while (true) {
@@ -117,12 +119,21 @@ async function runResponsesAgentLoop(
       const result = await executeAgentTool(tc.name, parsed, res, abortSignal, tc.callId, redact, options);
       writeSSE(res, 'tool_result', { tool_use_id: tc.callId, name: tc.name, preview: result.preview, error: result.error });
 
-      input.push({ type: 'function_call_output', call_id: tc.callId, output: result.content });
+      const output: OpenAI.Responses.ResponseInputItem.FunctionCallOutput = { type: 'function_call_output', call_id: tc.callId, output: result.content };
+      input.push(output);
+      compactor.add({ label: toolCallLabel(tc.name, parsed), size: result.content.length, elide: stub => { output.output = stub; } });
       images.push(...(result.images ?? []));
     }
     // Tool outputs are text; images read this turn follow as one user message.
     const imageMessage = openaiResponsesImageMessage(images);
-    if (imageMessage) input.push(imageMessage as OpenAI.Responses.ResponseInputItem);
+    if (imageMessage) {
+      input.push(imageMessage as OpenAI.Responses.ResponseInputItem);
+      compactor.add({
+        label: `images from ${images.map(image => image.path).join(', ')}`,
+        size: toolResultSize({ content: '', images }),
+        elide: stub => { imageMessage.content = [{ type: 'input_text', text: stub }] as typeof imageMessage.content; },
+      });
+    }
   }
 }
 
@@ -156,6 +167,7 @@ export async function runOpenAIAgentLoop(
     ? TOOLS.filter(t => t.type === 'function' && options.allowedTools!.has(t.function.name))
     : TOOLS;
 
+  const compactor = new ToolResultCompactor();
   const history: OpenAI.ChatCompletionMessageParam[] = [
     { role: 'system', content: systemPrompt },
     ...messages.map(toOpenAIChatMessage),
@@ -216,11 +228,20 @@ export async function runOpenAIAgentLoop(
       writeSSE(res, 'tool_call', { id: tc.id, name: tc.name, input, approval_id: tc.name === 'run_terminal_command' ? tc.id : undefined });
       const result = await executeAgentTool(tc.name, input, res, abortSignal, tc.id, redact, options);
       writeSSE(res, 'tool_result', { tool_use_id: tc.id, name: tc.name, preview: result.preview, error: result.error });
-      history.push({ role: 'tool', tool_call_id: tc.id, content: result.content });
+      const toolMessage: OpenAI.ChatCompletionToolMessageParam = { role: 'tool', tool_call_id: tc.id, content: result.content };
+      history.push(toolMessage);
+      compactor.add({ label: toolCallLabel(tc.name, input), size: result.content.length, elide: stub => { toolMessage.content = stub; } });
       images.push(...(result.images ?? []));
     }
     // Tool messages must directly follow the tool calls, so images come after all of them.
     const imageMessage = openaiChatImageMessage(images);
-    if (imageMessage) history.push(imageMessage);
+    if (imageMessage) {
+      history.push(imageMessage);
+      compactor.add({
+        label: `images from ${images.map(image => image.path).join(', ')}`,
+        size: toolResultSize({ content: '', images }),
+        elide: stub => { imageMessage.content = [{ type: 'text', text: stub }] as typeof imageMessage.content; },
+      });
+    }
   }
 }

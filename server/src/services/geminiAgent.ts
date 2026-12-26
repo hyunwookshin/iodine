@@ -4,6 +4,7 @@ import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { geminiImageParts } from './toolImages';
+import { ToolResultCompactor, toolCallLabel, toolResultSize } from './toolResultCompaction';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 import { type ChatMessage, toGeminiParts } from './chatAttachments';
 
@@ -93,6 +94,7 @@ export async function runGeminiAgentLoop(
     : FUNCTION_DECLARATIONS;
 
   // Build Gemini contents array — 'assistant' → 'model'
+  const compactor = new ToolResultCompactor();
   const history: GeminiContent[] = messages.map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: toGeminiParts(m),
@@ -183,13 +185,24 @@ export async function runGeminiAgentLoop(
         error: result.error,
       });
 
-      responseParts.push({
+      const responsePart = {
         functionResponse: {
           name: fc.name,
           response: { result: result.content },
         },
+      };
+      const imageParts = geminiImageParts(result.images);
+      responseParts.push(responsePart, ...imageParts);
+      compactor.add({
+        label: toolCallLabel(fc.name, fc.args),
+        size: toolResultSize(result),
+        elide: stub => {
+          responsePart.functionResponse.response = { result: stub };
+          // Image parts sit right after their function response; drop them with it.
+          const at = imageParts.length ? responseParts.indexOf(imageParts[0]) : -1;
+          if (at >= 0) responseParts.splice(at, imageParts.length);
+        },
       });
-      responseParts.push(...geminiImageParts(result.images));
     }
 
     // Append user turn with all function responses

@@ -422,6 +422,14 @@ The system prompt lives in **one place** — `server/src/prompts/systemPrompt.ts
 
 Subagents get this for free: their `read_file` runs in the server through the file guard RPC, and the whole result, images included, crosses the worker boundary. Images stay in context for the rest of that turn only; saved transcripts keep the text preview. Claude Code and Antigravity subagents read images with their own tools.
 
+#### Context Compaction Within a Turn
+
+Every tool result stays in an agent's request until its turn ends, so long turns (many file reads, swarms of subagents) can outgrow the context window. `ToolResultCompactor` (`server/src/services/toolResultCompaction.ts`) keeps the last 6 results in full and, once 4 older results of 2,000+ characters (or any image) have built up, replaces them in place with a stub such as `[Output of read_file src/app.ts (12.5 KB) was removed to save context. Call the tool again if you need it.]`. Batching keeps the start of the request stable between batches, so provider prompt caches still hit. Tool call and result pairing is untouched; only the content changes.
+
+Each loop registers its results and says how to replace one: the tool result content (Anthropic), the `function_call_output` or tool message (OpenAI Responses / Chat Completions) and the image message after them, or the function response and its image parts (Gemini). Subagents use the same loops, so they are covered. Across turns, the parent keeps only reply text and local subagents keep a trimmed `<tool_history>`, so no compaction is needed there. Claude Code and Antigravity manage their own context inside their resumed sessions.
+
+Planned next: summarize older parts of a turn with a cheap model when a request nears the model's context limit, rather than only eliding; and show context usage (including Claude Code / Antigravity, if their stream reports it) in the agent tree. `ToolResultCompactor.charsElided` is the hook for reporting.
+
 #### Reverting Agent Edits
 
 Successful `write_file` and `edit_file` tool blocks show a **Revert** button in their expanded panel, which puts the file back to its contents from before that edit.

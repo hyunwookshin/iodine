@@ -5,6 +5,7 @@ import path from 'path';
 import { Response } from 'express';
 import { TOOL_SCHEMAS } from './fileTools';
 import { anthropicToolResultContent } from './toolImages';
+import { ToolResultCompactor, toolCallLabel, toolResultSize } from './toolResultCompaction';
 import { executeAgentTool, type AgentLoopOptions } from './agentTools';
 import { buildSystemPrompt } from '../prompts/systemPrompt';
 
@@ -68,6 +69,7 @@ export async function runAgentLoop(
   const tools = options?.allowedTools ? TOOLS.filter(t => options.allowedTools!.has(t.name)) : TOOLS;
 
   const history = [...messages];
+  const compactor = new ToolResultCompactor();
 
   while (true) {
     if (abortSignal.aborted) return;
@@ -122,12 +124,14 @@ export async function runAgentLoop(
         error: result.error,
       });
 
-      toolResults.push({
+      const block: Anthropic.ToolResultBlockParam = {
         type: 'tool_result',
         tool_use_id: toolUse.id,
         content: anthropicToolResultContent(result.content, result.images),
         is_error: result.error,
-      });
+      };
+      toolResults.push(block);
+      compactor.add({ label: toolCallLabel(toolUse.name, toolUse.input), size: toolResultSize(result), elide: stub => { block.content = stub; } });
     }
 
     history.push({ role: 'user', content: toolResults });
