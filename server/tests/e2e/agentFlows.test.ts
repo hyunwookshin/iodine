@@ -83,8 +83,9 @@ function parseEvents(chunk: string): SseEvent[] {
 }
 
 /** Runs one chat turn of the parent agent on the scripted model and returns its events. */
-async function chat(conversationId: string, content: string): Promise<SseEvent[]> {
+async function chat(conversationId: string, content: string, extra: Record<string, unknown> = {}): Promise<SseEvent[]> {
   const res = await fetch(`${base}/api/agent/chat`, json({
+    ...extra,
     conversationId,
     provider: 'scripted',
     model: 'scripted-parent',
@@ -202,6 +203,16 @@ describe('end-to-end agent flows (scripted model)', () => {
     ]);
     expect(read('src/a.ts')).toBe('original\n');
     expect(fs.readFileSync(plan, 'utf-8')).toContain('Change a.ts');
+  });
+
+  it('does not let the parent fork subagents in Mentor mode', async () => {
+    script({ when: 'delegate this', steps: [
+      { tool: { name: 'fork_subagent', input: { summary: 'Mentor worker', task: 'MENTOR_TASK', model: 'scripted-child' } } },
+      { text: 'Tried.' },
+    ] });
+    const turn = await chat(randomUUID(), 'delegate this', { tutorMode: true });
+    expect(toolResults(turn)).toEqual([expect.objectContaining({ name: 'fork_subagent', error: true, preview: 'Tool not permitted' })]);
+    expect(() => subagentRecord('Mentor worker')).toThrow();
   });
 
   it('keeps a parallel subagent running after the turn and wakes the parent when it finishes', async () => {

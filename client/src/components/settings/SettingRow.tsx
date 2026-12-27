@@ -351,14 +351,36 @@ function SettingControl({ id, def, value, disabled = false, onChange, onOpenClau
   }
 }
 
+const calloutStyle: CSSProperties = {
+  width: '100%',
+  maxWidth: 580,
+  boxSizing: 'border-box',
+  padding: '6px 10px',
+  borderRadius: 'var(--radius-sm, 6px)',
+  background: 'var(--color-bg-callout)',
+  border: '1px solid var(--color-border-callout)',
+  color: 'var(--color-text-callout)',
+  fontSize: 12,
+  lineHeight: 1.4,
+};
+
+/** True while the setting's `blockedBy` setting has the value that locks it. */
+export function isSettingBlocked(settingKey: SettingKey, values: SettingsValues): boolean {
+  const blocker = getSettingDefinition(settingKey).blockedBy;
+  return Boolean(blocker && values[blocker.key as SettingKey] === blocker.value);
+}
+
 export function SettingRow({
   settingKey,
   workspacePath,
   onRunInTerminal,
+  showBlockedNotice = false,
 }: {
   settingKey: SettingKey;
   workspacePath?: string | null;
   onRunInTerminal?: (cmd: string) => void;
+  /** Show the blocker's explanation and turn-off button (once per group of blocked rows). */
+  showBlockedNotice?: boolean;
 }) {
   const { values, setSetting, resetSetting, isModified } = useSettings();
   const [showClaudeCodeSetup, setShowClaudeCodeSetup] = useState(false);
@@ -367,8 +389,10 @@ export function SettingRow({
   const modified = isModified(settingKey);
   const id = `setting-${settingKey}`;
   const prerequisiteUnmet = Boolean(def.requires && values[def.requires.key as SettingKey] !== true);
+  const blocked = isSettingBlocked(settingKey, values);
+  const disabled = prerequisiteUnmet || blocked;
   const onChange = (value: unknown) => {
-    if (prerequisiteUnmet) return;
+    if (disabled) return;
     setSetting(settingKey, value as SettingsValues[SettingKey]);
   };
 
@@ -383,43 +407,48 @@ export function SettingRow({
     <span style={{ fontSize: 12, color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>{def.description}</span>
   );
 
-  const prerequisiteNotice = prerequisiteUnmet && def.requires && (
-    <div
-      role="note"
-      data-testid={`${id}-prerequisite`}
-      style={{
-        width: '100%',
-        maxWidth: 580,
-        boxSizing: 'border-box',
-        padding: '6px 10px',
-        borderRadius: 'var(--radius-sm, 6px)',
-        background: 'var(--color-bg-callout)',
-        border: '1px solid var(--color-border-callout)',
-        color: 'var(--color-text-callout)',
-        fontSize: 12,
-        lineHeight: 1.4,
-      }}
-    >
+  const prerequisiteNotice = prerequisiteUnmet && !blocked && def.requires && (
+    <div role="note" data-testid={`${id}-prerequisite`} style={calloutStyle}>
       {def.requires.message}
+    </div>
+  );
+
+  const blockedNotice = blocked && showBlockedNotice && def.blockedBy && (
+    <div role="note" data-testid={`${id}-blocked`} style={{ ...calloutStyle, display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+      <span style={{ flex: 1 }}>{def.blockedBy.message}</span>
+      <button
+        type="button"
+        onClick={() => setSetting(def.blockedBy!.key as SettingKey, !def.blockedBy!.value as SettingsValues[SettingKey])}
+        style={{
+          flexShrink: 0, padding: '3px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+          borderRadius: 'var(--radius-pill)', border: '1px solid transparent',
+          background: 'var(--tone-primary-bg)', color: 'var(--tone-primary-fg)',
+        }}
+      >
+        {def.blockedBy.actionLabel}
+      </button>
     </div>
   );
 
   return (
     <div
       data-setting-key={settingKey}
+      data-blocked={blocked ? 'true' : undefined}
       style={{
         padding: '10px 12px',
         marginBottom: 4,
         borderLeft: `2px solid ${modified ? 'var(--color-accent, #0e639c)' : 'transparent'}`,
       }}
     >
+      {blockedNotice}
+      <div style={blocked ? { opacity: 0.55 } : undefined}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 4 }}>
         <label
           htmlFor={id}
           style={{
             fontSize: 13,
             fontWeight: 600,
-            color: prerequisiteUnmet ? 'var(--color-text-secondary)' : undefined,
+            color: disabled ? 'var(--color-text-secondary)' : undefined,
           }}
         >
           {def.label}
@@ -438,8 +467,8 @@ export function SettingRow({
 
       {def.type === 'boolean' ? (
         <>
-          <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: prerequisiteUnmet ? 'not-allowed' : 'pointer' }}>
-            <SettingControl id={id} def={def} value={values[settingKey]} disabled={prerequisiteUnmet} onChange={onChange} />
+          <label htmlFor={id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: disabled ? 'not-allowed' : 'pointer' }}>
+            <SettingControl id={id} def={def} value={values[settingKey]} disabled={disabled} onChange={onChange} />
             {description}
           </label>
           {settingKey === 'assistant.optimizeSubscriptionUsage' && <CliQuotaStatusPanel />}
@@ -452,13 +481,14 @@ export function SettingRow({
             id={id}
             def={def}
             value={values[settingKey]}
-            disabled={prerequisiteUnmet}
+            disabled={disabled}
             onChange={onChange}
             onOpenClaudeCodeSetup={settingKey === 'assistant.subagentModels' ? () => setShowClaudeCodeSetup(true) : undefined}
             onOpenAntigravitySetup={settingKey === 'assistant.subagentModels' ? () => setShowAntigravitySetup(true) : undefined}
           />
         </div>
       )}
+      </div>
       {showClaudeCodeSetup && (
         <ClaudeCodeSetupDialog
           workspacePath={workspacePath}

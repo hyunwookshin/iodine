@@ -86,10 +86,11 @@ When adding or changing UI, use the **existing `--color-*` variables** rather th
 | `client/src/settings/schema.ts` | `SETTINGS_SECTIONS` (Editor, Voice, Assistant, Privacy) and `SETTINGS`, keyed `<section>.<name>`. To add a setting, add an entry here. |
 | `client/src/settings/SettingsContext.tsx` | `SettingsProvider`, `useSettings()`, and `useSetting(key)` → `[value, setValue]`. |
 | `client/src/settings/storage.ts` | Persists overrides only, in localStorage `iodine-settings`. |
+| `blockedBy` in `schema.ts` | Locks a setting while a boolean setting has a given value (the subagent settings while `assistant.mentorMode` is on). `SettingsPage` shows one notice per locked group, with a button that flips the blocking setting. |
 | `client/src/settings/subagentRoles.ts` | `DEFAULT_SUBAGENT_ROLES` and role validation (see [`docs/subagents/roles.md`](docs/subagents/roles.md)). |
 | `client/src/components/settings/SettingsPage.tsx`, `SettingRow.tsx` | Render the registry. `SettingRow` adds the Claude Code / Antigravity setup dialogs and `CliQuotaStatusPanel` to the matching subagent settings. |
 
-Current keys: `editor.vimMode`, `editor.viewMode` (Diff Mode), `voice.ttsProvider`, `assistant.autoApproveCommands`, `assistant.subagentDelegationLevel` / `subagentMaxDepth` / `subagentMaxCount` / `subagentModels` / `optimizeSubscriptionUsage` / `subagentRoles`, `proactive.churnDetection` (default off), `privacy.redactSecrets` (default on).
+Current keys: `editor.vimMode`, `editor.viewMode` (Diff Mode), `voice.ttsProvider`, `assistant.mentorMode` (default off), `assistant.autoApproveCommands`, `assistant.subagentDelegationLevel` / `subagentMaxDepth` / `subagentMaxCount` / `subagentModels` / `optimizeSubscriptionUsage` / `subagentRoles`, `proactive.churnDetection` (default off), `privacy.redactSecrets` (default on).
 
 #### Providers and Model Catalog
 
@@ -583,11 +584,13 @@ New rules saved through **Always allow** auto-approve matching commands on macOS
 
 #### Tutor Mode (UI: Mentor)
 
-The **Mentor** toggle (internally Tutor Mode) in the Coding Assistant (left of the Send button) switches the AI into a read-only guidance mode: it walks through the codebase, points to relevant lines, and tells the user what to change without writing any code itself.
+The **Mentor** toggle (internally Tutor Mode) in the Coding Assistant (left of the Send button) switches the AI into a guidance mode: it walks through the codebase one block at a time and points to relevant lines. It is the setting `assistant.mentorMode` (default off), so the chat switch and **Settings → Assistant → Mentor mode** are the same control.
+
+Mentor mode and regular mode are split. In Mentor mode the root agent doesn't get `MENTOR_MODE_BLOCKED_TOOLS` (`fork_subagent`, `message_subagent`, `check_cli_quota`; `wait_subagent` and `list_subagents` stay so earlier subagents can be collected), and `TUTOR_SYSTEM_ADDENDUM` tells it to ask the user to turn Mentor mode off when they want subagents. **Start a meeting** and the **Voice Memo** chip only show in Mentor mode; turning it off stops playback and ends a live meeting (`WorkbenchLayout`). Voice input (the mic) is available in both modes.
 
 | File | Role |
 |------|------|
-| `client/src/components/right/CodingAssistant.tsx` | Owns `isTutorMode` state; renders the **Tutor** toggle button; passes `isTutorMode` to `sendMessage` and `onNavigateToLine` to `useCodingAssistant`. |
+| `client/src/components/right/CodingAssistant.tsx` | Reads and writes `isTutorMode` through `useSetting('assistant.mentorMode')`; renders the **Mentor** toggle button; passes `isTutorMode` to `sendMessage` and `onNavigateToLine` to `useCodingAssistant`. |
 | `client/src/hooks/useCodingAssistant.ts` | `sendMessage` accepts `tutorMode?: boolean`; includes it in the POST body to `/api/agent/chat`; handles the new `open_file` SSE event by calling `onNavigateToLine(filePath, line, endLine)`. |
 | `client/src/components/layout/WorkbenchLayout.tsx` | Creates `handleNavigateToLine` which calls `openFile` then (after 100 ms) `editorAreaRef.current?.navigateToLine`. Threads to `RightPanel`. |
 | `client/src/components/layout/RightPanel.tsx` | Accepts and passes `onNavigateToLine` to `CodingAssistant`. |
@@ -1024,7 +1027,7 @@ The `.summary-action` CSS class (applied to the file-tree "Generate/View Summary
 
 ## Voice Memo (TTS)
 
-Completed assistant messages longer than 120 characters show a **Voice Memo** chip (internally "Verbally") below the content. Clicking it condenses the response with the current chat provider/model into one or two spoken sentences, then speaks it aloud with the speech provider chosen in **Settings → Voice → Voice Memo provider** (`voice.ttsProvider`: Google, the default, or OpenAI). Any chat provider, Anthropic included, can do the condensing.
+In Mentor mode, completed assistant messages longer than 120 characters show a **Voice Memo** chip (internally "Verbally") below the content. Clicking it condenses the response with the current chat provider/model into one or two spoken sentences, then speaks it aloud with the speech provider chosen in **Settings → Voice → Voice Memo provider** (`voice.ttsProvider`: Google, the default, or OpenAI). Any chat provider, Anthropic included, can do the condensing.
 
 | File | Role |
 |------|------|
@@ -1060,7 +1063,7 @@ A microphone button sits left of the Send button in the Coding Assistant input r
 
 ## Live Meeting
 
-A real-time bidirectional voice session powered by the Gemini Live API (BidiGenerateContent WebSocket). A **Start a meeting** button appears above the chat textarea once at least one assistant reply exists in the current thread (see **Provider restriction** below). Clicking it opens a floating draggable card over the editor with a continuous monochrome waveform, a mute toggle, and a close button. When the meeting ends the transcript is injected into the chat as an assistant message and also passed as context to the next API call.
+A real-time bidirectional voice session powered by the Gemini Live API (BidiGenerateContent WebSocket). In Mentor mode, a **Start a meeting** button appears above the chat textarea once at least one assistant reply exists in the current thread (see **Provider restriction** below). Clicking it opens a floating draggable card over the editor with a continuous monochrome waveform, a mute toggle, and a close button. When the meeting ends the transcript is injected into the chat as an assistant message and also passed as context to the next API call.
 
 | File | Role |
 |------|------|

@@ -2,9 +2,9 @@
   <img src="images/iodine_logo_2-preview.png" alt="Iodine" width="140" />
 </p>
 
-<h1 align="center">Iodine, Harness for Code Exploration</h1>
+<h1 align="center">Iodine, the Multi-Agent Editor</h1>
 
-<p align="center">A harness built for exploring unfamiliar codebases. Understanding the architecture, tracing how things connect, and finding your way through the deep jungles of the code.</p>
+<p align="center">An editor for working with a team of AI agents. Fan work out to parallel subagents (Iodine's own, Claude Code, or Antigravity), review every change in one view with each line attributed to the agent that wrote it, and jump straight to the tool call behind it. Switch to Mentor mode when you want to understand the code yourself.</p>
 
 <p align="center">
 <a href="https://youtu.be/jy0Sb1kLzgo">Full Demo Part 1</a> · <a href="https://youtu.be/oifjOz1BLVk">Full Demo Part 2</a> · <a href="https://youtube.com/shorts/VeYM4Gd6_Pc?feature=share">Demo 1</a> · <a href="https://youtu.be/DFy1F0CQmN8">Demo 2</a> · <a href="https://www.youtube.com/watch?v=66pxz-CJ_sg">Demo 4</a> · <a href="https://youtu.be/DzGt5jQaSo8">Demo 5</a>
@@ -75,28 +75,40 @@ Voice features use provider keys as follows: **Live voice sessions** always use 
 
 ## Features
 
+### Multi-Agent Coding & Review
+
+- **Conversation (Coding Assistant)** — tool-using assistant for reading (including images), searching, editing, running terminal commands, fetching public `https://` docs (`web_fetch`, with one-time URL approval), and scheduling non-blocking wait timers (`set_timer`), with per-edit **Revert** snapshots and message queuing
+- **Subagents** — delegate to parallel local, Claude Code and Antigravity subagents with specialist roles, watch them work in the live agent tree, and keep them from overwriting each other's edits (see [Subagents](#subagents))
+- **Diff Mode & line attribution** — switch **Editor → Settings… → View mode** to **Diff Mode** to review all uncommitted changes against `HEAD` in one scrollable hunk view with line-level attribution chips (showing whether the user, parent agent, local subagent, Claude Code, Antigravity, or an external tool wrote each line and jumping to the tool call); click any line to edit it in File Mode
+- **Approvals & privacy controls** — terminal commands require approval unless matched by saved per-workspace rules (**Editor → Command Approvals…**) or explicitly pre-approved; **Redact Secrets** (on by default under **Privacy**) masks keys and tokens before sending context to the AI, and `.NO_AGENT_ACCESS` globs block agents from reading or writing sensitive paths
+
+### Mentor Mode
+
+Turn on **Mentor** next to Send (or **Settings → Assistant → Mentor mode**; off by default) to learn the code instead of delegating it:
+
+- **Guided walkthroughs** — the assistant opens files, highlights line and column ranges, and explains code one block at a time
+- **Live voice sessions & whiteboard** — real-time conversation via Gemini Live that reads files, navigates code, shares an interactive **Meeting Whiteboard**, and drops a full transcript and meeting notes back into the chat
+- **Voice Memo** — have replies read aloud as a short spoken summary
+
+Subagents are unavailable while Mentor mode is on. Voice input (the mic next to Send) works in both modes.
+
 ### Exploration & Documentation
 
-- **Mentor mode** — read-only guided walkthroughs that open files, highlight line and column ranges, and explain code one block at a time without making changes
 - **Polished documentation** — cached per-file and per-directory AI summaries (with stale/obsolete detection and regeneration), Markdown preview with scroll sync, wiki-style relative link and inline code path navigation, and an **Outline** sidebar with active heading tracking
 - **Iogram (System View)** — interactive architecture graph generated from the codebase with a paired JSON editor, auto-layout, and clickable file/line links (plus reverse lookup from the editor):
   - **Multiple graphs & auto-matching:** Keep several graphs per project; Iodine automatically displays the one covering your open files, or suggests one from open tabs, agent-touched files, or recent commits.
   - **Open-file & Git-based generation:** Generate graphs seeded from your currently open files or directly from Git (**Generate for changes** for uncommitted staged, unstaged, and untracked files, or **Generate for last commit** when clean).
   - **Large-workspace scoping:** In workspaces with more than 160 files, graphs cover up to 160 non-ignored, non-binary files discovered breadth-first from your seed files.
-- **Live voice sessions & whiteboard** — real-time conversation via Gemini Live that reads files, navigates code, shares an interactive **Meeting Whiteboard**, and drops a full transcript and meeting notes back into the chat
 
-### Coding, Review & Safety
+### Workspace Tools
 
-- **Conversation (Coding Assistant)** — tool-using assistant for reading (including images), searching, editing, running terminal commands, fetching public `https://` docs (`web_fetch`, with one-time URL approval), and scheduling non-blocking wait timers (`set_timer`), with per-edit **Revert** snapshots and message queuing
-- **Diff Mode & line attribution** — switch **Editor → Settings… → View mode** to **Diff Mode** to review all uncommitted changes against `HEAD` in one scrollable hunk view with line-level attribution chips (showing whether the user, parent agent, local subagent, Claude Code, Antigravity, or an external tool wrote each line and jumping to the tool call); click any line to edit it in File Mode
-- **Approvals & privacy controls** — terminal commands require approval unless matched by saved per-workspace rules (**Editor → Command Approvals…**) or explicitly pre-approved; **Redact Secrets** (on by default under **Privacy**) masks keys and tokens before sending context to the AI, and `.NO_AGENT_ACCESS` globs block agents from reading or writing sensitive paths
-- **Workspace tools** — **Source Control** sidebar (stage, unstage, discard, commit, branches, pull/push/fetch tags, commit history diffs, and AI commit drafting/sync), **Context** sidebar (files touched in past conversations), **Build** tab (AI-generated and saved Test/Build/Run commands plus **Open URL** iframe tabs), multi-tab integrated terminal, dedicated Image and PDF viewers, Vim Mode, and Light/Dark themes
+- **Source Control** sidebar (stage, unstage, discard, commit, branches, pull/push/fetch tags, commit history diffs, and AI commit drafting/sync), **Context** sidebar (files touched in past conversations), **Build** tab (AI-generated and saved Test/Build/Run commands plus **Open URL** iframe tabs), multi-tab integrated terminal, dedicated Image and PDF viewers, Vim Mode, and Light/Dark themes
 
 ## Subagents
 
 The coding assistant can delegate work to isolated child subagents (foreground or parallel background) and resurrect completed children with `message_subagent` without consuming extra quota slots. Subagents can be inspected live in the conversation tree and agent tree view.
 
-- **Prerequisites:** Enable **Auto-approve terminal commands in all chats** in **Editor → Settings… → Assistant** (or **Approve All (this chat)**) to allow subagent forking.
+- **Prerequisites:** Keep **Mentor mode** off (the default), and enable **Auto-approve terminal commands in all chats** in **Editor → Settings… → Assistant** (or **Approve All (this chat)**) to allow subagent forking.
 - **Delegation levels (`0–5`):** Control how eagerly the parent forks and what subagents may do (`0` Off, `1` Research, `2` Verify & Ops, `3` Plan Edits, `4` Autonomous, `5` Full Auto), alongside max depth (`1–5`), max count (`1–50`), and allowed models.
 - **Subagent roles:** Built-in specialist roles (**Code Reviewer**, **UX Reviewer**, **Architecture Reviewer**, **Refactoring Subagent**, **Planning Subagent**, **Test Writer**) plus custom roles, with enforced read-only caps and automatic sophistication-tier (`basic` / `standard` / `advanced`) model selection.
 - **External CLI runtimes:** In addition to Iodine-hosted local subagents, you can enable headless **Claude Code** (`claude -p`) and **Antigravity CLI** (`agy`) subagents in **Settings → Assistant → Allowed subagent models** (each includes a **Setup & Verify…** wizard). These use your signed-in CLI account quota rather than API keys, save session/conversation IDs for terminal resume, and sync external turns back into Iodine. Enabling **Optimize Subscription Usage** checks remaining CLI quota first and overflows to local API subagents when quota is low.

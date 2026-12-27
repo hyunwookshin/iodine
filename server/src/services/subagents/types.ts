@@ -339,6 +339,16 @@ export const SUBAGENT_ORCHESTRATION_TOOLS = new Set<string>([
   'check_cli_quota',
 ]);
 
+/**
+ * Tools that start subagent work, hidden from the root agent in Mentor mode. Waiting on and listing
+ * subagents stay available so ones started before Mentor mode was turned on can still be collected.
+ */
+export const MENTOR_MODE_BLOCKED_TOOLS = new Set<string>([
+  'fork_subagent',
+  'message_subagent',
+  'check_cli_quota',
+]);
+
 export interface ExistingSubagentSummary {
   id: string;
   summary: string;

@@ -27,12 +27,23 @@ export interface SettingPrerequisite {
   message: string;
 }
 
+export interface SettingBlocker {
+  /** Boolean setting key that disables this setting while it equals `value`. */
+  key: string;
+  value: boolean;
+  /** Explanation shown while the setting is blocked. */
+  message: string;
+  /** Label of the button that flips the blocking setting. */
+  actionLabel: string;
+}
+
 interface BaseSetting<T> {
   label: string;
   description?: string;
   section: SettingsSectionId;
   default: T;
   requires?: SettingPrerequisite;
+  blockedBy?: SettingBlocker;
 }
 
 export interface BooleanSetting extends BaseSetting<boolean> {
@@ -175,6 +186,14 @@ const DEFAULT_SUBAGENT_MODEL_SET = new Set([
   'gpt-6.2-sol',
 ]);
 
+const BLOCKED_BY_MENTOR_MODE: SettingBlocker = {
+  key: 'assistant.mentorMode',
+  value: true,
+  message: 'Subagents are unavailable while Mentor mode is on.',
+  actionLabel: 'Turn off Mentor mode',
+};
+
+
 const DEFAULT_SUBAGENT_MODELS: string[] = ALL_ROOT_MODEL_OPTIONS
   .map(opt => opt.value)
   .filter(id => DEFAULT_SUBAGENT_MODEL_SET.has(id));
@@ -212,6 +231,14 @@ export const SETTINGS = {
     ],
     default: 'google',
   },
+  'assistant.mentorMode': {
+    type: 'boolean',
+    section: 'assistant',
+    label: 'Mentor mode',
+    description:
+      'The assistant walks you through the code one step at a time, highlighting lines in the editor as it explains, with live meetings and Voice Memo. Same as the Mentor switch next to Send. Subagents are unavailable while this is on.',
+    default: false,
+  },
   'assistant.autoApproveCommands': {
     type: 'boolean',
     section: 'assistant',
@@ -222,6 +249,7 @@ export const SETTINGS = {
   'assistant.subagentDelegationLevel': {
     type: 'slider',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Subagent delegation level',
     description:
       'Controls how eagerly the parent agent forks subagents and what scope of work they may perform (from 0 = none unless needed to 5 = fully autonomous delegation).',
@@ -238,6 +266,7 @@ export const SETTINGS = {
   'assistant.subagentMaxDepth': {
     type: 'number',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Subagent recursion depth',
     description:
       'Maximum fork depth for subagents (1 allows direct children only; 2 allows children and grandchildren).',
@@ -249,6 +278,7 @@ export const SETTINGS = {
   'assistant.subagentMaxCount': {
     type: 'number',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Maximum subagents per conversation',
     description:
       'Maximum total number of subagents that can be forked within a single root conversation tree.',
@@ -260,6 +290,7 @@ export const SETTINGS = {
   'assistant.subagentModels': {
     type: 'multiselect',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Allowed subagent models',
     description:
       'Models (and headless CLI agents like Claude Code and Antigravity CLI) the parent agent may choose from when forking subagents. If none are checked, Gemini 4 Hydrogen is used as the fallback default.',
@@ -270,6 +301,7 @@ export const SETTINGS = {
   'assistant.optimizeSubscriptionUsage': {
     type: 'boolean',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Optimize Subscription Usage',
     description:
       'Prefer subscription-backed Antigravity CLI (agy) and Claude Code subagents first to minimize API token spend, checking remaining subscription quota before delegating. When remaining quota is insufficient or risky for the task, the parent agent pads or overflows work to 1 or more API-billed local subagents — or pauses to confirm with you first if you explicitly requested Claude Code or Antigravity.',
@@ -278,6 +310,7 @@ export const SETTINGS = {
   'assistant.subagentRoles': {
     type: 'roles',
     section: 'assistant',
+    blockedBy: BLOCKED_BY_MENTOR_MODE,
     label: 'Subagent roles',
     description:
       'Specialist roles the parent agent can wrap a subagent in. The parent sees only each role\'s title and brief; the instruction goes to the subagent. Read-only roles cannot edit files on any runtime, and sophistication picks the model tier from the approved pool unless the parent names a model.',

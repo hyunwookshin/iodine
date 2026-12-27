@@ -24,6 +24,7 @@ import { shouldGuardParentFileCall, type GuardedFileToolName } from '../services
 import {
   DEFAULT_SUBAGENT_CONFIG,
   SUBAGENT_ORCHESTRATION_TOOLS,
+  MENTOR_MODE_BLOCKED_TOOLS,
   normalizeDelegationLevel,
   lowestRankedModel,
   sanitizeSubagentRoles,
@@ -195,6 +196,8 @@ router.post('/agent/chat', async (req, res) => {
   subagentManager?.beginRootTurn(latestUserInstruction);
 
   const loopOptions: AgentLoopOptions = {
+    // Mentor mode hides the tools that start subagents; the Mentor prompt tells the model to ask the user to turn it off.
+    ...(tutorMode ? { allowedTools: new Set(Object.keys(TOOL_SCHEMAS).filter(name => !MENTOR_MODE_BLOCKED_TOOLS.has(name))) } : {}),
     subagentConfig,
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,

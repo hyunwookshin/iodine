@@ -6,8 +6,9 @@ import { SettingsProvider, type SettingsStorage } from '../../settings';
 import { SettingsPage } from './SettingsPage';
 
 let saved: Record<string, unknown>;
+let initial: Record<string, unknown>;
 const storage: SettingsStorage = {
-  load: () => ({}),
+  load: () => ({ ...initial }),
   save: overrides => { saved = overrides; },
 };
 
@@ -15,7 +16,7 @@ const renderPage = (props?: { workspacePath?: string | null; onRunInTerminal?: (
   render(<SettingsProvider storage={storage}><SettingsPage {...props} /></SettingsProvider>);
 const vimCheckbox = () => screen.getByRole('checkbox', { name: /vim/i }) as HTMLInputElement;
 
-beforeEach(() => { saved = {}; });
+beforeEach(() => { saved = {}; initial = {}; });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -315,5 +316,23 @@ describe('SettingsPage', () => {
     fireEvent.click(screen.getByTestId('probe-claude-quota-btn'));
     await waitFor(() => expect(screen.getByTestId('quota-card-claude-code').textContent).toContain('Healthy · 82%'));
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('locks subagent settings while Mentor mode is on, with one notice that turns it off', () => {
+    initial = { 'assistant.mentorMode': true };
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Assistant' }));
+    const subagentKeys = ['assistant.subagentDelegationLevel', 'assistant.subagentMaxDepth', 'assistant.subagentMaxCount', 'assistant.subagentModels', 'assistant.optimizeSubscriptionUsage', 'assistant.subagentRoles'];
+    for (const key of subagentKeys) {
+      expect(document.querySelector(`[data-setting-key="${key}"]`)?.getAttribute('data-blocked')).toBe('true');
+    }
+    expect((document.getElementById('setting-assistant.subagentMaxDepth') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getAllByText('Subagents are unavailable while Mentor mode is on.')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off Mentor mode' }));
+    expect(saved['assistant.mentorMode']).toBeUndefined(); // back to the default (off)
+    expect(document.querySelector('[data-blocked="true"]')).toBeNull();
+    expect(screen.queryByText('Subagents are unavailable while Mentor mode is on.')).toBeNull();
+    expect((document.getElementById('setting-assistant.subagentMaxDepth') as HTMLInputElement).disabled).toBe(false);
   });
 });

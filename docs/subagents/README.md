@@ -49,6 +49,7 @@ Tool schemas live in `server/src/services/fileTools.ts`; execution is handled by
 
 ### Gates & Guardrails
 
+- **Not in Mentor mode**: In Mentor mode the root agent doesn't get `fork_subagent`, `message_subagent` or `check_cli_quota` (`MENTOR_MODE_BLOCKED_TOOLS` in `types.ts`, applied as `allowedTools` in `routes/agent.ts`), and the subagent settings are locked in Settings.
 - **Pre-approval required**: Forking and resurrecting stopped subagents require `config.autoApproveAll === true` (**Auto-approve terminal commands in all chats** or **Approve All (this chat)**).
 - **Planning mode**: Forking and messaging are blocked while planning mode is active. Entering planning mode fires `onPlanningModeChange`, which calls `abortForPlanningMode()` to immediately stop running subagents while keeping their metadata for later resurrection.
 - **Depth & quota**: `maxDepth` (1–5, default 2) caps nesting; `maxSubagents` (1–50, default 10) caps total subagents per root conversation tree. Slots are reserved before async `spawn()` and released if `spawn()` fails.

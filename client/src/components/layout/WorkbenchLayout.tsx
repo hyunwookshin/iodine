@@ -218,6 +218,13 @@ export function WorkbenchLayout() {
     return path ? { path, content } : null;
   }, getWhiteboard, appendWhiteboard, clearWhiteboard);
 
+  // Live meetings belong to Mentor mode; turning it off (in the chat or in Settings) ends one.
+  const [mentorMode] = useSetting('assistant.mentorMode');
+  const stopMeeting = liveMeeting.stop;
+  useEffect(() => {
+    if (!mentorMode && liveMeeting.isActive) stopMeeting();
+  }, [mentorMode, liveMeeting.isActive, stopMeeting]);
+
   const pushNav = useCallback((path: string) => {
     setNav(prev => {
       const truncated = prev.stack.slice(0, prev.index + 1);

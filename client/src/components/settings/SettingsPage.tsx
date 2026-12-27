@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SETTINGS_SECTIONS, SETTING_KEYS, getSettingDefinition, type SettingsSectionId } from '../../settings';
-import { SettingRow } from './SettingRow';
+import { SETTINGS_SECTIONS, SETTING_KEYS, getSettingDefinition, useSettings, type SettingsSectionId } from '../../settings';
+import { SettingRow, isSettingBlocked } from './SettingRow';
 
 /** Settings editor tab. Sections and rows are generated from the settings schema. */
 export function SettingsPage({
@@ -14,6 +14,7 @@ export function SettingsPage({
 } = {}) {
   const [activeSection, setActiveSection] = useState<SettingsSectionId>(sectionRequest?.section ?? SETTINGS_SECTIONS[0].id);
   const [query, setQuery] = useState('');
+  const { values } = useSettings();
 
   useEffect(() => {
     if (!sectionRequest) return;
@@ -33,6 +34,9 @@ export function SettingsPage({
     }
     return def.section === activeSection;
   }), [q, activeSection]);
+
+  // One explanation per group of rows locked by the same setting, on the first of them.
+  const blockedNoticeKey = visibleKeys.find(key => isSettingBlocked(key, values));
 
   const heading = q
     ? `Search results (${visibleKeys.length})`
@@ -81,6 +85,7 @@ export function SettingsPage({
               settingKey={key}
               workspacePath={workspacePath}
               onRunInTerminal={onRunInTerminal}
+              showBlockedNotice={key === blockedNoticeKey}
             />
           ))}
       </div>
