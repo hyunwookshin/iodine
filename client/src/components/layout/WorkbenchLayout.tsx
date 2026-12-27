@@ -21,7 +21,7 @@ import type { EditorTabs } from '../../hooks/geminiMessage';
 import { PROVIDERS, DEFAULT_PROVIDER, DEFAULT_MODEL } from '../../providers';
 import type { Provider } from '../../providers';
 import type { FileNode, SidebarView } from '../../types';
-import { useSetting } from '../../settings';
+import { useSetting, type SettingsSectionId } from '../../settings';
 
 const SIDEBAR_DEFAULT = 320;
 const RIGHT_PANEL_DEFAULT = 400;
@@ -101,6 +101,10 @@ export function WorkbenchLayout() {
   const [previewRequestPath, setPreviewRequestPath] = useState<string | null>(null);
   // When set, the EditorArea shows the commit diff overlay for this hash.
   const [activeCommitHash, setActiveCommitHash] = useState<string | null>(null);
+  // Optional deep-link section request when opening Settings from inside the editor (e.g. Diff Mode).
+  const [settingsSectionRequest, setSettingsSectionRequest] = useState<{ section: SettingsSectionId; key: number } | null>(null);
+  // Highlighted path in Source Control when stepping through modified files (covers deleted files too).
+  const [focusedDiffPath, setFocusedDiffPath] = useState<string | null>(null);
   // Commit diff context chip for the Coding Assistant.
   const [commitDiffContext, setCommitDiffContext] = useState<{ shortHash: string; content: string } | null>(null);
   // Back/forward navigation stack (up to 20 entries).
@@ -656,8 +660,8 @@ export function WorkbenchLayout() {
               activeView={activeView}
               width={sidebarWidth}
               workspacePath={workspacePath}
-              activeFilePath={activeFilePath}
-              onFileClick={openFile}
+              activeFilePath={activeView === 'scm' ? (focusedDiffPath ?? activeFilePath) : activeFilePath}
+              onFileClick={(node) => { setFocusedDiffPath(null); openFile(node); }}
               onDeleteSuccess={handleDeleteSuccess}
               onRenameSuccess={handleRenameSuccess}
               onDirSummary={handleDirSummary}
@@ -695,7 +699,7 @@ export function WorkbenchLayout() {
             ref={editorAreaRef}
             openFiles={openFiles}
             activeFilePath={activeFilePath}
-            onTabClick={setActiveFilePath}
+            onTabClick={(path) => { setFocusedDiffPath(null); setActiveFilePath(path); }}
             onTabClose={closeFile}
             onTabReorder={reorderFiles}
             onContentChange={(path, content) => { updateContent(path, content); rightPanelRef.current?.notifyEditorActivity(); }}
@@ -731,6 +735,18 @@ export function WorkbenchLayout() {
             onMeetingMuteToggle={liveMeeting.toggleMute}
             joinedRight={showRightPanel}
             onRunInTerminal={runCommandInTerminal}
+            onOpenSettings={(section) => {
+              if (section) {
+                setSettingsSectionRequest(prev => ({ section, key: (prev?.key ?? 0) + 1 }));
+              }
+              openSettings();
+            }}
+            settingsSectionRequest={settingsSectionRequest}
+            onDiffNavigate={(absPath) => {
+              setFocusedDiffPath(absPath);
+              setShowSidebar(true);
+              setActiveView('scm');
+            }}
           />
 
           <div

@@ -119,6 +119,7 @@ export function Sidebar({
       ) : (
         <SourceControlPanel
           workspacePath={workspacePath}
+          activeFilePath={activeFilePath}
           onFileOpen={handleOpenByPath}
           pendingCommitMessage={pendingCommitMessage}
           onPendingCommitMessageApplied={onPendingCommitMessageApplied}

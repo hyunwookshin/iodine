@@ -17,7 +17,8 @@ import { usePolling } from '../../hooks/usePolling';
 import { LiveMeetingCard } from '../editor/LiveMeetingCard';
 import { FilePathLink } from '../editor/FilePathLink';
 import { SettingsPage } from '../settings/SettingsPage';
-import { useSetting } from '../../settings';
+import { useSetting, type SettingsSectionId } from '../../settings';
+import { FileCheck2 } from 'lucide-react';
 import { useFileDiff } from '../../hooks/useFileDiff';
 import { hasConflictMarkers } from '../../utils/mergeConflict';
 import { looksLikePath } from '../../utils/filePath';
@@ -97,6 +98,12 @@ interface EditorAreaProps {
   joinedRight?: boolean;
   /** Run a shell command in Iodine's integrated terminal (used by Settings setup flows). */
   onRunInTerminal?: (cmd: string) => void;
+  /** Open the Settings tab, optionally focusing a specific section (e.g. 'editor'). */
+  onOpenSettings?: (section?: SettingsSectionId) => void;
+  /** Section focus request forwarded to SettingsPage when Settings is opened programmatically. */
+  settingsSectionRequest?: { section: SettingsSectionId; key: number } | null;
+  /** Called when the user steps through modified files with ← / → in Diff Mode. */
+  onDiffNavigate?: (absPath: string) => void;
 }
 
 export interface EditorAreaHandle {
@@ -127,7 +134,7 @@ const btnStyle: React.CSSProperties = {
 };
 
 export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
-  function EditorArea({ openFiles, activeFilePath, onTabClick, onTabClose, onTabReorder, onContentChange, workspacePath, provider, model, summaryRequestPath, onSummaryHandled, onActivity, onEditorViewChange, onSummaryContentChange, onActiveHeadingChange, onOpenFile, onPreviewRequest, previewRequestPath, onPreviewHandled, onSummaryRequest, onSummaryOpen, canGoBack, canGoForward, onGoBack, onGoForward, activeCommitHash, onCommitDiffClose, onCommitCheckout, onCommitDiffAddToContext, activeMeeting, onMeetingClose, meetingAnalyserNode, meetingMicAnalyserNode, meetingSpeaking, meetingMuted, onMeetingMuteToggle, joinedRight, onRunInTerminal }, ref) {
+  function EditorArea({ openFiles, activeFilePath, onTabClick, onTabClose, onTabReorder, onContentChange, workspacePath, provider, model, summaryRequestPath, onSummaryHandled, onActivity, onEditorViewChange, onSummaryContentChange, onActiveHeadingChange, onOpenFile, onPreviewRequest, previewRequestPath, onPreviewHandled, onSummaryRequest, onSummaryOpen, canGoBack, canGoForward, onGoBack, onGoForward, activeCommitHash, onCommitDiffClose, onCommitCheckout, onCommitDiffAddToContext, activeMeeting, onMeetingClose, meetingAnalyserNode, meetingMicAnalyserNode, meetingSpeaking, meetingMuted, onMeetingMuteToggle, joinedRight, onRunInTerminal, onOpenSettings, settingsSectionRequest, onDiffNavigate }, ref) {
     const activeFile = openFiles.find(f => f.path === activeFilePath) ?? null;
     const { diff: diffData, refreshDiff } = useFileDiff(
       (activeFile?.isImage || activeFile?.isUrl || activeFile?.isExternal || activeFile?.isSettings || activeFile?.plan) ? null : (activeFile?.path ?? null),
@@ -174,18 +181,29 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const [editingFromChanges, setEditingFromChanges] = useState<ReadonlySet<string>>(new Set());
     // The Changes view on request (toolbar) while an unchanged file is active.
     const [showChangesAnyway, setShowChangesAnyway] = useState(false);
-    useEffect(() => { setShowChangesAnyway(false); }, [activeFilePath]);
+    // In Diff Mode, unchanged files show a notice first until the user clicks "Continue".
+    const [showUnchangedFile, setShowUnchangedFile] = useState(false);
+    useEffect(() => {
+      setShowChangesAnyway(false);
+      setShowUnchangedFile(false);
+    }, [activeFilePath]);
     const [changesFocus, setChangesFocus] = useState<ChangesFocus | null>(null);
     const changesViewRef = useRef<ChangesViewHandle>(null);
     const showChangesView = diffModeOn && !!workingChanges?.repo && editorView === 'source' && !activeCommitHash && !!activeRel
       && ((activeHasChanges && !editingFromChanges.has(activeFile!.path)) || showChangesAnyway);
+    const showUnchangedNotice = diffModeOn && !!workingChanges?.repo && editorView === 'source' && !activeCommitHash && !!activeRel
+      && !activeHasChanges && !showChangesView && !showUnchangedFile;
+    // Track the focused modified file when stepping onto a modified file that can't change the active tab (e.g. deleted).
+    const [focusedChangedPath, setFocusedChangedPath] = useState<string | null>(null);
+    useEffect(() => { setFocusedChangedPath(null); }, [activeRel]);
+    useEffect(() => { if (!showChangesView) setFocusedChangedPath(null); }, [showChangesView]);
     // Bring the active file's section into view when it becomes active.
     useEffect(() => {
       if (showChangesView && activeRel && activeHasChanges) setChangesFocus(f => ({ path: activeRel, key: (f?.key ?? 0) + 1 }));
     }, [activeRel, showChangesView]); // eslint-disable-line react-hooks/exhaustive-deps
     // Read by the imperative handle (open_file navigation, visible context) without re-creating it.
-    const diffStateRef = useRef({ diffModeOn, changedFiles, editingFromChanges, showChangesView });
-    diffStateRef.current = { diffModeOn, changedFiles, editingFromChanges, showChangesView };
+    const diffStateRef = useRef({ diffModeOn, changedFiles, editingFromChanges, showChangesView, showUnchangedNotice });
+    diffStateRef.current = { diffModeOn, changedFiles, editingFromChanges, showChangesView, showUnchangedNotice };
     const openFromChanges = (rel: string, line: number) => {
       const abs = `${workspacePath}/${rel}`;
       setEditingFromChanges(prev => new Set(prev).add(abs));
@@ -383,6 +401,9 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
           setChangesFocus(f => ({ path: rel, line, key: (f?.key ?? 0) + 1 }));
           return;
         }
+        if (diffState.diffModeOn && rel && !diffState.changedFiles.some(f => f.path === rel)) {
+          setShowUnchangedFile(true);
+        }
         const resolvedEndLine = endLine ?? line;
         pendingNavigationRef.current = { filePath, line, endLine: resolvedEndLine, startCol, endCol };
         // If the target file is already active and Monaco is mounted, apply immediately
@@ -412,6 +433,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
       },
       getVisibleContext: () => {
         if (diffStateRef.current.showChangesView) return changesViewRef.current?.getVisibleContext() ?? null;
+        if (diffStateRef.current.showUnchangedNotice) return null;
         const fileName = activeFile?.name ?? '';
 
         // When the user is viewing the generated summary, send that content
@@ -457,7 +479,49 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
     const showPreviewButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && isPreviewable(activeFile.path);
     const showSummaryButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isDirectory && !activeFile.isUrl && (!!workspacePath || !!activeFile.isExternal) && !activeFile.path.endsWith('.md');
     const showConflictsButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && !activeFile.isExternal && hasConflictMarkers(activeFile.content ?? '');
-    const showVimButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash && !showChangesView;
+    const showVimButton = isFileTab && !activeFile.isImage && !activeFile.isPdf && !activeFile.isUrl && !activeFile.isDirectory && editorView === 'source' && !activeCommitHash && !showChangesView && !showUnchangedNotice;
+
+    // Diff Mode overloads the breadcrumb ← / → arrows to step through modified files.
+    const diffNavActive = diffModeOn && !!workingChanges?.repo && isFileTab;
+    const currentDiffIndex = (() => {
+      if (!diffNavActive || changedFiles.length === 0) return -1;
+      if (focusedChangedPath) {
+        const idx = changedFiles.findIndex(f => f.path === focusedChangedPath);
+        if (idx >= 0) return idx;
+      }
+      if (activeRel) {
+        return changedFiles.findIndex(f => f.path === activeRel);
+      }
+      return -1;
+    })();
+    const stepModifiedFile = useCallback((delta: -1 | 1) => {
+      if (!workspacePath || changedFiles.length === 0) return;
+      const nextIdx = currentDiffIndex === -1
+        ? (delta > 0 ? 0 : changedFiles.length - 1)
+        : (currentDiffIndex + delta + changedFiles.length) % changedFiles.length;
+      const target = changedFiles[nextIdx];
+      if (!target) return;
+      const abs = `${workspacePath}/${target.path}`;
+      onDiffNavigate?.(abs);
+      setFocusedChangedPath(target.path);
+      setEditorView('source');
+      setChangesFocus(f => ({ path: target.path, key: (f?.key ?? 0) + 1 }));
+      if (target.status === 'deleted') {
+        // Deleted files don't exist on disk; reveal them inside ChangesView.
+        setShowChangesAnyway(true);
+        return;
+      }
+      setEditingFromChanges(prev => {
+        if (!prev.has(abs)) return prev;
+        const next = new Set(prev);
+        next.delete(abs);
+        return next;
+      });
+      if (abs !== activeFilePath) {
+        if (openFiles.some(f => f.path === abs)) onTabClick(abs);
+        else onOpenFile?.(abs);
+      }
+    }, [workspacePath, changedFiles, currentDiffIndex, activeFilePath, openFiles, onTabClick, onOpenFile, onDiffNavigate]);
 
     /**
      * Mount handler for the source editor, in File Mode or Diff Mode (the diff's editable side):
@@ -646,40 +710,82 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                   );
                 })}
               </div>
-              {/* Back / forward navigation pills */}
-              <div style={{ display: 'flex', gap: 4, paddingRight: 8, flexShrink: 0 }}>
-                {([
-                  { dir: 'back', label: '←', title: 'Go back', enabled: !!canGoBack, handler: onGoBack },
-                  { dir: 'fwd',  label: '→', title: 'Go forward', enabled: !!canGoForward, handler: onGoForward },
-                ] as const).map(({ dir, label, title, enabled, handler }) => (
-                  <button
-                    key={dir}
-                    disabled={!enabled}
-                    onClick={handler}
-                    title={title}
+              {/* Back / forward (File Mode) or modified-file (Diff Mode) navigation pills */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4, paddingRight: 8, flexShrink: 0 }}>
+                {diffNavActive && changedFiles.length > 0 && (
+                  <span
+                    data-testid="diff-nav-position"
                     style={{
-                      background: enabled ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)',
-                      border: 'none',
-                      borderRadius: 'var(--radius-pill)',
-                      color: enabled ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)',
-                      opacity: enabled ? 1 : 0.4,
-                      cursor: enabled ? 'pointer' : 'default',
-                      fontSize: 12,
-                      fontWeight: enabled ? 700 : 400,
-                      padding: '0 8px',
-                      height: 18,
-                      lineHeight: '18px',
+                      fontSize: 11,
+                      color: 'var(--color-text-secondary)',
+                      fontVariantNumeric: 'tabular-nums',
+                      marginRight: 2,
                       userSelect: 'none',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
                     }}
-                    onMouseEnter={e => { if (enabled) e.currentTarget.style.background = 'var(--color-bg-selected)'; }}
-                    onMouseLeave={e => { if (enabled) e.currentTarget.style.background = 'var(--tone-accent-bg)'; }}
                   >
-                    {label}
-                  </button>
-                ))}
+                    {currentDiffIndex >= 0 ? `${currentDiffIndex + 1}/${changedFiles.length}` : `${changedFiles.length} modified`}
+                  </span>
+                )}
+                {(() => {
+                  const canStepDiff = changedFiles.length > 1 || (changedFiles.length === 1 && currentDiffIndex === -1);
+                  const prevTarget = canStepDiff
+                    ? changedFiles[currentDiffIndex === -1 ? changedFiles.length - 1 : (currentDiffIndex - 1 + changedFiles.length) % changedFiles.length]
+                    : null;
+                  const nextTarget = canStepDiff
+                    ? changedFiles[currentDiffIndex === -1 ? 0 : (currentDiffIndex + 1) % changedFiles.length]
+                    : null;
+                  const navButtons = diffNavActive
+                    ? [
+                        {
+                          dir: 'back',
+                          label: '←',
+                          title: prevTarget ? `Previous modified file (${prevTarget.path})` : (changedFiles.length === 0 ? 'No modified files' : 'Only one modified file'),
+                          enabled: canStepDiff,
+                          handler: () => stepModifiedFile(-1),
+                        },
+                        {
+                          dir: 'fwd',
+                          label: '→',
+                          title: nextTarget ? `Next modified file (${nextTarget.path})` : (changedFiles.length === 0 ? 'No modified files' : 'Only one modified file'),
+                          enabled: canStepDiff,
+                          handler: () => stepModifiedFile(1),
+                        },
+                      ]
+                    : [
+                        { dir: 'back', label: '←', title: 'Go back', enabled: !!canGoBack, handler: onGoBack },
+                        { dir: 'fwd',  label: '→', title: 'Go forward', enabled: !!canGoForward, handler: onGoForward },
+                      ];
+                  return navButtons.map(({ dir, label, title, enabled, handler }) => (
+                    <button
+                      key={dir}
+                      disabled={!enabled}
+                      onClick={handler}
+                      title={title}
+                      aria-label={title}
+                      style={{
+                        background: enabled ? 'var(--tone-accent-bg)' : 'var(--tone-neutral-bg)',
+                        border: 'none',
+                        borderRadius: 'var(--radius-pill)',
+                        color: enabled ? 'var(--tone-accent-fg)' : 'var(--tone-neutral-fg)',
+                        opacity: enabled ? 1 : 0.4,
+                        cursor: enabled ? 'pointer' : 'default',
+                        fontSize: 12,
+                        fontWeight: enabled ? 700 : 400,
+                        padding: '0 8px',
+                        height: 18,
+                        lineHeight: '18px',
+                        userSelect: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                      onMouseEnter={e => { if (enabled) e.currentTarget.style.background = 'var(--color-bg-selected)'; }}
+                      onMouseLeave={e => { if (enabled) e.currentTarget.style.background = 'var(--tone-accent-bg)'; }}
+                    >
+                      {label}
+                    </button>
+                  ));
+                })()}
               </div>
             </div>
           );
@@ -693,7 +799,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
             activeFile.plan ? (
               <PlanView {...activeFile.plan} />
             ) : activeFile.isSettings ? (
-              <SettingsPage workspacePath={workspacePath} onRunInTerminal={onRunInTerminal} />
+              <SettingsPage workspacePath={workspacePath} onRunInTerminal={onRunInTerminal} sectionRequest={settingsSectionRequest} />
 
             ) : activeFile.isImage ? (
               <ImageViewer path={activeFile.path} name={activeFile.name} />
@@ -842,6 +948,85 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
 
             ) : activeFile.isDirectory ? null : showChangesView && workingChanges ? (
               <ChangesView ref={changesViewRef} diff={workingChanges} focus={changesFocus} onOpenLine={openFromChanges} />
+            ) : showUnchangedNotice ? (
+              <div
+                data-testid="unchanged-file-notice"
+                style={{
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 24,
+                  boxSizing: 'border-box',
+                  background: 'var(--color-bg-editor)',
+                }}
+              >
+                <div style={{
+                  maxWidth: 420,
+                  width: '100%',
+                  padding: '24px 28px',
+                  borderRadius: 'var(--radius-lg)',
+                  border: '1px solid var(--color-border)',
+                  background: 'var(--color-bg-sidebar)',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: 12,
+                }}>
+                  <FileCheck2 size={28} style={{ color: 'var(--color-text-secondary)', opacity: 0.85 }} aria-hidden="true" />
+                  <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                    No changes made to this file
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--color-text-secondary)' }}>
+                    <code style={{
+                      fontFamily: "'Cascadia Code', 'Fira Code', Menlo, monospace",
+                      fontSize: 11.5,
+                      color: 'var(--color-text-primary)',
+                      background: 'var(--tone-neutral-bg)',
+                      padding: '1px 5px',
+                      borderRadius: 4,
+                    }}>
+                      {activeRel}
+                    </code>{' '}
+                    has no uncommitted changes since HEAD. You are currently in Diff Mode.
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowUnchangedFile(true)}
+                      style={{
+                        padding: '6px 14px',
+                        fontSize: 12,
+                        fontWeight: 600,
+                        borderRadius: 'var(--radius-pill)',
+                        border: 'none',
+                        cursor: 'pointer',
+                        background: 'var(--color-accent)',
+                        color: '#fff',
+                      }}
+                    >
+                      Continue
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenSettings?.('editor')}
+                      style={{
+                        padding: '6px 14px',
+                        fontSize: 12,
+                        fontWeight: 500,
+                        borderRadius: 'var(--radius-pill)',
+                        border: '1px solid var(--color-border)',
+                        cursor: 'pointer',
+                        background: 'var(--color-bg-editor)',
+                        color: 'var(--color-text-primary)',
+                      }}
+                    >
+                      Switch to File Mode
+                    </button>
+                  </div>
+                </div>
+              </div>
             ) : (
               /* Monaco source editor */
               <MonacoEditor
@@ -881,11 +1066,11 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                       Back to changes
                     </button>
                   )}
-                  {!activeHasChanges && changedFiles.length > 0 && !showChangesView && (
+                  {!activeHasChanges && changedFiles.length > 0 && !showChangesView && !showUnchangedNotice && (
                     <button style={btnStyle} onClick={() => setShowChangesAnyway(true)}>View all changes ({changedFiles.length})</button>
                   )}
                   {showChangesAnyway && !activeHasChanges && (
-                    <button style={btnStyle} onClick={() => setShowChangesAnyway(false)}>Show file</button>
+                    <button style={btnStyle} onClick={() => { setShowChangesAnyway(false); setShowUnchangedFile(true); }}>Show file</button>
                   )}
                 </span>
               )}

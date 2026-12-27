@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SETTINGS_SECTIONS, SETTING_KEYS, getSettingDefinition, type SettingsSectionId } from '../../settings';
 import { SettingRow } from './SettingRow';
 
@@ -6,12 +6,20 @@ import { SettingRow } from './SettingRow';
 export function SettingsPage({
   workspacePath,
   onRunInTerminal,
+  sectionRequest,
 }: {
   workspacePath?: string | null;
   onRunInTerminal?: (cmd: string) => void;
+  sectionRequest?: { section: SettingsSectionId; key: number } | null;
 } = {}) {
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>(SETTINGS_SECTIONS[0].id);
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(sectionRequest?.section ?? SETTINGS_SECTIONS[0].id);
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!sectionRequest) return;
+    setQuery('');
+    setActiveSection(sectionRequest.section);
+  }, [sectionRequest?.key]); // eslint-disable-line react-hooks/exhaustive-deps
   const q = query.trim().toLowerCase();
 
   const visibleKeys = useMemo(() => SETTING_KEYS.filter(key => {

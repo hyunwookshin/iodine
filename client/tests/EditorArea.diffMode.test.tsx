@@ -67,19 +67,44 @@ const file = (path: string, extra: Partial<OpenFile> = {}): OpenFile => ({
   path, name: path.split('/').pop() ?? path, content: 'x', savedContent: 'x', isDirty: false, language: 'typescript', ...extra,
 });
 
-function renderArea(active: string, viewMode: 'file' | 'diff', onOpenFile = vi.fn()) {
+function renderArea(
+  active: string,
+  viewMode: 'file' | 'diff',
+  overrides: {
+    onOpenFile?: ReturnType<typeof vi.fn>;
+    onTabClick?: ReturnType<typeof vi.fn>;
+    onOpenSettings?: ReturnType<typeof vi.fn>;
+    onDiffNavigate?: ReturnType<typeof vi.fn>;
+    onGoBack?: ReturnType<typeof vi.fn>;
+    onGoForward?: ReturnType<typeof vi.fn>;
+    canGoBack?: boolean;
+    canGoForward?: boolean;
+    openFiles?: OpenFile[];
+  } = {},
+) {
   const storage: SettingsStorage = { load: () => ({ 'editor.viewMode': viewMode }), save: () => {} };
   const ref = createRef<EditorAreaHandle>();
-  const openFiles = [file('/ws/src/a.ts'), file('/ws/src/b.ts'), file('/ws/src/clean.ts')];
-  render(
+  const onOpenFile = overrides.onOpenFile ?? vi.fn();
+  const onTabClick = overrides.onTabClick ?? vi.fn();
+  const onOpenSettings = overrides.onOpenSettings ?? vi.fn();
+  const onDiffNavigate = overrides.onDiffNavigate ?? vi.fn();
+  const onGoBack = overrides.onGoBack ?? vi.fn();
+  const onGoForward = overrides.onGoForward ?? vi.fn();
+  const openFiles = overrides.openFiles ?? [file('/ws/src/a.ts'), file('/ws/src/b.ts'), file('/ws/src/clean.ts')];
+  const ui = (activePath: string) => (
     <SettingsProvider storage={storage}>
-      <EditorArea ref={ref} openFiles={openFiles} activeFilePath={active} onTabClick={vi.fn()} onTabClose={vi.fn()}
+      <EditorArea ref={ref} openFiles={openFiles} activeFilePath={activePath} onTabClick={onTabClick} onTabClose={vi.fn()}
         onContentChange={vi.fn()} workspacePath="/ws" model="gemini-4-helium" onOpenFile={onOpenFile}
+        onOpenSettings={onOpenSettings}
+        onDiffNavigate={onDiffNavigate}
+        canGoBack={overrides.canGoBack} canGoForward={overrides.canGoForward}
+        onGoBack={onGoBack} onGoForward={onGoForward}
         provider={{ id: 'google', label: 'Google', models: [], setupTitle: '', setupInstructions: '' } as never}
         onPreviewRequest={vi.fn()} onSummaryRequest={vi.fn()} />
-    </SettingsProvider>,
+    </SettingsProvider>
   );
-  return { ref, onOpenFile };
+  const rendered = render(ui(active));
+  return { ref, onOpenFile, onTabClick, onOpenSettings, onDiffNavigate, onGoBack, onGoForward, rerenderActive: (next: string) => rendered.rerender(ui(next)) };
 }
 
 beforeEach(() => {
@@ -126,14 +151,86 @@ describe('EditorArea Diff Mode', () => {
     expect(onOpenFile).toHaveBeenCalledWith('/ws/src/b.ts');
   });
 
-  it('opens unchanged files in the editor, with the Changes view one click away', async () => {
-    renderArea('/ws/src/clean.ts', 'diff');
+  it('shows a notice for unchanged files until Continue is clicked, and links to Settings for File Mode', async () => {
+    const { onOpenSettings } = renderArea('/ws/src/clean.ts', 'diff');
     await waitFor(() => expect(screen.getByTestId('diff-status').textContent).toBe('Diff Mode · no changes in this file'));
-    expect(screen.getByTestId('monaco')).toBeTruthy();
+
+    // File contents stay hidden behind the helpful notice until the user clicks Continue
+    const notice = screen.getByTestId('unchanged-file-notice');
+    expect(notice.textContent).toContain('No changes made to this file');
+    expect(screen.queryByTestId('monaco')).toBeNull();
+
+    // Switch to File Mode navigates to Settings → Editor; no "View all changes" link in the notice card
+    expect(within(notice).queryByRole('button', { name: /View all changes/ })).toBeNull();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Switch to File Mode' }));
+    expect(onOpenSettings).toHaveBeenCalledWith('editor');
+
+    // Continue reveals Monaco, where the bottom toolbar still offers View all changes -> Show file
+    fireEvent.click(within(notice).getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByTestId('monaco')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'View all changes (2)' }));
     expect(await screen.findByTestId('changes-view')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Show file' }));
     expect(await screen.findByTestId('monaco')).toBeTruthy();
+  });
+
+  it('reveals an unchanged file in Monaco only after clicking Continue', async () => {
+    renderArea('/ws/src/clean.ts', 'diff');
+    const notice = await screen.findByTestId('unchanged-file-notice');
+    expect(screen.queryByTestId('monaco')).toBeNull();
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Continue' }));
+    expect(await screen.findByTestId('monaco')).toBeTruthy();
+    expect(screen.queryByTestId('unchanged-file-notice')).toBeNull();
+  });
+
+  it('overloads ← and → arrows in Diff Mode to iterate over modified files (and keeps history nav in File Mode)', async () => {
+    // File Mode preserves normal history back/forward
+    const fileMode = renderArea('/ws/src/a.ts', 'file', { canGoBack: true, canGoForward: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Go back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Go forward' }));
+    expect(fileMode.onGoBack).toHaveBeenCalledTimes(1);
+    expect(fileMode.onGoForward).toHaveBeenCalledTimes(1);
+    cleanup();
+
+    // Diff Mode iterates across modified files (including opening unopened ones and focusing deleted ones)
+    mocks.fetchWorkingDiff.mockResolvedValue({
+      repo: true,
+      files: [
+        ...DIFF.files,
+        { path: 'src/removed.ts', status: 'deleted', additions: 0, deletions: 1, hunks: [{ header: '@@ -1 +0,0 @@', oldStart: 1, newStart: 0, lines: [{ type: 'del', text: 'gone', oldLine: 1 }] }] },
+      ],
+    });
+    const diffMode = renderArea('/ws/src/a.ts', 'diff', {
+      openFiles: [file('/ws/src/a.ts'), file('/ws/src/clean.ts')],
+    });
+    await screen.findByTestId('changes-view');
+    expect(screen.getByTestId('diff-nav-position').textContent).toBe('1/3');
+
+    // → from src/a.ts opens unopened src/b.ts (2/3) and switches left sidebar to Source Control
+    fireEvent.click(screen.getByRole('button', { name: /Next modified file \(src\/b\.ts\)/ }));
+    expect(diffMode.onOpenFile).toHaveBeenCalledWith('/ws/src/b.ts');
+    expect(diffMode.onDiffNavigate).toHaveBeenCalledWith('/ws/src/b.ts');
+    expect(diffMode.onGoForward).not.toHaveBeenCalled();
+    expect(screen.getByTestId('diff-nav-position').textContent).toBe('2/3');
+
+    // → from src/b.ts focuses deleted src/removed.ts (3/3) inside ChangesView without calling onOpenFile
+    diffMode.onOpenFile.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /Next modified file \(src\/removed\.ts\)/ }));
+    expect(diffMode.onOpenFile).not.toHaveBeenCalled();
+    expect(diffMode.onDiffNavigate).toHaveBeenCalledWith('/ws/src/removed.ts');
+    expect(screen.getByTestId('diff-nav-position').textContent).toBe('3/3');
+
+    // ← from src/removed.ts steps back to src/b.ts (2/3)
+    fireEvent.click(screen.getByRole('button', { name: /Previous modified file \(src\/b\.ts\)/ }));
+    expect(diffMode.onOpenFile).toHaveBeenCalledWith('/ws/src/b.ts');
+    expect(screen.getByTestId('diff-nav-position').textContent).toBe('2/3');
+
+    // From an unchanged file, → jumps to the first modified file (src/a.ts, already open -> onTabClick)
+    diffMode.rerenderActive('/ws/src/clean.ts');
+    await screen.findByTestId('unchanged-file-notice');
+    fireEvent.click(screen.getByRole('button', { name: /Next modified file \(src\/a\.ts\)/ }));
+    expect(diffMode.onTabClick).toHaveBeenCalledWith('/ws/src/a.ts');
   });
 
   it('sends open_file for a changed file to its hunk in the view, and the diff as visual context', async () => {

@@ -67,4 +67,23 @@ describe('SourceControlPanel pull menu', () => {
     renderPanel();
     expect(screen.getByTitle('Failed: boom')).toBeTruthy();
   });
+
+  it('highlights the active modified file in Staged Changes and Changes', () => {
+    const stagedChange = { path: '/project/staged.ts', relPath: 'staged.ts', status: 'M' } as unknown as GitChange;
+    const otherChange = { path: '/project/b.ts', relPath: 'b.ts', status: 'M' } as unknown as GitChange;
+    scState = makeState({ staged: [stagedChange], unstaged: [change, otherChange] });
+    const { container, rerender } = render(
+      <SourceControlPanel workspacePath="/project" activeFilePath="/project/a.ts" onFileOpen={vi.fn()} />,
+    );
+
+    expect(container.querySelector('[data-scm-file="a.ts"]')?.getAttribute('data-active')).toBe('true');
+    expect(container.querySelector('[data-scm-file="b.ts"]')?.getAttribute('data-active')).toBeNull();
+    expect(container.querySelector('[data-scm-file="staged.ts"]')?.getAttribute('data-active')).toBeNull();
+
+    rerender(
+      <SourceControlPanel workspacePath="/project" activeFilePath="/project/staged.ts" onFileOpen={vi.fn()} />,
+    );
+    expect(container.querySelector('[data-scm-file="a.ts"]')?.getAttribute('data-active')).toBeNull();
+    expect(container.querySelector('[data-scm-file="staged.ts"]')?.getAttribute('data-active')).toBe('true');
+  });
 });

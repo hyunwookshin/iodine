@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useSourceControl } from '../../hooks/useSourceControl';
 import { fetchRefGithubUrl } from '../../api/files';
 import type { GitChange, GitCommit, GitBranchInfo, ConfirmDialog } from '../../hooks/useSourceControl';
@@ -130,8 +130,9 @@ function EmptyState({ children }: { children: React.ReactNode }) {
 
 // ─── file change rows ─────────────────────────────────────────────────────────
 
-function FileRow({ item, actionIcon, actionTitle, onAction, onDiscard, onOpen }: {
+function FileRow({ item, isActive, actionIcon, actionTitle, onAction, onDiscard, onOpen }: {
   item: GitChange;
+  isActive?: boolean;
   actionIcon: string;
   actionTitle: string;
   onAction: (relPath: string) => void;
@@ -139,10 +140,17 @@ function FileRow({ item, actionIcon, actionTitle, onAction, onDiscard, onOpen }:
   onOpen: (absPath: string) => void;
 }) {
   const [hovered, setHovered] = useState(false);
+  const rowRef = useRef<HTMLDivElement>(null);
   const { label, color } = statusInfo(item.status);
   const parts = item.relPath.replace(/\\/g, '/').split('/');
   const fileName = parts[parts.length - 1];
   const dirPart = parts.length > 1 ? parts.slice(0, -1).join('/') : '';
+
+  useEffect(() => {
+    if (isActive) {
+      rowRef.current?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [isActive]);
 
   const handleDiscard = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -160,19 +168,28 @@ function FileRow({ item, actionIcon, actionTitle, onAction, onDiscard, onOpen }:
 
   return (
     <div
+      ref={rowRef}
+      data-scm-file={item.relPath}
+      data-active={isActive ? 'true' : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
       onClick={handleOpen}
       style={{
         display: 'flex', alignItems: 'center',
         padding: '2px 8px 2px 24px', gap: 6,
-        background: hovered ? 'var(--color-bg-hover)' : 'transparent',
+        background: isActive ? 'var(--color-bg-selected)' : hovered ? 'var(--color-bg-hover)' : 'transparent',
+        boxShadow: isActive ? 'inset 2px 0 0 var(--color-accent)' : 'none',
         cursor: 'pointer', fontSize: 13, minHeight: 22,
       }}
       title={item.relPath}
     >
       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
-        <span style={{ color: 'var(--color-text-primary)' }}>{fileName}</span>
+        <span style={{
+          color: isActive ? 'var(--color-text-active)' : 'var(--color-text-primary)',
+          fontWeight: isActive ? 600 : 400,
+        }}>
+          {fileName}
+        </span>
         {dirPart && (
           <span style={{ color: 'var(--color-text-secondary)', marginLeft: 5, fontSize: 11 }}>{dirPart}</span>
         )}
@@ -197,8 +214,9 @@ function FileRow({ item, actionIcon, actionTitle, onAction, onDiscard, onOpen }:
   );
 }
 
-function ChangeSection({ title, items, actionIcon, actionTitle, onAction, onDiscard, onOpen }: {
+function ChangeSection({ title, items, activeFilePath, actionIcon, actionTitle, onAction, onDiscard, onOpen }: {
   title: string; items: GitChange[];
+  activeFilePath?: string | null;
   actionIcon: string; actionTitle: string;
   onAction: (relPath: string) => void;
   onDiscard: (relPath: string, isUntracked: boolean) => void;
@@ -206,12 +224,14 @@ function ChangeSection({ title, items, actionIcon, actionTitle, onAction, onDisc
 }) {
   const [open, setOpen] = useState(true);
   if (items.length === 0) return null;
+  const normalizedActive = activeFilePath?.replace(/\\/g, '/') ?? null;
   return (
     <div>
       <SectionHeader open={open} onToggle={() => setOpen(v => !v)} title={title} count={items.length} />
       {open && items.map(item => (
         <FileRow
           key={item.relPath} item={item}
+          isActive={normalizedActive !== null && item.path.replace(/\\/g, '/') === normalizedActive}
           actionIcon={actionIcon} actionTitle={actionTitle}
           onAction={onAction} onDiscard={onDiscard} onOpen={onOpen}
         />
@@ -478,7 +498,7 @@ function ConfirmDialogOverlay({ dialog }: { dialog: ConfirmDialog }) {
 
 // ─── main panel ───────────────────────────────────────────────────────────────
 
-export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMessage, onPendingCommitMessageApplied, onCommitSelect }: { workspacePath: string | null; onFileOpen: (absPath: string) => void; pendingCommitMessage?: string | null; onPendingCommitMessageApplied?: () => void; onCommitSelect?: (hash: string) => void }) {
+export function SourceControlPanel({ workspacePath, activeFilePath, onFileOpen, pendingCommitMessage, onPendingCommitMessageApplied, onCommitSelect }: { workspacePath: string | null; activeFilePath?: string | null; onFileOpen: (absPath: string) => void; pendingCommitMessage?: string | null; onPendingCommitMessageApplied?: () => void; onCommitSelect?: (hash: string) => void }) {
   const sc = useSourceControl(workspacePath);
   const [pullMenuOpen, setPullMenuOpen] = useState(false);
 
@@ -689,6 +709,7 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
               )}
               <ChangeSection
                 title="Staged Changes" items={sc.staged}
+                activeFilePath={activeFilePath}
                 actionIcon="−" actionTitle="Unstage Changes"
                 onAction={sc.unstage}
                 onDiscard={relPath => sc.discard(relPath, false)}
@@ -696,6 +717,7 @@ export function SourceControlPanel({ workspacePath, onFileOpen, pendingCommitMes
               />
               <ChangeSection
                 title="Changes" items={sc.unstaged}
+                activeFilePath={activeFilePath}
                 actionIcon="+" actionTitle="Stage Changes"
                 onAction={sc.stage}
                 onDiscard={(relPath, isUntracked) => sc.discard(relPath, isUntracked)}
