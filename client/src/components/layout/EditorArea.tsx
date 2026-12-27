@@ -951,34 +951,15 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
             ) : showUnchangedNotice ? (
               <div
                 data-testid="unchanged-file-notice"
-                style={{
-                  height: '100%',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: 24,
-                  boxSizing: 'border-box',
-                  background: 'var(--color-bg-editor)',
-                }}
+                className="unchanged-notice"
               >
-                <div style={{
-                  maxWidth: 420,
-                  width: '100%',
-                  padding: '24px 28px',
-                  borderRadius: 'var(--radius-lg)',
-                  border: '1px solid var(--color-border)',
-                  background: 'var(--color-bg-sidebar)',
-                  textAlign: 'center',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  gap: 12,
-                }}>
-                  <FileCheck2 size={28} style={{ color: 'var(--color-text-secondary)', opacity: 0.85 }} aria-hidden="true" />
+                <div className="unchanged-notice-inner">
+                <div className="unchanged-notice-card">
+                  <FileCheck2 className="unchanged-notice-icon" size={28} style={{ color: 'var(--color-text-secondary)', opacity: 0.85 }} aria-hidden="true" />
                   <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--color-text-primary)' }}>
                     No changes made to this file
                   </div>
-                  <div style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--color-text-secondary)' }}>
+                  <div className="unchanged-notice-explanation" style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--color-text-secondary)' }}>
                     <code style={{
                       fontFamily: "'Cascadia Code', 'Fira Code', Menlo, monospace",
                       fontSize: 11.5,
@@ -991,7 +972,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                     </code>{' '}
                     has no uncommitted changes since HEAD. You are currently in Diff Mode.
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8, marginTop: 4 }}>
+                  <div className="unchanged-notice-actions">
                     <button
                       type="button"
                       onClick={() => setShowUnchangedFile(true)}
@@ -1025,6 +1006,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
                       Switch to File Mode
                     </button>
                   </div>
+                </div>
                 </div>
               </div>
             ) : (
