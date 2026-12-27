@@ -18,7 +18,7 @@
 npm install -g iodine-ide
 ```
 
-Requires Node.js 18+ and at least one AI provider API key (Anthropic, OpenAI, or Google).
+Requires **Node.js 18+** and at least one AI provider API key (Anthropic, OpenAI, or Google).
 
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...   # or OPENAI_TOKEN / GEMINI_API_KEY
@@ -49,17 +49,66 @@ Anthropic keys are also auto-detected from `~/.anthropic/api_key` (on Windows: `
 >
 > - **Update:** `npm install -g iodine-ide@latest` — refreshes an existing global npm installation.
 
+### Environment Variables
+
+`iodine` does not take CLI flags; configuration is read from shell environment variables (or a root `.env` file when running from source):
+
+| Variable | Purpose |
+|----------|---------|
+| `ANTHROPIC_API_KEY` | Anthropic API key (also auto-detected from `~/.anthropic/api_key`) |
+| `OPENAI_TOKEN` | OpenAI API key (used for OpenAI chat, Voice Memo TTS, and STT) |
+| `GEMINI_API_KEY` | Google AI API key (used for Gemini chat, Live voice sessions, Voice Memo TTS, and STT) |
+| `PORT` | Server port (default `3001`) |
+| `IODINE_CLAUDE_BIN` | Optional path or command name override for the `claude` CLI binary |
+| `IODINE_AGY_BIN` | Optional path or command name override for the Antigravity `agy` CLI binary |
+| `IODINE_AUTO_APPROVE` | Set `1` or `true` (macOS/Linux) for compatibility with legacy saved command approval rules |
+
+## AI Providers & Models
+
+Switch providers and models directly in the Conversation panel (**Google Gemini 4 Helium** is selected by default):
+
+- **Anthropic:** `Claude Sonnet 5.5`, `Claude Opus 5.5`, `Claude Sonnet 5.6`, `Claude Opus 5.6`, `Claude Fable 5.2`
+- **OpenAI:** `GPT-6 Luna`, `GPT-6.2 Sol`, `GPT-6.2 Astra`, `GPT-6.3 Astra`
+- **Google:** `Gemini 4 Hydrogen`, `Gemini 4 Helium`, `Gemini 4 Neon`
+
+Voice features use provider keys as follows: **Live voice sessions** always use **Gemini Live** (`GEMINI_API_KEY`), while **Voice Memo** (text-to-speech) and **speech-to-text** support Google or OpenAI (configured in **Editor → Settings… → Voice**).
+
 ## Features
 
-- **Mentor mode** — guided walkthroughs that open files, highlight lines, and explain one block at a time without making changes
-- **Live voice sessions** — real-time conversation via Gemini Live that reads files, navigates code, and drops a full transcript back into the chat
-- **Polished documentation** — cached per-file and per-directory summaries with a Markdown preview and table-of-contents sidebar
-- **System View** — interactive architecture graph generated from the codebase; nodes link back to source locations. Keep several graphs per project: the one matching the files you have open is shown automatically, and new ones are generated from those files. In workspaces with more than 160 files, a graph covers up to 160 files found breadth-first from them.
-- Supports Anthropic Claude, OpenAI GPT, and Google Gemini
+### Exploration & Documentation
+
+- **Mentor mode** — read-only guided walkthroughs that open files, highlight line and column ranges, and explain code one block at a time without making changes
+- **Polished documentation** — cached per-file and per-directory AI summaries (with stale/obsolete detection and regeneration), Markdown preview with scroll sync, wiki-style relative link and inline code path navigation, and an **Outline** sidebar with active heading tracking
+- **Iogram (System View)** — interactive architecture graph generated from the codebase with a paired JSON editor, auto-layout, and clickable file/line links (plus reverse lookup from the editor):
+  - **Multiple graphs & auto-matching:** Keep several graphs per project; Iodine automatically displays the one covering your open files, or suggests one from open tabs, agent-touched files, or recent commits.
+  - **Open-file & Git-based generation:** Generate graphs seeded from your currently open files or directly from Git (**Generate for changes** for uncommitted staged, unstaged, and untracked files, or **Generate for last commit** when clean).
+  - **Large-workspace scoping:** In workspaces with more than 160 files, graphs cover up to 160 non-ignored, non-binary files discovered breadth-first from your seed files.
+- **Live voice sessions & whiteboard** — real-time conversation via Gemini Live that reads files, navigates code, shares an interactive **Meeting Whiteboard**, and drops a full transcript and meeting notes back into the chat
+
+### Coding, Review & Safety
+
+- **Conversation (Coding Assistant)** — tool-using assistant for reading (including images), searching, editing, running terminal commands, fetching public `https://` docs (`web_fetch`, with one-time URL approval), and scheduling non-blocking wait timers (`set_timer`), with per-edit **Revert** snapshots and message queuing
+- **Diff Mode & line attribution** — switch **Editor → Settings… → View mode** to **Diff Mode** to review all uncommitted changes against `HEAD` in one scrollable hunk view with line-level attribution chips (showing whether the user, parent agent, local subagent, Claude Code, Antigravity, or an external tool wrote each line and jumping to the tool call); click any line to edit it in File Mode
+- **Approvals & privacy controls** — terminal commands require approval unless matched by saved per-workspace rules (**Editor → Command Approvals…**) or explicitly pre-approved; **Redact Secrets** (on by default under **Privacy**) masks keys and tokens before sending context to the AI, and `.NO_AGENT_ACCESS` globs block agents from reading or writing sensitive paths
+- **Workspace tools** — **Source Control** sidebar (stage, unstage, discard, commit, branches, pull/push/fetch tags, commit history diffs, and AI commit drafting/sync), **Context** sidebar (files touched in past conversations), **Build** tab (AI-generated and saved Test/Build/Run commands plus **Open URL** iframe tabs), multi-tab integrated terminal, dedicated Image and PDF viewers, Vim Mode, and Light/Dark themes
+
+## Subagents
+
+The coding assistant can delegate work to isolated child subagents (foreground or parallel background) and resurrect completed children with `message_subagent` without consuming extra quota slots. Subagents can be inspected live in the conversation tree and agent tree view.
+
+- **Prerequisites:** Enable **Auto-approve terminal commands in all chats** in **Editor → Settings… → Assistant** (or **Approve All (this chat)**) to allow subagent forking.
+- **Delegation levels (`0–5`):** Control how eagerly the parent forks and what subagents may do (`0` Off, `1` Research, `2` Verify & Ops, `3` Plan Edits, `4` Autonomous, `5` Full Auto), alongside max depth (`1–5`), max count (`1–50`), and allowed models.
+- **Subagent roles:** Built-in specialist roles (**Code Reviewer**, **UX Reviewer**, **Architecture Reviewer**, **Refactoring Subagent**, **Planning Subagent**, **Test Writer**) plus custom roles, with enforced read-only caps and automatic sophistication-tier (`basic` / `standard` / `advanced`) model selection.
+- **External CLI runtimes:** In addition to Iodine-hosted local subagents, you can enable headless **Claude Code** (`claude -p`) and **Antigravity CLI** (`agy`) subagents in **Settings → Assistant → Allowed subagent models** (each includes a **Setup & Verify…** wizard). These use your signed-in CLI account quota rather than API keys, save session/conversation IDs for terminal resume, and sync external turns back into Iodine. Enabling **Optimize Subscription Usage** checks remaining CLI quota first and overflows to local API subagents when quota is low.
+- **Concurrent edit guard:** Prevents parallel agents from silently overwriting each other's mid-turn edits (advisory marker files are provided to CLI runtimes).
+
+For details, see [Claude Code](docs/subagents/claude-code.md), [Antigravity](docs/subagents/antigravity.md), [Subagent Roles](docs/subagents/roles.md), and [Concurrent File Edits](docs/subagents/file-conflicts.md).
 
 ## Planning mode
 
-Ask the agent to draft a plan before implementing a change. In planning mode, it can list, search, read, and open project files, but it cannot edit them or run Git commands. It can write only to the workspace plan at `~/.iodine/<workspace-hash>/plan.md`.
+Ask the agent to draft a plan before implementing a change. In planning mode, it can list, search, read, and open project files (and fetch public `https://` docs via `web_fetch` with approval), but it cannot edit project files or run Git commands. It can write only to the workspace plan at `~/.iodine/<workspace-hash>/plan.md`, and entering planning mode aborts any running background subagents.
+
+Before drafting, the agent can present a short interactive questionnaire (**Planning questions**) to clarify ambiguous requirements. When drafted, the plan opens in the editor with interactive step checkboxes.
 
 On macOS and Linux, the agent can request one read-only command at a time: `cat`, `grep`, `ls`, `pwd`, `head`, `tail`, `wc`, `stat`, `du`, `cut`, or `readlink`. Normal approval rules apply. Commands run without a shell, so use `grep -n 'TODO' README.md` rather than `cat README.md | grep TODO`. Pipes, redirects, command substitution, and long-running commands are blocked. On Windows, use the file tools instead.
 
@@ -84,5 +133,9 @@ npm run build      # production build
 npm run typecheck  # TypeScript checks across the monorepo
 ```
 
-For architecture details and contributor workflows, see [CONTRIBUTING.md](CONTRIBUTING.md). For headless CLI subagent runtimes, see [Claude Code](docs/subagents/claude-code.md) and [Antigravity](docs/subagents/antigravity.md).
+For architecture details, source control reference, debugging notes, and headless CLI subagent runtimes, see:
+- [Contributing Guide](CONTRIBUTING.md)
+- [Source Control Integration](SOURCE_CONTROL.md)
+- [Debugging Notes](DEBUGGING.md)
+- Subagents: [Claude Code](docs/subagents/claude-code.md) · [Antigravity](docs/subagents/antigravity.md) · [Roles](docs/subagents/roles.md) · [File Conflicts](docs/subagents/file-conflicts.md)
 

@@ -1,6 +1,6 @@
 # Source Control Integration
 
-Iodine provides live Git integration through a **Source Control panel**, **file tree status indicators**, and **inline editor diff decorations**. The panel also includes branch switching, remote push/pull and tag fetching, stash-before-switch, commit history, and commit-diff inspection. Git commands run from the open workspace, but operate on its containing repository (including changes outside a workspace that is only a subdirectory of that repository).
+Iodine provides live Git integration through a **Source Control panel**, **file tree status indicators**, **inline editor diff decorations**, and a workspace-wide **Diff Mode** with per-line **attribution** of who wrote each change. Agent file edits can also be reverted from their tool blocks using **edit snapshots**. The panel also includes branch switching, remote push/pull and tag fetching, stash-before-switch, commit history, and commit-diff inspection. Git commands run from the open workspace, but operate on its containing repository (including changes outside a workspace that is only a subdirectory of that repository).
 
 ---
 
@@ -84,18 +84,20 @@ The routes run Git with the workspace as `cwd`; path-taking write routes resolve
 | `GET` | `/api/git/branches`, `/api/git/log` | Local/remote branch metadata and up to 80 commits across refs. |
 | `GET` | `/api/git/commit-diff?hash=…` | Commit metadata and patch for the history viewer. |
 | `GET` | `/api/git/ref-url?ref=…` | Produces a GitHub branch/tag URL when `origin` is a recognized GitHub URL; otherwise returns null. |
+| `GET` | `/api/git/remote-url` | `origin`'s URL plus its GitHub web URL, or nulls. |
+| `GET` | `/api/git/working-diff` | Every uncommitted change against HEAD, with line attribution, for Diff Mode (see below). |
 
 `/api/git/changes` returns empty lists and a blank branch when there is no open workspace or Git lookup fails. Errors from mutation routes are HTTP errors. Pull's UI prevents starting when it sees any staged or unstaged change; the server independently rejects tracked changes and responds with `status: "unstaged_changes"` (including staged changes).
 
 **Client: `useSourceControl` hook** (`client/src/hooks/useSourceControl.ts`)
 
-Polls `/api/git/changes`, `/api/git/log`, and `/api/git/branches` together every 3 seconds and on `window focus`. It supplies the commit composer, mutations, branch switching, history, push/pull state, and confirmation dialog to the panel. The `loaded` flag distinguishes "not yet fetched" from "no branch" (not a git repo), preventing a flash of the "Not a git repository" message on first load.
+Polls `/api/git/changes`, `/api/git/log`, and `/api/git/branches` together every 3 seconds and on `window focus`, through the shared `usePolling` hook (`client/src/hooks/usePolling.ts`), which never overlaps runs and discards results that arrive after the workspace changed. It supplies the commit composer, mutations, branch switching, history, push/pull state, and confirmation dialog to the panel. The `loaded` flag distinguishes "not yet fetched" from "no branch" (not a git repo), preventing a flash of the "Not a git repository" message on first load.
 
 Stage, unstage, stage-all, discard, and commit refresh the panel after the request; their hook currently swallows mutation errors. Commits require at least one staged path and a nonblank message; click **Commit** or press Ctrl+Enter/Cmd+Enter in the message box. The composer clears after a successful request.
 
 **Client: `SourceControlPanel`** (`client/src/components/sidebar/SourceControlPanel.tsx`)
 
-Receives `workspacePath` from `Sidebar`. Renders the commit area and two `ChangeSection` sub-components. File rows use per-row `hovered` state (via `onMouseEnter`/`onMouseLeave`) to toggle between the status badge and action buttons.
+Receives `workspacePath` and `activeFilePath` from `Sidebar`. Renders the commit area and two `ChangeSection` sub-components. File rows use per-row `hovered` state (via `onMouseEnter`/`onMouseLeave`) to toggle between the status badge and action buttons. The row matching the active file is highlighted (accent left bar) and scrolled into view. While the user steps through modified files in Diff Mode, `WorkbenchLayout` opens this view and passes the stepped-to file (`focusedDiffPath`) as the active path, so deleted files, which have no tab, are highlighted too; clicking a tab or a file-tree entry clears it.
 
 ### Branches, remotes, and history
 
@@ -151,7 +153,7 @@ Untracked (`??`) files are reported as `unstaged` and receive the same bold styl
 
 **Client: `useGitStatus` hook** (`client/src/hooks/useGitStatus.ts`)
 
-Polls `GET /api/git/status` every 3 seconds and on `window focus`. Returns a `Record<string, GitFileStatus>` keyed by absolute path. Resets to `{}` when no workspace is open.
+Polls `GET /api/git/status` every 3 seconds and on `window focus` via `usePolling`. Returns a `Record<string, GitFileStatus>` keyed by absolute path. Resets to `{}` when no workspace is open.
 
 **Client: rendering** (`FileTreeNode.tsx`)
 
@@ -227,15 +229,15 @@ Runs `git diff HEAD -- <file>` via `execFile` (no shell injection risk). The res
 }
 ```
 
-Returns `{ hunks: [] }` if the file is untracked, clean, or git is unavailable.
+Returns `{ hunks: [] }` if the file is untracked, clean, or git is unavailable. The editor no longer polls this route (see `POST` below); Live Meeting's `open_file` uses it to jump to the main change.
 
 **Server: `POST /api/git/diff`**
 
-Diffs in-memory editor content against HEAD without requiring a save. Fetches the committed blob with `git show HEAD:./<relPath>`, writes both sides to temp files, and runs `git diff --no-index`. The `./` prefix is load-bearing: `HEAD:<path>` resolves against the **repo root**, whereas `HEAD:./<path>` resolves against `cwd` — which is what makes this work when the open workspace is a subdirectory of the repo rather than its root.
+Diffs in-memory editor content against HEAD without requiring a save. This is the route behind the editor decorations, so unsaved edits are decorated too. Fetches the committed blob with `git show HEAD:./<relPath>`, writes both sides to temp files, and runs `git diff --no-index`. The `./` prefix is load-bearing: `HEAD:<path>` resolves against the **repo root**, whereas `HEAD:./<path>` resolves against `cwd` — which is what makes this work when the open workspace is a subdirectory of the repo rather than its root.
 
 **Client: `useFileDiff` hook** (`client/src/hooks/useFileDiff.ts`)
 
-Fetches `GET /api/git/diff` for the currently active file path. Polls every 3 seconds and on `window focus`. Returns `DiffData | null`.
+POSTs the active file's path and current editor content to `/api/git/diff` (`fetchFileDiffWithContent`). Polls every 3 seconds and on `window focus` via `usePolling`, and exposes `refreshDiff()` for an immediate re-check after an in-editor revert. Returns `{ diff: DiffData | null, refreshDiff }`. `EditorArea` passes `null` (no diff) for images, URL tabs, external files, the Settings tab, and plans.
 
 **Client: `MonacoEditor`** (`client/src/components/editor/MonacoEditor.tsx`)
 
@@ -254,16 +256,66 @@ Decorations are applied via the Monaco `deltaDecorations` API after the editor m
 
 ---
 
+## Diff Mode and Line Attribution
+
+**Settings → Editor → View mode** (`editor.viewMode`) switches between File Mode and Diff Mode. In Diff Mode, a workspace file with uncommitted changes opens in the **Changes view** (`client/src/components/editor/ChangesView.tsx`): every changed file against HEAD in one scrollable, read-only view, hunks only, each file collapsible. Clicking a line opens that file at that line in File Mode until **Back to changes**. An unchanged file first shows a "No changes made to this file" notice with **Continue**. The breadcrumb ← / → arrows step through modified files instead of tab history, show `n/N`, and highlight the file's row in the Source Control panel.
+
+**Server: `GET /api/git/working-diff`** (`server/src/services/workingDiff.ts`)
+
+Runs `git diff HEAD --relative -M -U3` (workspace-relative paths, renames detected) and adds new untracked, non-ignored files as all-added hunks. Before the first commit everything counts as new. Binary files are marked, and responses are capped at 20,000 diff lines (`truncated: true`). Returns `{ repo: false, files: [] }` outside a repository.
+
+Each added line carries `writer` (and `over`, earlier writers of that line) and each deleted line the writer that removed it; `writers` maps those ids to labels. Lines written by something Iodine did not observe are `external`. Attribution is best-effort: a store failure returns the diff without it.
+
+**Attribution store** (`server/src/services/attribution/`)
+
+| File | Role |
+|------|------|
+| `store.ts` | `AttributionStore`, one per workspace, under `~/.iodine/<workspace-md5>/attribution/`: `records/<sha1(path)>.json` (one writer per current line, plus tombstones for removed lines), `index.json` (tracked files and the HEAD commit), and `edits.jsonl` (one event per write: tool, agent label, conversation, role, runtime). `recordWrite` updates a record under the per-file lock (`services/fileLocks.ts`). Files over 1 MB, binary files, and paths blocked by `.NO_AGENT_ACCESS` are not tracked. |
+| `apply.ts` | Pure line-level diffing of before/after content into a record. |
+| `observe.ts` | Capture for writes that do not go through `executeTool`: Claude Code / Antigravity write tools (`onCliToolCall` / `onCliToolResult`, dropped after 60 s without a result) and capture windows around `run_terminal_command` (`beginCommandCapture` / `endCommandCapture`) that credit every non-ignored file changed during the command. Long-running commands are not captured. Overlapping windows on one file mark it `ambiguous`. `onWorkspaceFileChanged`, fed by the `/api/files/watch` watcher, also reconciles when `.git/HEAD` or `.git/refs/*` changes. |
+
+Writers are recorded at these points:
+
+| Writer | Where |
+|--------|-------|
+| Agent `write_file` / `edit_file` (root and local subagents) | `executeTool` in `services/fileTools.ts` |
+| Agent `run_terminal_command` | `executeAgentTool` in `services/agentTools.ts`; subagents via the `__command_capture` RPC in `subagentManager.ts` |
+| Claude Code / Antigravity write tools | `subagentManager.ts` stream handler → `observe.ts` |
+| User save (`PUT /api/files/content`) and Revert | `writerId: 'user'` (“You”) in `routes/files.ts` and `editSnapshots.ts` |
+
+When HEAD moves (commit, checkout, pull, rebase), `reconcileHeadMove` drops records for files that now match HEAD and resets committed lines to `base`, keeping attribution on what is still uncommitted. `edits.jsonl` is compacted to events still referenced or younger than 7 days.
+
+**Client:** each hunk header shows writer chips (`Label ×count`; dotted underline when ambiguous). A chip for an agent tool call dispatches `iodine:reveal-tool-call`; `RightPanel` switches to the Conversation tab and `CodingAssistant` opens the right chat or subagent transcript and highlights the tool block.
+
+---
+
+## Reverting Agent Edits (Edit Snapshots)
+
+`server/src/services/editSnapshots.ts`. Before every agent `write_file` / `edit_file`, `saveSnapshot` writes `~/.iodine/<workspace-md5>/edits/<toolCallId>.json` with the previous content, whether the file existed, and a hash of the content about to be written. Files over 1 MB are not snapshotted, and a read error other than `ENOENT` skips the snapshot so revert can never delete an existing file.
+
+`POST /api/agent/revert { toolCallId, force? }` (`server/src/routes/agent.ts`) calls `revertEdit`, which runs under the file lock and refuses a snapshot path outside the workspace:
+
+| Result | When | HTTP |
+|--------|------|------|
+| `reverted` | File restored to its previous content | 200 |
+| `deleted` | The agent created the file, so revert deletes it | 200 |
+| `stale` | The file changed since the edit; the UI offers **Revert anyway** (`force: true`) | 200 |
+| `not-found` | No snapshot (already reverted, too large, or not a write tool) | 404 |
+
+A snapshot is consumed on success, so revert is one-shot. The revert is recorded in attribution as a user write. Files touched by `run_terminal_command` are not snapshotted. The **Revert** button is `client/src/components/right/RevertButton.tsx`.
+
+---
+
 ## Polling Summary
 
-All three features share the same refresh strategy:
+All four features share the `usePolling` refresh strategy:
 
-| Trigger | SCM panel | Status indicators | Diff decorations |
-|---|---|---|---|
-| Interval | Every 3 s | Every 3 s | Every 3 s |
-| Window focus | Yes | Yes | Yes |
-| Workspace change | Yes (hook re-runs) | Yes (hook re-runs) | Yes (file path changes) |
-| File switch | — | — | Yes (hook re-runs on new path) |
+| Trigger | SCM panel | Status indicators | Diff decorations | Diff Mode |
+|---|---|---|---|---|
+| Interval | Every 3 s | Every 3 s | Every 3 s | Every 4 s, only while Diff Mode is on |
+| Window focus | Yes | Yes | Yes | Yes |
+| Workspace change | Yes (hook re-runs) | Yes (hook re-runs) | Yes (file path changes) | Yes |
+| File switch | — | — | Yes (hook re-runs on new path) | — |
 
 ---
 

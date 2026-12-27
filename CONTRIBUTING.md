@@ -9,8 +9,12 @@ iodine/
 ├── package.json              # Root: npm workspaces + concurrently dev script
 ├── tsconfig.base.json        # Shared TypeScript config
 ├── .env.example              # Supported environment variables and API keys
+├── bin/iodine.js             # `iodine` CLI entry point for the published npm package
+├── scripts/postinstall.mjs   # Restores the +x bit on node-pty's macOS spawn-helper
+├── .github/workflows/        # Client CI, server CI, and npm publish on `v*` tags
 │
 ├── client/                   # React + TypeScript frontend (Vite) — http://localhost:5173
+│   ├── tests/                # Cross-component client tests (most tests sit next to their source)
 │   └── src/
 │       ├── App.tsx           # Renders WorkbenchLayout
 │       ├── providers.ts      # AI provider + model definitions
@@ -29,17 +33,21 @@ iodine/
 │           └── right/        # CodingAssistant, BuildAssistant, SystemView
 │
 ├── server/                   # Express + WebSocket backend — http://localhost:3001
+│   ├── watch-dev.mjs         # Dev watcher; defers restarts while an agent turn holds the lock
+│   ├── scripts/              # syncModelCatalog.ts (`npm run sync-models`)
+│   ├── tests/                # Vitest suites, e2e/agentFlows.test.ts, setup/isolateHome.ts
 │   └── src/
 │       ├── app.ts            # Express app and route registration
 │       ├── index.ts          # HTTP/WebSocket server startup
-│       ├── events.ts         # Server event definitions and coordination
+│       ├── meeting.ts        # Gemini Live WebSocket relay (/meeting/relay)
 │       ├── state.ts          # Persisted workspace state
 │       ├── terminal.ts       # node-pty terminal sessions
-│       ├── models/           # Server-side data and provider model definitions
+│       ├── models/           # Optional Python (FastAPI) model router on :8000, used only by OpenAI's `dynamic` model
 │       ├── prompts/          # System and specialized AI prompts
-│       ├── routes/           # Workspace, agent, conversation, Git, terminal, and media endpoints
-│       └── services/         # AI provider adapters, agent tools, and server services
+│       ├── routes/           # Workspace, Git, agent, conversation, terminal, and media endpoints
+│       └── services/         # AI provider adapters, agent tools, Git tools, attribution, and server services
 │
+├── docs/subagents/           # Claude Code / Antigravity runtimes, roles, file-conflict markers
 ├── images/                   # Logo, screenshots, and demo video
 ├── README.md                 # Product overview and getting started guide
 ├── CONTRIBUTING.md           # This document
@@ -53,7 +61,7 @@ iodine/
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 18+ (`engines` in `package.json`; CI runs Node 22)
 - npm 9+
 - At least one AI provider API key — Anthropic, OpenAI, or Google
 
@@ -72,10 +80,34 @@ The client runs at `http://localhost:5173`; the server runs at `http://localhost
 ### Useful commands
 
 ```bash
-npm test
-npm run build
-npm run typecheck
+npm test                                 # client tests, then server tests (includes e2e)
+npm run build                            # server tsc, then client tsc + vite build
+npm run typecheck                        # tsc --noEmit in both workspaces
+npm run test --workspace=client          # one workspace only
+npm run test:e2e --workspace=server      # server end-to-end flows only
+npm run sync-models --workspace=server   # regenerate the server model catalog
 ```
+
+`npm run dev` starts the server through `server/watch-dev.mjs` rather than `tsx watch`: a restart triggered by a server source edit waits while a chat or subagent turn holds the agent lock (see `DEBUGGING.md`).
+
+## Testing and CI
+
+Both workspaces use Vitest (`vitest run`).
+
+- **Client** — tests live next to their source (`client/src/**/*.test.ts(x)`) or in `client/tests/`. Component and hook tests opt into a DOM with a `// @vitest-environment happy-dom` comment at the top of the file and use Testing Library.
+- **Server** — tests live in `server/tests/` and beside some sources (`server/src/**/*.test.ts`, mainly `services/commandApproval/`). `server/vitest.config.ts` raises the per-test timeout to 15 s (several suites spawn real git repositories and fake `claude`/`agy` CLIs) and runs `tests/setup/isolateHome.ts` first, which gives every test file a temporary `HOME` so nothing touches the real `~/.iodine`.
+- **End-to-end** — `server/tests/e2e/agentFlows.test.ts` runs the real server over HTTP with the scripted model (`IODINE_TEST_MODE=1`, `IODINE_SCRIPTED_MODEL_SCRIPT`) in place of an LLM. It needs no API keys. Add a scenario when changing an agent flow it covers.
+- **Model catalog** — `server/src/services/modelCatalog.generated.ts` is generated from `client/src/providers.ts`. `server/tests/modelCatalog.test.ts` fails when it is stale; run `npm run sync-models --workspace=server`.
+
+GitHub Actions (`.github/workflows/`):
+
+| Workflow | Trigger | Steps |
+|----------|---------|-------|
+| `client-ci.yml` | Push or PR to `main` touching `client/**`, `package.json`, `package-lock.json`, or the workflow | Node 22, `npm ci`, `npm test` |
+| `server-ci.yml` | Push or PR to `main` touching `server/**`, `package.json`, `package-lock.json`, or the workflow | Node 22, `npm ci`, `npm test` |
+| `publish.yml` | Push of a `v*` tag | Node 20, `npm ci`, stamp the version from the tag, `npm run build`, `npm publish --access public` |
+
+Both CI workflows run the root `npm test`, so either one runs the client **and** server suites. CI does not run `typecheck` or `build`; run them locally before opening a pull request.
 
 ## AI Features
 
@@ -108,7 +140,7 @@ Provider and model definitions live in `client/src/providers.ts`; provider adapt
 
 ### Add an AI provider
 
-1. Add provider/model metadata in `client/src/providers.ts`.
+1. Add provider/model metadata in `client/src/providers.ts`, then run `npm run sync-models --workspace=server`. For model-only changes, follow the `update-models` skill in `.claude/skills/`.
 2. Implement the provider adapter under `server/src/services/`.
 3. Keep tool behavior provider-independent by using the shared agent-tool layer.
 4. Update the provider selection UI and documentation.
@@ -162,12 +194,18 @@ The main API areas are:
 
 | Area | Route module |
 |------|-------------|
-| Files and workspace | `server/src/routes/files.ts` |
-| Agent chat | `server/src/routes/agent.ts` |
+| Files, workspace, iograms, and file watching | `server/src/routes/files.ts` |
+| Git integration (`/api/git/*`) | `server/src/routes/files.ts` — see `SOURCE_CONTROL.md` |
+| Create, rename, delete | `server/src/routes/create.ts`, `server/src/routes/delete.ts` |
+| Agent chat, revert, subagents | `server/src/routes/agent.ts` |
+| Terminal command approval | `server/src/routes/terminalCommands.ts` |
+| Conversations | `server/src/routes/conversations.ts` |
 | AI summaries | `server/src/routes/aiSummary.ts` |
+| Proactive help | `server/src/routes/proactive.ts` |
 | Build configuration | `server/src/routes/buildConfig.ts` |
-| Project metadata | `server/src/routes/project.ts` |
-| Git integration | `server/src/routes/git.ts` |
+| Project metadata (`/api/project`) | `server/src/routes/project.ts` |
+| Voice (TTS / STT) | `server/src/routes/tts.ts`, `server/src/routes/stt.ts` |
+| Claude Code / Antigravity subagents | `server/src/routes/claudeCode.ts`, `server/src/routes/antigravity.ts`, `server/src/routes/subagentQuota.ts` |
 
 For endpoint payloads and implementation details, inspect the route module and its corresponding client API wrapper.
 

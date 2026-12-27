@@ -1,5 +1,51 @@
 # Debugging Notes
 
+## Debugging Setup
+
+### Where output goes
+
+`npm run dev` runs the server (`node server/watch-dev.mjs`) and the Vite client through `concurrently`, so server logs, client build errors, and `[watch]` status lines share one terminal.
+
+| Line | Meaning |
+|------|---------|
+| `[watch] agent turn or subagent in progress — holding restart...` | A server source file changed while `os.tmpdir()/iodine-agent.lock` is held; the restart waits (see **AI Assistant Agent Loop Stops After `edit_file`**). |
+| `[watch] lock timeout — restarting anyway` | The lock was held for 65 minutes (`LOCK_TIMEOUT_MS`). |
+| `[watch] server exited unexpectedly … — see ~/.iodine/server-crash.log` | `uncaughtException` / `unhandledRejection` in `server/src/index.ts`; the stack trace is appended to `~/.iodine/server-crash.log`. |
+| `[watch] server keeps crashing on startup — waiting for a file change` | Repeated quick crashes; fix the error and save a file to retry. |
+
+The client runs at `http://localhost:5173` and proxies `/api` to `http://localhost:3001`. In dev the terminal WebSocket connects straight to `localhost:3001`. `PORT` changes the server port, but the proxy target in `client/vite.config.ts` and the dev terminal URL stay on 3001.
+
+### State on disk
+
+Most "it remembers something it shouldn't" bugs come from these files. `<workspace-md5>` is the MD5 of the workspace path.
+
+| Path | Contents |
+|------|----------|
+| `~/.iodine/workspace` | Workspace restored on server start |
+| `~/.iodine/<workspace-md5>/conversations/` | Saved conversations |
+| `~/.iodine/<workspace-md5>/edits/<toolCallId>.json` | Edit snapshots behind the **Revert** button |
+| `~/.iodine/<workspace-md5>/attribution/` | Diff Mode line attribution: `records/`, `index.json`, `edits.jsonl` |
+| `~/.iodine/<workspace-md5>/approval-rules.json`, `approval-log.jsonl` | Saved terminal-command approval rules and the approval log |
+| `~/.iodine/<workspace-md5>/iograms/`, `build-config.json` | System View graphs and Build Assistant commands |
+| `~/.iodine/models/` | Cached local embedding model for approval-rule suggestions |
+| `~/.iodine/server-crash.log` | Fatal server errors |
+
+See `SOURCE_CONTROL.md` for the attribution and snapshot formats.
+
+### Environment variables
+
+| Variable | Effect |
+|----------|--------|
+| `IODINE_AUTO_APPROVE=1` | Lets older approval rules without an explicit scope auto-approve. `.env` is read once at server start, so restart after changing it. |
+| `IODINE_CLAUDE_BIN`, `IODINE_AGY_BIN` | Override the `claude` / `agy` executable used for Claude Code and Antigravity subagents. |
+| `IODINE_TEST_MODE=1`, `IODINE_SCRIPTED_MODEL_SCRIPT` | Enable `scripted*` models that replay a JSON script instead of calling an LLM (see `server/src/services/scriptedAgent.ts`). |
+
+### Reproducing agent flows without an API key
+
+`npm run test:e2e --workspace=server` runs `server/tests/e2e/agentFlows.test.ts`: the real server over HTTP, a temporary workspace and `HOME`, the scripted model in place of the LLM, and real subagent worker processes. A failing agent flow is usually quickest to pin down by adding a scenario there. Every server test file gets a temporary `HOME` from `server/tests/setup/isolateHome.ts`, so tests never read or write your real `~/.iodine`; a test that sets `HOME` itself must do it before importing the app, because `state.ts` fixes the workspace file path at import time.
+
+---
+
 ## SSE Streaming via Vite Dev Proxy
 
 ### Symptom

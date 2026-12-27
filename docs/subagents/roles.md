@@ -33,7 +33,7 @@ The client sends the list with every chat request as `subagentConfig.roles`. The
 
 ## Avatars
 
-`RoleAvatar` (`client/src/components/settings/RoleAvatar.tsx`) draws each role as a single-color person silhouette (`currentColor`), so it follows the theme. Built-in roles hold an item that hints at the role: a magnifying glass (Code Reviewer), an eye (UX Reviewer), a columned building (Architecture Reviewer), circular arrows (Refactoring), a clipboard checklist (Planning) and a flask (Test Writer). Any other role gets a plain silhouette; no icons are generated. The avatar appears on the role cards in Settings and in the role badge on subagent rows in the conversation list, looked up by the role's ID.
+`RoleAvatar` (`client/src/components/settings/RoleAvatar.tsx`) draws each role as a single-color person silhouette (`currentColor`), so it follows the theme. Built-in roles hold an item that hints at the role: a magnifying glass (Code Reviewer), an eye (UX Reviewer), a columned building (Architecture Reviewer), circular arrows (Refactoring), a clipboard checklist (Planning) and a flask (Test Writer). Any other role gets a plain silhouette; no icons are generated. The avatar appears on the role cards in Settings, in the role badge on subagent rows in the conversation list (`ConversationTreeList.tsx`), and as the node icon in the live Agent Tree (`AgentTree.tsx`), looked up by the role's ID. `SubagentManager.attributionWriterFor` also records `role.title` and `role.id` on Diff Mode line attribution.
 
 ## How the parent uses roles
 
@@ -49,7 +49,7 @@ It tells the parent to fork without a role when none clearly fits. At delegation
 
 - An unknown role ID fails with the list of valid IDs.
 - An edit role at delegation level 1 or 2 fails: those levels only allow read-only subagents.
-- Otherwise a copy of the role is saved on the subagent's record (`ConversationRecord.role`) and returned as `role` in the fork result. `list_subagents` and the parent's existing-children list show the role title.
+- Otherwise a copy of the role is saved on the subagent's record (`ConversationRecord.role`), `role.id` is returned as `role` in the `fork_subagent` result, and `list_subagents` / the parent's existing-children list show `role.title`.
 
 Resurrection via `message_subagent` uses the stored copy, so a subagent keeps the role it was forked with even if the setting is later edited or deleted.
 
@@ -61,7 +61,7 @@ Resurrection via `message_subagent` uses the stored copy, so a subagent keeps th
 - **claude-code**: `computeClaudeCodeDisallowedTools` blocks `Edit`, `Write`, `NotebookEdit` and `git commit|push|add`.
 - **antigravity**: the level-2 session settings deny `write_file(*)` and `command(git commit|push|add)`.
 
-The subagent's prompt also switches to the level-2 guidance. As with levels 1–2 generally, shell commands can still change files on Claude Code and agy, so read-only is strong but not absolute there.
+The subagent's prompt also switches to the level-2 guidance. As with level 2 generally, shell commands (`run_terminal_command` on `local`, `Bash` on `claude-code`, and `run_command` on `antigravity`) remain available — only direct file-edit tools and git-write commands are blocked — so read-only enforcement is strong against editing tools but not absolute against shell commands.
 
 ## Sophistication → model
 

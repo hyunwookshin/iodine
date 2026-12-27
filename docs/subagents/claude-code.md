@@ -2,7 +2,7 @@
 
 The `claude-code` runtime lets a parent Iodine agent fork a child subagent that runs as a **headless Claude Code CLI process** (`claude -p`) in the open workspace, instead of as an Iodine-hosted LLM loop. The child uses the user's logged-in Claude Code account rather than Iodine's Anthropic API key. Its Claude Code **session ID** is saved on the Iodine conversation record, so the session can be resumed for follow-up turns, reopened by the user in a terminal, and synced back into Iodine afterwards.
 
-Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code'`, settings/fallback model ID `CLAUDE_CODE_MODEL_ID = 'claude-code'`, provider `'claude-code'` (stored records set `model` to the chosen approved Claude model ID, keeping `'claude-code'` only when no Claude model is approved or on legacy records).
+Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code'`, settings/fallback model ID `CLAUDE_CODE_MODEL_ID = 'claude-code'`, provider `'claude-code'` (stored records set `model` to the chosen approved Claude model ID, keeping `'claude-code'` only when no Claude model is approved or on legacy records). See [README.md](./README.md) for cross-runtime orchestration, background wake-up, and quota optimization policy.
 
 ## File Map
 
@@ -12,7 +12,9 @@ Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code
 | `server/src/services/subagents/claudeCode/transcript.ts` | Finds and parses `~/.claude/projects/<encoded-workspace>/<sessionId>.jsonl`. Contains `syncClaudeCodeSessionRecord`, `parseClaudeSessionJsonl`, `findClaudeSessionJsonl`, `encodeClaudeProjectDir`, `extractToolResultPreview`. |
 | `server/src/services/subagents/claudeCode/binary.ts` | `resolveClaudeExecutable`, `isClaudeExecutableOnPath`, `buildSanitizedClaudeEnv`, and `probeClaudeCodeStatus` (version plus `claude auth status --json`). |
 | `server/src/services/subagents/claudeCode/index.ts` | Barrel re-export of the three modules. |
-| `server/src/routes/claudeCode.ts` | `GET /api/claude-code/status` and `POST /api/claude-code/test-run`, mounted in `server/src/app.ts`. |
+| `server/src/routes/claudeCode.ts`, `server/src/routes/subagentQuota.ts` | `GET /api/claude-code/status`, `POST /api/claude-code/test-run`, `GET /api/subagents/quota`, and `POST /api/subagents/quota/refresh`, mounted in `server/src/app.ts`. |
+| `server/src/services/subagents/quota.ts` | `checkClaudeCodeQuota`, `parseClaudeRateLimitEvent`, `recordClaudeCodeRateLimit`, `recordClaudeCodeRateLimitError`, and explicit `probeClaudeCodeQuotaLive`. |
+| `server/src/services/subagents/fileConflictGuard.ts`, `server/src/services/attribution/observe.ts` | Advisory marker files (`~/.iodine/<workspace-md5>/file-markers/<id>.json`) and live `EXTERNAL_CLI_WRITE_TOOL_NAMES` tracking for conflict markers and Diff Mode line attribution. |
 | `server/src/services/subagents/types.ts` | `CLAUDE_CODE_MODEL_ID`, `CLAUDE_CODE_MODEL_SPEC`, `RUNTIME_CAPABILITIES['claude-code']`, `SubagentSpawnParams.claudeSessionId`, `SubagentTurnResult.claudeSessionId`, `normalizeDelegationLevel`. |
 | `server/src/services/subagents/runtimeRegistry.ts` | `SubagentRuntimeRegistry` registers `new ClaudeCodeSubagentRuntime()` next to the local and Antigravity runtimes. |
 | `server/src/services/subagents/subagentManager.ts` | Chooses the runtime in `forkSubagent`, checks it is enabled in settings, syncs the transcript before spawning (`ensureHandle`) and during hydration, and saves `claudeSessionId` from snapshots and turn results. |
@@ -22,12 +24,12 @@ Display label: **Claude Code**. Internal identifiers: runtime kind `'claude-code
 | `server/src/services/fileTools.ts` | `fork_subagent` schema documents `runtime: "claude-code"`. |
 | `client/src/settings/schema.ts` | The **Claude Code** option in `assistant.subagentModels`. |
 | `client/src/components/settings/SettingRow.tsx` | Orange group accent and badge for `badgeVariant: 'claude-code'` options. |
-| `client/src/components/right/ConversationTreeList.tsx` | `isClaudeCodeConversation`, `externalSessionIdOf`, orange rows, error/aborted badges, **GET ID** control. |
+| `client/src/components/right/ConversationTreeList.tsx`, `client/src/components/right/AgentTree.tsx` | `isClaudeCodeConversation`, `externalSessionIdOf`, orange rows, error/aborted badges, **GET ID** control, and live Agent Tree coloring/activity verbs. |
 | `client/src/components/right/ClaudeSessionIdDialog.tsx` | Resume dialog plus `buildClaudeResumeCommand`. Shared with Antigravity through the `provider` prop. |
 | `client/src/components/right/CodingAssistant.tsx` | Badge on `fork_subagent` tool blocks, **↻ Sync** / ID buttons in the subagent inspector, auto-sync on window focus. |
 | `client/src/index.css` | `--color-claude-code`, `--color-claude-code-bg`, `--color-claude-code-border` (dark and light). |
-| `client/src/api/claudeCode.ts` | `fetchClaudeCodeStatus`, `runClaudeCodeTestRun`. |
-| `client/src/components/settings/ClaudeCodeSetupDialog.tsx` | **Setup & Verify…** wizard opened from the Claude Code option in Settings. |
+| `client/src/api/claudeCode.ts`, `client/src/api/subagentQuota.ts` | `fetchClaudeCodeStatus`, `runClaudeCodeTestRun`, `fetchSubagentQuota`, `refreshSubagentQuota`. |
+| `client/src/components/settings/ClaudeCodeSetupDialog.tsx`, `client/src/components/settings/CliQuotaStatusPanel.tsx` | **Setup & Verify…** wizard and quota status / **Probe Claude Code Quota** controls in Settings. |
 | `client/src/utils/claudeCli.ts` | `claudeWithoutApiKey`, the `env -u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN` prefix for every `claude` command the UI runs or copies. |
 
 ## Enabling the Runtime
@@ -55,9 +57,9 @@ In `SubagentManager.forkSubagent`:
 
 A Claude Code subagent runs a Claude model chosen **only from the Claude models approved** in **Settings → Assistant → Allowed subagent models**, the same way Antigravity picks from the approved Gemini models:
 
-- `SubagentManager.forkSubagent` calls `resolveClaudeCodeModel(requestedModel, allowedModels)` (`types.ts`): the requested model if it is an approved Anthropic model, otherwise the first approved one. A requested non-Claude model is never used.
+- `SubagentManager.forkSubagent` calls `resolveClaudeCodeModel(requestedModel, allowedModels, role?.sophistication)` (`types.ts`): the requested model if it is an approved Anthropic model, otherwise the approved Anthropic model matching the role's sophistication (via `pickModelForSophistication`, or the first approved one when no role is used). A requested non-Claude model is never used.
 - If no Claude model is approved, it returns `null` and the subagent keeps `CLAUDE_CODE_MODEL_SPEC`: no `--model` is sent, so Claude Code uses the default from the user's own settings (`~/.claude/settings.json` `model`, or a workspace `.claude/settings.json`).
-- The record stores Iodine's ID (`model: 'claude-opus-5-5'`, with `runtime` and `provider` still `'claude-code'`), and the label becomes `Claude Code · Claude Opus 5.5`.
+- The record stores Iodine's ID (`model: 'claude-opus-5-5'`, with `runtime` and `provider` still `'claude-code'`), the tool preview label becomes `Claude Code · Claude Opus 5.5`, and conversation tree rows show `· claude-opus-5-5`.
 - The ID is passed to `--model` unchanged on every turn, including resumes. Claude Code accepts full model names, and the exact ID is used rather than an alias because aliases can lag (`sonnet` resolved to Claude Sonnet 5.5 while `claude-sonnet-5-6` ran 5.6). Only IDs matching `^claude-[a-z0-9.-]+$` are passed.
 - Claude Code validates the model itself. A model it doesn't know prints `[claude-code:unrecognized_model]` on stderr and still tries the API. A model the account can't use returns an `is_error` result (for example, Fable on a Pro plan: "Fable requires usage credits"), and the turn fails with that message.
 - The parent's guidance lists the approved Claude IDs it may pass as `model` with `runtime: "claude-code"`.
@@ -103,7 +105,7 @@ stdout is split into lines and each line is parsed as JSON. Lines that fail to p
 | `assistant` → `tool_use` | Adds a pending `tool` UI block keyed by `id`, de-duplicated through `toolBlockById`. Emits `tool_call`. |
 | `user` → `tool_result` | Fills in the matching tool block's `result` (via `extractToolResultPreview`, limited to 1500 characters) and `error`. Emits `tool_result`. |
 | `result` | `result` becomes the fallback reply text. If `is_error: true`, it records `errors.join('; ')`, falling back to `result` or `'Claude Code returned an error.'`. |
-| `rate_limit_event` (`rate_limit_info` / `rate_limits` / `rateLimits`) and rate-limit errors | Recorded to Claude Code quota telemetry (`recordClaudeCodeRateLimit` / `recordClaudeCodeRateLimitError`) for `check_cli_quota` and Settings quota display. |
+| `rate_limit_event` (`rate_limit_info` / `rate_limits` / `rateLimits`) and rate-limit errors | Recorded to `~/.iodine/claude-code-quota.json` (`recordClaudeCodeRateLimit` / `recordClaudeCodeRateLimitError`; 6-hour stale fallback when `resetAt` is missing/unparseable) for `check_cli_quota` and Settings quota display. Passive checks never spawn `claude`; only Settings **Probe Claude Code Quota** runs a `--no-session-persistence --max-turns 1 --tools ""` live probe. |
 
 `state_snapshot` events (`{ history, uiMessages, claudeSessionId? }`) are throttled to one every 200 ms. Text, tool, and session-ID events bypass the throttle.
 
@@ -133,6 +135,7 @@ Claude Code runs with `--dangerously-skip-permissions`, so it never waits on an 
 - `Agent` / `Task` are **always** blocked, so a Claude Code subagent can never start its own children. This matches `canFork: false`. The child prompt also says "You are running in headless Claude Code mode: you CANNOT fork further child subagents beneath you."
 - Levels 1–2 approximate the local runtime losing `edit_file`, `write_file`, `git_commit`, and `git_sync` (plus `set_plan_step` at levels 1–2 and `append_plan_note` at level 1) in `computeAllowedSubagentTools`.
 - The child's system prompt describes it as "a headless Claude Code CLI subagent filling the role of a local agent in this workspace" and tells it not to edit plan files under `~/.iodine`. It should report finished work to its parent, which updates the shared plan.
+- **Advisory file conflict markers & attribution**: `SubagentManager` writes `~/.iodine/<workspace-md5>/file-markers/<subagentId>.json` and points the initial prompt at it, while watching live `tool_call` / `tool_result` events (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, etc.) to record conflict markers and Diff Mode line attribution (`onCliToolCall` / `onCliToolResult`). See [file-conflicts.md](./file-conflicts.md).
 
 ## Session ID Persistence, Resume & Audit
 
@@ -192,7 +195,8 @@ All redaction calls `redactSecrets()` from `server/src/services/redactSecrets.ts
 - **Tool blocks** (`CodingAssistant.tsx` `ToolBlock`): a `fork_subagent` call with `model` or `runtime` set to `'claude-code'`, or a block linked to a known Claude Code subagent, gets an orange left border and a **Claude Code** pill.
 - **Conversation tree** (`ConversationTreeList.tsx`): `isClaudeCodeConversation` matches on `runtime`, `model`, or `provider` being `'claude-code'`.
   - Rows show the Claude model the subagent runs (`· claude-opus-5-5`), but not the legacy `claude-code` placeholder.
-  - Rows get `data-claude-code="true"`, orange status colouring, a `running` badge, and a `✕ error` / `✕ aborted` badge (`data-testid="claude-error-badge-<id>"`).
+  - Rows get `data-claude-code="true"`, orange status colouring, optional role badge (`RoleAvatar` + title), a `running` badge, and a `✕ error` / `✕ aborted` badge (`data-testid="claude-error-badge-<id>"`).
+  - `AgentTree` (`client/src/components/right/AgentTree.tsx`) renders Claude Code nodes in `--color-claude-code` and maps Claude Code tools (`Edit`, `Write`, `MultiEdit`, `NotebookEdit`, `Read`, `NotebookRead`, `Grep`, `Glob`, `LS`, `WebFetch`, `WebSearch`, `Bash`, `Task`, `Agent`, `TodoWrite`) to live activity verbs.
   - A keyboard-accessible **GET ID** control (titled "Copy Claude Code ID or resume command") calls `onGetClaudeSessionId` and stops propagation, so the row is not selected.
 - **Subagent inspector** (`CodingAssistant.tsx`): the header of a read-only Claude Code subagent has two buttons:
   - **↻ Sync** calls `syncViewingClaudeSubagent`, which re-fetches `GET /api/conversations/:id` and so triggers a server sync. It is disabled while the subagent's turn is running.
@@ -216,7 +220,7 @@ All redaction calls `redactSecrets()` from `server/src/services/redactSecrets.ts
 
 ## Tests
 
-**`server/tests/claudeCodeSubagent.test.ts`** (Vitest, 10 tests). It uses a fake executable `fake-claude.mjs` that emits `stream-json` and logs argv, stdin, `CLAUDECODE`, and `ANTHROPIC_API_KEY` presence to `.fake-claude-invocations.jsonl`.
+**`server/tests/claudeCodeSubagent.test.ts`** (Vitest). It uses a fake executable `fake-claude.mjs` that emits `stream-json` and logs argv, stdin, `CLAUDECODE`, and `ANTHROPIC_API_KEY` presence to `.fake-claude-invocations.jsonl`.
 
 | Test | Covers |
 |------|--------|
@@ -230,6 +234,8 @@ All redaction calls `redactSecrets()` from `server/src/services/redactSecrets.ts
 | redacts secrets in synced Claude Code transcripts by default (text, thinking, tool input, tool result) | Redaction during sync |
 | recovers a stale running status left by a crash and syncs external turns, while skipping live-running turns | `isLiveRunning` and stale `running` recovery |
 | probes missing, signed-out, signed-in, and ~/.local/bin/claude off-PATH binaries cleanly | `probeClaudeCodeStatus`, `resolveClaudeExecutable` |
+
+Additional unit and integration coverage for quota, roles, conflict markers, and Agent Tree lives in `server/tests/subagentQuota.test.ts`, `server/tests/subagentRoles.test.ts`, `server/tests/fileConflictGuard.test.ts`, and `client/src/components/right/AgentTree.test.tsx`.
 
 **Client:**
 - `client/src/components/right/ConversationTreeList.test.tsx` checks orange rows and error badges, that **GET ID** does not select the row, and the `ClaudeSessionIdDialog` resume command plus Copy / Open in Terminal actions.

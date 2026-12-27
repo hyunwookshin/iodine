@@ -1,6 +1,6 @@
 # Antigravity CLI (`agy`) Subagent Provider
 
-Iodine supports running the headless **Antigravity CLI** (`agy`) as a subagent runtime (`runtime: "antigravity"`, settings model option `ANTIGRAVITY_MODEL_ID = "antigravity"`). An Antigravity subagent operates directly in the workspace like a local coding agent, uses your signed-in Google/Workspace Antigravity account quota instead of API-key billing, persists its Antigravity conversation ID for resumable follow-ups and external terminal auditing, and synchronizes external turns back into Iodine's conversation view.
+Iodine supports running the headless **Antigravity CLI** (`agy`) as a subagent runtime (`runtime: "antigravity"`, settings model option `ANTIGRAVITY_MODEL_ID = "antigravity"`). An Antigravity subagent operates directly in the workspace like a local coding agent, uses your signed-in Google/Workspace Antigravity account quota instead of API-key billing, persists its Antigravity conversation ID for resumable follow-ups and external terminal auditing, and synchronizes external turns back into Iodine's conversation view. See [README.md](./README.md) for cross-runtime orchestration, background wake-up, and quota optimization policy.
 
 ---
 
@@ -14,10 +14,11 @@ Iodine supports running the headless **Antigravity CLI** (`agy`) as a subagent r
 | Barrel export | `server/src/services/subagents/antigravity/index.ts` | Re-exports binary, runtime, and transcript APIs. |
 | Runtime registry & types | `server/src/services/subagents/runtimeRegistry.ts`, `server/src/services/subagents/types.ts` | Registers `AntigravitySubagentRuntime`, defines `ANTIGRAVITY_MODEL_ID` (`'antigravity'`), `ANTIGRAVITY_MODEL_SPEC`, and `RUNTIME_CAPABILITIES.antigravity`. |
 | Orchestration & prompts | `server/src/services/subagents/subagentManager.ts`, `server/src/services/subagents/subagentPrompt.ts`, `server/src/services/fileTools.ts` | Routes `fork_subagent` / `message_subagent`, persists `antigravityConversationId`, syncs external transcripts on hydration/resume, and injects parent/child rules. |
-| Storage & routes | `server/src/services/conversationStore.ts`, `server/src/routes/antigravity.ts`, `server/src/routes/conversations.ts`, `server/src/app.ts` | Stores `antigravityConversationId` / `antigravitySyncedAt`, exposes `/api/antigravity/status` and `/api/antigravity/test-run`, and runs read-time transcript sync. |
-| Client API & settings | `client/src/api/antigravity.ts`, `client/src/api/conversations.ts`, `client/src/settings/schema.ts`, `client/src/components/settings/SettingRow.tsx`, `client/src/components/settings/SettingsPage.tsx` | Exposes `assistant.subagentModels` option for `antigravity`, API clients, and the **Setup & Verify…** trigger. |
-| Client UI & dialogs | `client/src/components/settings/AntigravitySetupDialog.tsx`, `client/src/components/right/ClaudeSessionIdDialog.tsx`, `client/src/components/right/ConversationTreeList.tsx`, `client/src/components/right/CodingAssistant.tsx`, `client/src/index.css` | Guided 3-step setup wizard, `GET ID` resume modal, indigo theme tokens, tree badges, read-only inspector, and focus-triggered transcript sync. |
-| Tests | `server/tests/antigravitySubagent.test.ts`, `client/src/components/settings/SettingsPage.test.tsx`, `client/src/components/right/ConversationTreeList.test.tsx` | Unit and integration coverage for binary discovery, env sanitization, flags, nested-fork termination, transcript sync, setup wizard, and resume dialog. |
+| Storage & routes | `server/src/services/conversationStore.ts`, `server/src/routes/antigravity.ts`, `server/src/routes/conversations.ts`, `server/src/routes/subagentQuota.ts`, `server/src/app.ts` | Stores `antigravityConversationId` / `antigravitySyncedAt` / `role` / `forkToolCallId`, exposes `/api/antigravity/status`, `/api/antigravity/test-run`, and `/api/subagents/quota*`, and runs read-time transcript sync. |
+| Quota & conflict/attribution guards | `server/src/services/subagents/quota.ts`, `server/src/services/subagents/fileConflictGuard.ts`, `server/src/services/attribution/observe.ts` | Checks `agy usage --json` Gemini quota windows, writes advisory marker files for `agy`, and tracks `EXTERNAL_CLI_WRITE_TOOL_NAMES` for conflict markers and Diff Mode line attribution. |
+| Client API & settings | `client/src/api/antigravity.ts`, `client/src/api/subagentQuota.ts`, `client/src/api/conversations.ts`, `client/src/settings/schema.ts`, `client/src/components/settings/SettingRow.tsx`, `client/src/components/settings/SettingsPage.tsx`, `client/src/components/settings/CliQuotaStatusPanel.tsx` | Exposes `assistant.subagentModels` option for `antigravity`, API clients, **Setup & Verify…** trigger, and quota status cards. |
+| Client UI & dialogs | `client/src/components/settings/AntigravitySetupDialog.tsx`, `client/src/components/right/ClaudeSessionIdDialog.tsx`, `client/src/components/right/ConversationTreeList.tsx`, `client/src/components/right/AgentTree.tsx`, `client/src/components/right/CodingAssistant.tsx`, `client/src/index.css` | Guided 3-step setup wizard, `GET ID` resume modal, indigo theme tokens, tree/agent-tree badges and activity verbs, read-only inspector, and focus-triggered transcript sync. |
+| Tests | `server/tests/antigravitySubagent.test.ts`, `server/tests/subagentQuota.test.ts`, `server/tests/subagentRoles.test.ts`, `server/tests/fileConflictGuard.test.ts`, `client/src/components/settings/SettingsPage.test.tsx`, `client/src/components/right/ConversationTreeList.test.tsx`, `client/src/components/right/AgentTree.test.tsx` | Unit and integration coverage for binary discovery, env sanitization, flags, nested-fork termination, model/role/quota handling, conflict markers, transcript sync, setup wizard, and resume dialog. |
 
 ---
 
@@ -74,6 +75,15 @@ Probing steps (both executed with `buildSanitizedAgyEnv()`):
   - `GOOGLE_GENAI_API_KEY`
 - **Extends `PATH`** by appending any missing `COMMON_BIN_DIRS` entries (`~/.gemini/bin`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/bin`) using `;` on `win32` and `:` on Unix.
 
+### Quota Probing (`checkAntigravityQuota`)
+
+Implemented in `server/src/services/subagents/quota.ts`:
+
+- Runs `<agy> usage --json` (8-second timeout, 512 KB buffer) with `buildSanitizedAgyEnv()`, caching live results in memory for 60 seconds (`AGY_CACHE_TTL_MS`, bypassed by `forceRefresh`).
+- `parseAgyUsageOutput` parses structured JSON (`command.data.groups`, `buckets`, `windows`, `quotas`, `models`, `limits`) and falls back to plain-text percentage lines.
+- `filterAntigravityGeminiWindows` evaluates quota risk strictly against Gemini windows (excluding 3P/Claude/GPT/OpenAI/Anthropic buckets whenever Gemini windows are present), because Antigravity subagents only run Gemini models.
+- Surfaced via `check_cli_quota`, `GET /api/subagents/quota`, `POST /api/subagents/quota/refresh`, and Settings → Assistant → Optimize Subscription Usage (`CliQuotaStatusPanel`). See [README.md](./README.md#cli-quota-checking--subscription-optimization).
+
 ---
 
 ## Runtime Invocation, CLI Flags & Delegation Settings
@@ -103,9 +113,9 @@ Additional flags depend on delegation level, session resume state, and prompt si
 
 An Antigravity subagent runs a Gemini model chosen **only from the Gemini models approved** in **Settings → Assistant → Allowed subagent models**:
 
-- `SubagentManager.forkSubagent` calls `resolveAntigravityGeminiModel(requestedModel, allowedModels)` (`types.ts`): the requested model if it is an approved Gemini model, otherwise the first approved Gemini model, otherwise the Settings fallback `gemini-4-hydrogen`. A requested non-Gemini model is never used.
-- The record stores Iodine's own ID (`model: 'gemini-4-neon'`, with `runtime` and `provider` still `'antigravity'`), so the ID matches the Settings pool.
-- Each turn, the runtime maps that ID to agy's with `matchAgyModelId` against `agy models` (cached per executable): exact ID, then `<id>-high` (agy's default effort), then any `<id>-*`, then the same without the version number. That last step covers `gemini-4-helium` → `gemini-helium-high`. `--model` is passed on every turn, including resumes.
+- `SubagentManager.forkSubagent` calls `resolveAntigravityGeminiModel(requestedModel, allowedModels, role?.sophistication)` (`types.ts`): the requested model if it is an approved Gemini model, otherwise the approved Gemini model matching the role's sophistication (via `pickModelForSophistication`, or `approvedGemini[0]` when no role is used), otherwise the Settings fallback `gemini-4-hydrogen`. A requested non-Gemini model is never used.
+- The record stores Iodine's own ID (`model: 'gemini-4-neon'`, with `runtime` and `provider` still `'antigravity'`), so the ID matches the Settings pool (and the tool preview label is `Antigravity CLI · <label>`).
+- Each turn, the runtime maps that ID to agy's with `matchAgyModelId` against `listAgyModels` (`agy models`, 20-second timeout, cached per executable with failed lookups evicted so the next turn retries): exact ID, then `<id>-high` (agy's default effort), then any `<id>-*`, then the same without the version number. That last step covers `gemini-4-helium` → `gemini-helium-high`. `--model` is passed on every turn, including resumes.
 - If no agy model matches, the turn fails with the list of agy's Gemini models instead of running something outside the pool.
 - The parent's guidance lists the approved Gemini IDs it may pass as `model` with `runtime: "antigravity"`.
 - Records created before model selection keep `model: 'antigravity'`, and their turns get no `--model`, so agy's default is used.
@@ -195,6 +205,11 @@ Antigravity CLI subagents cannot fork child subagents. Only the runtime stream g
 - `model: string` — the chosen approved Gemini model ID (e.g. `'gemini-4-neon'`, falling back to `'gemini-4-hydrogen'`), or `'antigravity'` on legacy records created before model selection
 - `antigravityConversationId?: string` — validated with `isValidId` (`^[A-Za-z0-9_-]+$`, max 128 chars)
 - `antigravitySyncedAt?: number` — last synced `mtimeMs` of Antigravity's `transcript.jsonl`
+- `role?: SubagentRole` and `forkToolCallId?: string` — copied role (for resurrection/display) and parent `fork_subagent` tool call link
+
+### Concurrent File Conflicts & Line Attribution
+
+Because `agy` uses its own file tools rather than Iodine's RPC tools, `FileConflictGuard` is advisory for Antigravity subagents: `SubagentManager` maintains `~/.iodine/<workspace-md5>/file-markers/<subagentId>.json` and points the initial prompt at it, while watching live `tool_call` / `tool_result` events matching `EXTERNAL_CLI_WRITE_TOOL_NAMES` (`write_file`, `edit_file`, `replace_file_content`, `multi_replace_file_content`, `write_to_file`, etc.) to record conflict markers and Diff Mode line attribution (`onCliToolCall` / `onCliToolResult`). See [file-conflicts.md](./file-conflicts.md).
 
 Records are saved under `~/.iodine/<md5(workspacePath)>/conversations/<id>.json`.
 
@@ -318,9 +333,10 @@ Implemented in `client/src/components/settings/AntigravitySetupDialog.tsx`:
 - **CSS variables** (`client/src/index.css`):
   - Dark theme (`:root`): `--color-antigravity: #8b9dff`, `--color-antigravity-bg: rgba(139, 157, 255, 0.14)`, `--color-antigravity-border: rgba(139, 157, 255, 0.45)`.
   - Light theme (`:root[data-theme='light']`): `--color-antigravity: #4f46e5`, `--color-antigravity-bg: rgba(79, 70, 229, 0.1)`, `--color-antigravity-border: rgba(79, 70, 229, 0.4)`.
-- **Conversation list** (`client/src/components/right/ConversationTreeList.tsx`):
+- **Conversation list & Agent Tree** (`client/src/components/right/ConversationTreeList.tsx`, `client/src/components/right/AgentTree.tsx`):
   - `isAntigravityConversation` checks `runtime`, `model`, or `provider === 'antigravity'`; `externalSessionIdOf` extracts `antigravityConversationId`.
-  - Rows render with `data-antigravity="true"`, an indigo left border (turning red on `error`/`aborted`), indigo dot, `Antigravity` pill badge, `running` / `✕ error` / `✕ aborted` badges, and a `GET ID` button (stops propagation so clicking it opens the resume dialog without selecting the row).
+  - Rows render with `data-antigravity="true"`, an indigo left border (turning red on `error`/`aborted`), indigo dot, `Antigravity` pill badge, `· <model>` suffix for `gemini-*` models (hiding legacy `'antigravity'`), optional role badge (`RoleAvatar` + title), `running` / `✕ error` / `✕ aborted` badges, and a `GET ID` button (stops propagation so clicking it opens the resume dialog without selecting the row).
+  - `AgentTree` renders Antigravity nodes in `--color-antigravity` and maps Antigravity tool names (`replace_file_content`, `multi_replace_file_content`, `write_to_file`, `view_file`, `view_code_item`, `grep_search`, `find_by_name`, `list_dir`, `codebase_search`, `read_url_content`, `search_web`, `run_command`, `manage_task`) to live activity verbs.
 - **Coding Assistant** (`client/src/components/right/CodingAssistant.tsx`):
   - `ToolBlock` styles `fork_subagent` calls targeting `antigravity` with indigo accents, an `Antigravity` pill, and a **View →** button.
   - The read-only subagent inspector renders an ancestry breadcrumb with an indigo current-node dot, an `Antigravity CLI` header badge, status indicator, **↻ Sync**, **GET ID**, and collapsible **Pass-down context**.
@@ -331,7 +347,7 @@ Implemented in `client/src/components/settings/AntigravitySetupDialog.tsx`:
 
 | Test Suite | Coverage |
 |------------|----------|
-| `server/tests/antigravitySubagent.test.ts` (9 tests) | Binary probing (missing, signed-out, signed-in, `~/.gemini/bin/agy` off-`PATH`); capability/prompt no-fork rules & delegation `--settings`/`--sandbox`/stdin piping; end-to-end fork, `GEMINI_API_KEY`/`GOOGLE_API_KEY` stripping, conversation ID persistence, external `transcript.jsonl` sync, and `--conversation` resume; approved Gemini pool selection & `--model` mapping; early-exit `EPIPE` resilience on 256 KB piped prompt; secret redaction & stale `'running'` crash recovery; `transcript_full.jsonl` sync & repair of truncated-preamble records; real `USER_INPUT`/`PLANNER_RESPONSE`/`GENERIC` transcript parsing & wrapper stripping; immediate process kill on `step_type: "subagent"`. |
+| `server/tests/antigravitySubagent.test.ts` | Binary probing (missing, signed-out, signed-in, `~/.gemini/bin/agy` off-`PATH`); capability/prompt no-fork rules & delegation `--settings`/`--sandbox`/stdin piping; end-to-end fork, `GEMINI_API_KEY`/`GOOGLE_API_KEY` stripping, conversation ID persistence, external `transcript.jsonl` sync, and `--conversation` resume; approved Gemini pool selection & `--model` mapping; early-exit `EPIPE` resilience on 256 KB piped prompt; secret redaction & stale `'running'` crash recovery; `transcript_full.jsonl` sync & repair of truncated-preamble records; real `USER_INPUT`/`PLANNER_RESPONSE`/`GENERIC` transcript parsing & wrapper stripping; immediate process kill on `step_type: "subagent"`. |
 | `client/src/components/settings/SettingsPage.test.tsx` | Verifies Antigravity option rendering (`data-antigravity-option="true"`), off-`PATH` setup wizard detection, `agy install` / `agy usage` terminal actions, `POST /api/antigravity/test-run`, and auto-enabling `'antigravity'` in `assistant.subagentModels`. |
 | `client/src/components/right/ConversationTreeList.test.tsx` | Verifies `ClaudeSessionIdDialog` with `provider="antigravity"` generates `cd '<workspace>' && agy --conversation <id>`, copies the command, and triggers **Open in agy Terminal** with `agy --conversation <id>`. |
 

@@ -31,6 +31,30 @@ Project skills live in `.claude/skills/`. Use them for changes that touch many f
 |-------|----------|
 | [`update-models`](.claude/skills/update-models/SKILL.md) | Adding, renaming, re-ranking or deprecating an LLM model. Covers the main picker, subagent catalog and defaults, sophistication tiers, Claude Code / Antigravity mapping, per-provider request handling, and how to deprecate without resetting users' settings. |
 
+### Related Docs
+
+Link to these rather than duplicating them here:
+
+| Doc | Covers |
+|-----|--------|
+| [`SOURCE_CONTROL.md`](SOURCE_CONTROL.md) | Source Control panel, file-tree git badges, inline editor diff decorations and hunk dialog, assistant git tools (`git_commit_compose`, `git_commit`, `git_sync`), polling. |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) / [`DEBUGGING.md`](DEBUGGING.md) | Contributor workflow, tests, debugging setup. |
+| [`docs/subagents/`](docs/subagents/) | Claude Code and Antigravity runtimes (including CLI quota), subagent roles, concurrent file-edit markers. |
+
+### Server Layout
+
+`server/src/app.ts` `createApp()` mounts every router under `/api` (`project.ts` under `/api/project`) wrapped in `wrapRouterAsync`, which forwards rejected async handlers to `errorHandler` instead of crashing the process. Add new routers there the same way. WebSockets (`/terminal`, `/meeting/relay`) are attached in `terminal.ts` / `meeting.ts`, not through Express. `state.ts` holds the open workspace (`rootPath`). Streaming LLM calls outside the agent loop (summaries, build config, proactive) share `routes/llmStream.ts`.
+
+| Router file | Routes |
+|-------------|--------|
+| `files.ts` | Workspace open/close/find, file tree/content/search/watch, images/PDFs/external files, all `/git/*` endpoints, `/iograms/*` |
+| `create.ts`, `delete.ts` | `POST /files/create`, `POST /files/rename`, `DELETE /files` |
+| `agent.ts` | `/agent/chat` (SSE), `/agent/status`, `/agent/revert`, `/agent/plan/step`, `/agent/approval-rules`, `/agent/subagents/events` and `/stop`, `/system-graph/generate` |
+| `terminalCommands.ts`, `webFetch.ts` | `POST /agent/terminal/approval`, `POST /agent/web-fetch/approval` |
+| `aiSummary.ts`, `buildConfig.ts`, `proactive.ts`, `conversations.ts` | See the matching sections below |
+| `tts.ts`, `stt.ts`, `meeting.ts` | Voice Memo, voice input, Live Meeting session check |
+| `claudeCode.ts`, `antigravity.ts`, `subagentQuota.ts` | CLI runtime status and `GET /subagents/quota` / `POST /subagents/quota/refresh` |
+
 ## Client Architecture
 
 ### Shared UI Behavior
@@ -52,6 +76,24 @@ Theme support is client-side and uses shared CSS variables so components do not 
 | `client/src/components/right/CodingAssistant.tsx` | Uses theme variables for assistant cards, command text, and live terminal-command output. |
 
 When adding or changing UI, use the **existing `--color-*` variables** rather than hard-coded dark colors. Add a semantic token to **both** `:root` and `:root[data-theme='light']` when no suitable variable exists. Canvas-rendered or third-party widgets such as xterm and Monaco do not automatically inherit CSS colors; explicitly update their theme when `data-theme` changes.
+
+#### Settings
+
+**Settings** opens as an editor tab (`OpenFile.isSettings`, via `useOpenFiles.openSettings`). Every user setting is declared once in a registry; the page, validation, persistence and the typed hook are derived from it.
+
+| File | Role |
+|------|------|
+| `client/src/settings/schema.ts` | `SETTINGS_SECTIONS` (Editor, Voice, Assistant, Privacy) and `SETTINGS`, keyed `<section>.<name>`. To add a setting, add an entry here. |
+| `client/src/settings/SettingsContext.tsx` | `SettingsProvider`, `useSettings()`, and `useSetting(key)` → `[value, setValue]`. |
+| `client/src/settings/storage.ts` | Persists overrides only, in localStorage `iodine-settings`. |
+| `client/src/settings/subagentRoles.ts` | `DEFAULT_SUBAGENT_ROLES` and role validation (see [`docs/subagents/roles.md`](docs/subagents/roles.md)). |
+| `client/src/components/settings/SettingsPage.tsx`, `SettingRow.tsx` | Render the registry. `SettingRow` adds the Claude Code / Antigravity setup dialogs and `CliQuotaStatusPanel` to the matching subagent settings. |
+
+Current keys: `editor.vimMode`, `editor.viewMode` (Diff Mode), `voice.ttsProvider`, `assistant.autoApproveCommands`, `assistant.subagentDelegationLevel` / `subagentMaxDepth` / `subagentMaxCount` / `subagentModels` / `optimizeSubscriptionUsage` / `subagentRoles`, `proactive.churnDetection` (default off), `privacy.redactSecrets` (default on).
+
+#### Providers and Model Catalog
+
+`client/src/providers.ts` is the single source of truth for providers (`anthropic`, `openai`, `google`), their picker models, setup help, and `DEFAULT_PROVIDER` / `DEFAULT_MODEL`. The server copy `server/src/services/modelCatalog.generated.ts` is generated from it with `npm run sync-models --workspace=server` and must not be edited by hand. Use the [`update-models`](.claude/skills/update-models/SKILL.md) skill for any model change.
 
 ### Editor Experience
 
@@ -84,7 +126,7 @@ The "Close All Tabs" action **requires confirmation**. "Close Unedited Files" ru
 
 #### Diff Mode
 
-**Settings → Editor → View mode** switches between File Mode (default) and Diff Mode. In Diff Mode, a workspace file with uncommitted changes opens in the **Changes view**: every changed file against git HEAD in one scrollable view, hunks only (3 lines of context), each file collapsible, with old/new line numbers. Files without changes open in the editor as usual, with a "View all changes" button. Outside a git repository everything stays in File Mode.
+**Settings → Editor → View mode** switches between File Mode (default) and Diff Mode. In Diff Mode, a workspace file with uncommitted changes opens in the **Changes view**: every changed file against git HEAD in one scrollable view, hunks only (3 lines of context), each file collapsible, with old/new line numbers. A file without changes first shows a "No changes made to this file" notice; **Continue** opens it in the editor, with a **View all changes (N)** button in the Diff Mode bar. The breadcrumb ← / → arrows step through the modified files (instead of tab history) and highlight each one in the Source Control panel. Outside a git repository everything stays in File Mode.
 
 | File | Role |
 |------|------|
@@ -94,6 +136,8 @@ The "Close All Tabs" action **requires confirmation**. "Close Unedited Files" ru
 | `client/src/components/layout/EditorArea.tsx` | Polls the working diff while Diff Mode is on and shows `ChangesView` when the active file has changes. `navigateToLine` (open_file, Mentor) on a changed file scrolls the view to that hunk instead of the editor; the visual context sent with chat messages is the visible diff. Files opened from the view to edit stay in File Mode until **Back to changes**. |
 
 The view is read-only and rendered from git's own diff, so it doesn't depend on Monaco's diff worker (which never finished computing inside the app). Comparing against the start of an agent's turn instead of HEAD is a planned follow-up.
+
+**Line attribution:** each changed line records who wrote it (the user, an agent or subagent, a CLI subagent, a terminal command, or an external edit). Clicking a writer chip fires `iodine:reveal-tool-call`, which jumps to that tool call in the Conversation tab. The store lives in `server/src/services/attribution/`; see [`SOURCE_CONTROL.md` → Diff Mode and Line Attribution](SOURCE_CONTROL.md#diff-mode-and-line-attribution).
 
 #### Image & PDF Viewers
 
@@ -292,11 +336,11 @@ History resends every earlier attachment on each turn, so `express.json` allows 
 
 #### Right Panel & Provider/Model Display
 
-The right panel contains three tabs: **Conversation**, **Build**, and **System View**. Each tab can use a different LLM provider and model. The **Provider/Model callout** (showing current provider name and model label) appears above all three tabs *except* the Conversation tab, where the provider and model are set directly within the chat UI and displaying them would be redundant.
+The right panel contains three tabs: **Conversation**, **Build**, and **Iogram** (System View). All three share the provider/model selection owned by `WorkbenchLayout`. A small **model pill** (provider logo and model label, `data-testid="model-info-pill"`) shows on the Build and Iogram tabs only; the Conversation tab sets the provider and model in the chat UI itself.
 
 | File | Role |
 |------|------|
-| `client/src/components/layout/RightPanel.tsx` | Conditionally renders the Provider/Model info box only when `activeTab !== 'assistant'`. The callout is hidden for the Conversation tab to avoid redundancy. |
+| `client/src/components/layout/RightPanel.tsx` | `renderModelInfo()` renders the pill only when `activeTab !== 'assistant'`. |
 
 #### Commit Message Composition and SCM View Mounting
 
@@ -313,9 +357,9 @@ The `git_commit_compose` tool populates the Source Control commit editor through
 
 Completed conversations are automatically saved to disk and surfaced in the empty state so the user can resume them after a browser refresh.
 
-**Storage:** Each conversation is a JSON file at `~/.iodine/<workspace-md5>/conversations/<conversationId>.json`. The workspace hash is the same MD5 used elsewhere in the cache hierarchy. Up to 6 most-recent conversations (by `timestamp`) are returned by the server; there is no automatic pruning of older files beyond what the user explicitly clears.
+**Storage:** Each conversation is a JSON file at `~/.iodine/<workspace-md5>/conversations/<conversationId>.json`, read and written through `server/src/services/conversationStore.ts`. The workspace hash is the same MD5 used elsewhere in the cache hierarchy. Subagent conversations are stored the same way with `parentId` / `rootId`, runtime, status and role, so a conversation is a tree. `GET /api/conversations` returns the 6 newest root conversations (`MAX_CONVERSATIONS_SHOWN`) plus all their descendants; there is no automatic pruning of older files beyond what the user explicitly deletes. Claude Code and Antigravity records are synced from their CLI transcripts on read (see [`docs/subagents/`](docs/subagents/)).
 
-**Empty state UI:** When there are no UI messages and at least one past conversation exists, the chat area shows a "Recent" list instead of the default placeholder. Each row shows a **summary** (if generated) as the title with the timestamp below, or just the timestamp and message count for conversations without a summary. Clicking a row restores the full conversation. A "Clear all" button removes all saved conversations for the current workspace.
+**Empty state UI:** When there are no UI messages and at least one past conversation exists, the chat area shows a "Recent" list (`ConversationTreeList`) instead of the default placeholder. Each row shows the conversation's icon and **summary** (if generated) with the timestamp below, or just the timestamp and message count for conversations without a summary; subagent chats nest under their parent. Clicking a row restores the full conversation. A "Clear all" button removes all saved conversations for the current workspace. A **Chat | Agents** toggle switches the chat area to `AgentTree`, a live tree of the conversation's subagents.
 
 **Save triggers:**
 - **Normal completion:** written inside the `done` SSE handler after the assistant message is finalised.
@@ -324,15 +368,16 @@ Completed conversations are automatically saved to disk and surfaced in the empt
 
 Transient flags (`isStreaming`, `pending`, approval `status: 'pending' → 'rejected'`) are stripped via `normalizeForSave()` before writing.
 
-**Conversation summary:** After the 3rd assistant reply (and on any subsequent reply while no summary exists yet), a background call to `POST /api/proactive/conversation-summary` generates a short phrase (5–8 words) describing the conversation. The conversation is re-saved with the `summary` field and the recent list updates. `hasSummaryRef` and `summaryRef` in `useCodingAssistant` track whether the current session already has a summary to avoid duplicate generation. `loadConversation` seeds both refs from the loaded record.
+**Conversation summary:** After the 3rd assistant reply (and on any subsequent reply while no summary exists yet), a background call to `POST /api/proactive/conversation-summary` generates a short phrase (5–8 words) describing the conversation plus an `icon` picked from the Lucide allowlist in `server/src/services/conversationIcons.ts` (rendered by `client/src/components/right/ConversationIcon.tsx`). The conversation is re-saved with the `summary` and `icon` fields and the recent list updates. `hasSummaryRef` and `summaryRef` in `useCodingAssistant` track whether the current session already has a summary to avoid duplicate generation. `loadConversation` seeds both refs from the loaded record.
 
 | File | Role |
 |------|------|
-| `client/src/api/conversations.ts` | `fetchConversations(workspacePath)`, `saveConversation(workspacePath, record)`, `clearConversations(workspacePath)` — thin wrappers around the REST API. `ConversationRecord` includes optional `summary?: string`. |
+| `client/src/api/conversations.ts` | `fetchConversations`, `fetchConversationById`, `saveConversation`, `deleteConversation`, `clearConversations` — thin wrappers around the REST API. `ConversationRecord` includes optional `summary`, `icon`, and the subagent fields. |
 | `client/src/hooks/useCodingAssistant.ts` | Accepts `workspacePath` as a 3rd parameter. Owns `conversationIdRef` (reset on `clearMessages`, reused on `loadConversation`). `hasSummaryRef` / `summaryRef` track the generated summary. Saves on every completed reply, on `injectProactiveMessage`, and on network error. Exposes `loadConversation(record)` and `clearAllConversations()`. |
 | `client/src/components/right/CodingAssistant.tsx` | `pastConversations` state fetched on mount and on workspace change. `handleClearAll` calls `clearAllConversations` and resets local state. Renders summary (or date + count fallback) in the recent list. |
-| `server/src/routes/conversations.ts` | `GET /api/conversations?workspacePath=` returns last 6 sorted by timestamp. `POST /api/conversations` writes `<id>.json` (accepts optional `summary` field). `DELETE /api/conversations?workspacePath=` removes all `.json` files in the workspace's conversations dir. |
-| `server/src/routes/proactive.ts` | `POST /api/proactive/conversation-summary` — non-streaming single-turn LLM call, max 40 tokens, returns `{ summary: string \| null }`. |
+| `server/src/routes/conversations.ts` | `GET /api/conversations?workspacePath=` (6 newest roots plus descendants) and `GET /api/conversations/:id`. `POST /api/conversations` writes `<id>.json`. `DELETE /api/conversations/:id` stops that conversation's subagents and deletes it with its descendants; `DELETE /api/conversations?workspacePath=` stops all subagents and removes every record. |
+| `server/src/routes/proactive.ts` | `POST /api/proactive/conversation-summary` — non-streaming single-turn LLM call, returns `{ summary: string \| null, icon: string \| null }`. |
+| `client/src/components/sidebar/ContextPanel.tsx` | The 4th activity-bar view (`SidebarView` `'context'`): files the agent edited or opened in past conversations that still exist (`client/src/utils/contextFiles.ts`), with open and "Add to Context" actions. |
 
 ### Workspace Management
 
@@ -360,6 +405,8 @@ The coding assistant can delegate subtasks to isolated child subagents via `fork
 - **Antigravity (`antigravity`)**: [`docs/subagents/antigravity.md`](docs/subagents/antigravity.md) — spawns `agy` with `stream-json`, uses signed-in Antigravity account quota, and syncs transcripts from `~/.gemini/`.
 
 The parent can wrap any subagent in a **role** (`fork_subagent({ role })`): a specialist instruction from **Settings → Assistant → Subagent roles**, with a read-only flag enforced through the level-2 tool limits (a read-only role caps delegation at level 2: levels 0 and 3+ drop to 2, while level 1 stays 1 rather than being raised) and a sophistication tier that picks the model. See [`docs/subagents/roles.md`](docs/subagents/roles.md).
+
+`check_cli_quota` lets the parent read remaining Claude Code / Antigravity quota before choosing a runtime (`server/src/services/subagents/quota.ts`, also served at `GET /api/subagents/quota` and shown in Settings by `CliQuotaStatusPanel`); **Optimize subscription usage** (`assistant.optimizeSubscriptionUsage`) steers delegation toward the CLI runtimes. Details are in the runtime docs above. Runtimes are registered in `subagents/runtimeRegistry.ts`; `ssh` and `docker` are registered as placeholders (`PlannedSubagentRuntime`) that refuse to run.
 
 When agents run in parallel, a `write_file` / `edit_file` leaves an ephemeral marker, and other agents' `read_file` / `write_file` / `edit_file` on that file fail until they pass `acknowledge_modified_by` naming the last modifier. Claude Code and Antigravity subagents are not blocked: they get a JSON file of others' markers to read before editing. See [`docs/subagents/file-conflicts.md`](docs/subagents/file-conflicts.md).
 
@@ -401,6 +448,22 @@ The root agent waits with `set_timer(seconds, note)` instead of `sleep`, so the 
 
 The server only validates and announces timers. The client owns them, because the client starts turns.
 
+#### Agent Tool Catalog
+
+Tool schemas live in `TOOL_SCHEMAS` (`server/src/services/fileTools.ts`) and are picked up by all three provider loops. `executeAgentTool` (`server/src/services/agentTools.ts`) routes planning, UI-event, git, web and terminal tools, masks secrets in results, and falls through to `executeTool` for file tools.
+
+| Group | Tools | Notes |
+|-------|-------|-------|
+| Files | `read_file`, `edit_file`, `write_file`, `list_directory`, `search_files` | See **Agent File Editing Tools**, **Agents Reading Images**. |
+| Git | `git_commit_compose`, `git_commit`, `git_sync` | See [`SOURCE_CONTROL.md`](SOURCE_CONTROL.md). |
+| Terminal | `run_terminal_command` | Approval rules below; long `sleep` refused for the root agent. |
+| UI events | `open_file`, `invoke_summary`, `switch_project` | Emit SSE events the client acts on. |
+| Planning | `enter_planning_mode`, `exit_planning_mode`, `draft_plan`, `set_plan_step`, `append_plan_note` | See **Planning Mode**. |
+| Subagents | `fork_subagent`, `wait_subagent`, `message_subagent`, `list_subagents`, `check_cli_quota` | See **Subagent Runtimes**. |
+| Other | `set_timer`, `web_fetch` | See **Wake-up Timers**, **Web Fetch**. |
+
+Subagents never get `SUBAGENT_BLOCKED_TOOLS` (`open_file`, `invoke_summary`, `switch_project`, `git_commit_compose`, the planning-mode controls, `web_fetch`, `set_timer`), defined in `server/src/services/subagents/types.ts`.
+
 #### Agent File Editing Tools
 
 The coding assistant has two tools for writing files, each suited to a different use case:
@@ -416,7 +479,7 @@ The system prompt lives in **one place** — `server/src/prompts/systemPrompt.ts
 |------|------|
 | `server/src/services/fileTools.ts` | `edit_file` executor: reads file, counts occurrences of `old_string`, rejects on 0 or >1 matches with an actionable error message, replaces and writes back. Schema registered in `TOOL_SCHEMAS` (auto-picked up by all three provider tool lists). |
 | `server/src/prompts/systemPrompt.ts` | **Single source of truth** for the shared system prompt: workspace/active-file context, the `edit_file`-vs-`write_file` guidance including the ambiguity/failure fallback, and the tutor-mode addendum. Reads `rootPath` directly from state. |
-| `server/src/services/anthropicAgent.ts` | Imports and calls `buildSystemPrompt(activeFile, tutorMode)` when no `customSystemPrompt` is supplied. No inline prompt. |
+| `server/src/services/anthropicAgent.ts` | Imports and calls `buildSystemPrompt(...)` when no `customSystemPrompt` is supplied (subagents pass their own from `subagents/subagentPrompt.ts`). No inline prompt. |
 | `server/src/services/geminiAgent.ts` | Same — imports and calls `buildSystemPrompt`. No inline prompt. |
 | `server/src/services/openaiAgent.ts` | Same — imports and calls `buildSystemPrompt`. |
 
@@ -434,6 +497,36 @@ The system prompt lives in **one place** — `server/src/prompts/systemPrompt.ts
 | `anthropicAgent.ts`, `openaiAgent.ts`, `geminiAgent.ts` | Attach `result.images` when building the next request. |
 
 Subagents get this for free: their `read_file` runs in the server through the file guard RPC, and the whole result, images included, crosses the worker boundary. Images stay in context for the rest of that turn only; saved transcripts keep the text preview. Claude Code and Antigravity subagents read images with their own tools.
+
+#### Planning Mode
+
+For multi-step work the agent calls `enter_planning_mode`, writes a plan with `draft_plan`, and waits for approval before `exit_planning_mode`. Afterwards it may only tick steps (`set_plan_step`) and log changes (`append_plan_note`).
+
+| File | Role |
+|------|------|
+| `server/src/services/planning.ts` | Per-workspace planning state and `planningTool`, which runs before every tool. The plan is `~/.iodine/<workspace-md5>/plan.md`, written atomically. While planning: project reads, `open_file`, `web_fetch` and plan edits only; no git; `run_terminal_command` allows one read-only utility (`cat`, `grep`, `ls`, …) with literal arguments, executed without a shell (`planningCommand`). Outside planning the plan is reachable only through the step/note tools. `onPlanningModeChange` lets `SubagentManager` abort running subagents on entry. `savedPlanContext` feeds the saved plan into the system prompt as data. |
+| `server/src/prompts/planningSystem.ts` | `PLANNING_AVAILABLE_ADDENDUM` / `PLANNING_ACTIVE_ADDENDUM`, including the `planning-questions` fenced-JSON format for clarifying questions. |
+| `server/src/services/agentTools.ts`, `routes/agent.ts` | Plan saves emit `plan_updated`; `POST /api/agent/plan/step` toggles a step from the UI, guarded by the plan revision (409 if stale). |
+| `client/src/hooks/useOpenFiles.ts`, `components/editor/PlanView.tsx` | `iodine:plan` opens/refreshes the plan as an editor tab (`OpenFile.plan`) with clickable checkboxes. |
+| `client/src/components/right/PlanningQuestions.tsx` | Renders `planning-questions` blocks as single-choice questions with a free-text option. |
+
+#### Web Fetch
+
+`web_fetch(url)` lets the root agent read a known public HTTPS page (docs, API references, READMEs). Subagents cannot use it.
+
+| File | Role |
+|------|------|
+| `server/src/services/webFetch.ts` | `executeWebFetch`: requires a one-time user approval (SSE `web_approval`, 5-minute timeout) for the URL **and for every redirect** (max 5). Rejects non-HTTPS, credentials, `localhost` / `.local` / `.internal` names, and any host resolving to a non-public IP; the connection is pinned to the validated address. 15 s timeout, 2 MB body cap, HTML → Markdown via Turndown, output capped at 32,000 chars and wrapped as `<untrusted_external_content>` with a do-not-follow-instructions header. Emits `web_source` on success. |
+| `server/src/routes/webFetch.ts` | `POST /api/agent/web-fetch/approval` with `{ id, approved }`. Separate from terminal approvals. |
+| `client/src/components/right/WebFetchBlocks.tsx` | `WebApprovalBlock` (Allow / Deny) and `WebSourceBlock` in the chat. |
+
+#### Secret Redaction
+
+**Settings → Privacy → Redact Secrets** (`privacy.redactSecrets`, on by default) masks API keys, tokens, private keys and passwords as `[REDACTED:***]` before anything reaches a model. The client masks outgoing messages, editor context and text attachments (`client/src/utils/redactSecrets.ts`); the server masks tool results, including streamed terminal output (`server/src/services/redactSecrets.ts`, applied in `executeAgentTool`), and CLI subagent transcripts. The two pattern files are copies — **keep them in sync**. The chat request's `redactSecrets` flag turns server masking off only when the user disabled the setting.
+
+#### Recent Projects
+
+The **File** menu keeps up to 5 recent workspaces in localStorage `iodine.recentProjects` (`client/src/recentProjects.ts`, written by `MenuBar.tsx`). Each chat request sends their short names (last two path segments, redacted) as `recentProjects`. `switch_project` must first be called with `index: 0` to list them, then with `1`–`5` to queue a switch; the client dispatches `iodine:switch-project` after the reply finishes.
 
 #### Context Compaction Within a Turn
 
@@ -561,7 +654,7 @@ Clicking a node or edge in the System View graph highlights it and opens a botto
 | `client/src/components/right/SystemView.tsx` | `Selected` type (`{ type: 'node'; id }` or `{ type: 'edge'; idx }`). Tracks `selected` state. `nodePressRef` / `panPressRef` refs record mouse-down position to distinguish a click (< 5 px movement) from a drag. `EdgeSvg` adds a transparent `strokeWidth={12}` hit-area path with `onMouseDown={stopPropagation}` + `onClick` to toggle edge selection; a selection highlight path (accent colour, opacity 0.35) renders behind the main path. `NodeSvg` adds a selection ring rect (accent stroke, opacity 0.8) when `isSelected`. File-references drawer renders below the SVG as a flex sibling; shows the item label, a close button, and scrollable clickable file rows. |
 | `client/src/components/layout/RightPanel.tsx` | Passes `onNavigateToLine` to `SystemView` (already present in `RightPanelProps`, now threaded through). |
 | `client/src/components/layout/WorkbenchLayout.tsx` | `handleNavigateToLine` (used for Tutor Mode) also serves the System View drawer — no changes needed. |
-| `server/src/routes/agent.ts` | Updated `graphSystemPrompt` to instruct the AI to populate `files` arrays on nodes and edges with workspace-relative paths and line ranges from files it actually read. |
+| `server/src/prompts/architectureGraph.ts` | `architectureGraphSystemPrompt` (used by `POST /api/system-graph/generate` in `server/src/routes/agent.ts`) instructs the AI to populate `files` arrays on nodes and edges with workspace-relative paths and line ranges from files it actually read. |
 
 **File reference path resolution:** If `f.path` starts with `/` it is used as-is; otherwise `workspacePath + '/' + f.path` is prepended so the navigator receives an absolute path.
 
@@ -666,6 +759,8 @@ Whenever the user opens the AI summary view (clicks **Generate Summary** or **Vi
 
 #### Proactive Help System
 
+Off by default: it runs, and the debug status bar shows, only when **Settings → Assistant → Proactive churn detection** (`proactive.churnDetection`) is on. The Progress Watch below runs regardless.
+
 The proactive help system monitors user activity and automatically offers assistance when it detects the user is churning — taking many actions but producing little diff output. It is designed to be modular: new signal types can be registered alongside the existing one without touching the hook.
 
 ### Architecture
@@ -696,7 +791,7 @@ WorkbenchLayout
 | `client/src/components/layout/RightPanel.tsx` | Exposes `triggerPulse()` and `stopPulse()` on `RightPanelHandle`. Manages the looping `proactive-pulse` CSS animation via direct DOM class manipulation (remove → `offsetWidth` reflow → add). Auto-stops after 10 s or on first chat keystroke (`onUserTyping`). |
 | `client/src/components/right/CodingAssistant.tsx` | Calls `onUserTyping()` on textarea change (stops pulse). Calls `onMessageSent()` on send (counts as an action). |
 | `client/src/hooks/useCodingAssistant.ts` | `injectProactiveMessage` appends the AI message to the UI and stores `collectContext`. On the next `sendMessage`, awaits `collectContext`, prepends the result as `**Context at the time of the assistant's proactive message (for reference only — respond conversationally, do not call any tools):**` to the API payload only (not shown in UI). |
-| `client/src/components/layout/StatusBar.tsx` | Thin 22 px bar below `BottomTray`. Shows live `Actions`, `Next` countdown, and forward-looking `Next check: YES / NO · quiet / NO · progress / NO · cooldown`. Only rendered when a workspace is open. |
+| `client/src/components/layout/StatusBar.tsx` | Thin 22 px bar below `BottomTray`. Shows live `Actions`, `Next` countdown, and forward-looking `Next check: YES / NO · quiet / NO · progress / NO · cooldown`. Only rendered when a workspace is open and churn detection is on. |
 | `client/src/index.css` | `@keyframes proactive-pulse` — inset yellow `box-shadow`, 2 s `ease-in-out infinite`. |
 | `server/src/routes/proactive.ts` | `POST /api/proactive/rephrase` — non-streaming, single-turn LLM call to rephrase a canned message. Falls back to the original on any error. |
 
@@ -752,7 +847,7 @@ React state is not involved. The animation loops at 2 s until `stopPulse()` is c
 
 ### Debug Status Bar
 
-Visible whenever a workspace is open. Forward-looking: evaluates `shouldFire` against the current live action count and the last check's `diffLineDelta` to show what the next check would do — not what the previous check did. The `describe()` method on each signal provides the human-readable reason.
+Visible whenever a workspace is open and churn detection is on. Forward-looking: evaluates `shouldFire` against the current live action count and the last check's `diffLineDelta` to show what the next check would do — not what the previous check did. The `describe()` method on each signal provides the human-readable reason.
 
 #### Progress Watch
 
@@ -929,15 +1024,15 @@ The `.summary-action` CSS class (applied to the file-tree "Generate/View Summary
 
 ## Voice Memo (TTS)
 
-Completed assistant messages longer than 120 characters show a **Voice Memo** chip (internally "Verbally") below the content. Clicking it condenses the response via LLM into a confident slide-deck narration, then speaks it aloud using the provider's TTS API. Only OpenAI and Google are supported; Anthropic users see a dialog offering to switch.
+Completed assistant messages longer than 120 characters show a **Voice Memo** chip (internally "Verbally") below the content. Clicking it condenses the response with the current chat provider/model into one or two spoken sentences, then speaks it aloud with the speech provider chosen in **Settings → Voice → Voice Memo provider** (`voice.ttsProvider`: Google, the default, or OpenAI). Any chat provider, Anthropic included, can do the condensing.
 
 | File | Role |
 |------|------|
-| `server/src/routes/tts.ts` | `POST /api/tts/verbally` — accepts `{ text, provider, model }`. Step 1: calls the LLM with `NARRATION_PROMPT` to condense the response into a 2–4 sentence slide-deck narration; falls back to `text.slice(0, 1000)` on an empty completion. Step 2: calls TTS — OpenAI uses `tts-1-hd` / voice `nova` and returns `audio/mpeg`; Google uses `gemini-2.5-flash-preview-tts` with voice `Aoede`, receives base64 PCM (24 kHz, 16-bit mono), converts to WAV via `pcmToWav`, and returns `audio/wav`. |
+| `server/src/routes/tts.ts` | `POST /api/tts/verbally` — accepts `{ text, provider, chatProvider, chatModel }` (`provider` is the speech provider). Step 1: `condense` calls the chat model with `NARRATION_PROMPT` (`server/src/prompts/ttsPrompts.ts`); on an empty completion or error it falls back to the markdown-stripped text (`sanitizeForTts`) or `CONDENSATION_FALLBACK`. Step 2: calls TTS — OpenAI uses `tts-1-hd` / voice `nova` and returns `audio/mpeg`; Google uses `gemini-2.5-flash-preview-tts` with voice `Aoede`, receives base64 PCM (24 kHz, 16-bit mono), converts to WAV via `pcmToWav`, and returns `audio/wav`. |
 | `server/src/app.ts` | Registers `ttsRouter` at `/api`. |
-| `client/src/components/right/CodingAssistant.tsx` | `speakingMsgId`, `verballyLoadingId`, `verballyError` states + `audioRef`. `handleVerbally(msgId, text)` stops any current playback, calls the endpoint, creates a blob URL, and plays it via `new Audio(url)`. Error message surfaces in a dismissable banner above the input. Anthropic users see a modal with one-click switches to OpenAI or Google. `MessageBubble` receives `onVerbally`, `isSpeaking`, `isVerballyLoading` props; the chip is hidden for messages ≤ 120 characters. |
+| `client/src/components/right/CodingAssistant.tsx` | `speakingMsgId`, `verballyLoadingId`, `verballyError` states + `audioRef`. `handleVerbally(msgId, text)` stops any current playback, calls the endpoint, creates a blob URL, and plays it via `new Audio(url)`. Error message surfaces in a dismissable banner above the input. The speech provider comes from `useSetting('voice.ttsProvider')` via `SPEECH_OPTIONS`. `MessageBubble` receives `onVerbally`, `isSpeaking`, `isVerballyLoading` props; the chip is hidden for messages ≤ 120 characters. |
 
-**Narration prompt:** Instructs the model to narrate as a confident presenter speaking live over a slide — strip code blocks, markdown, and hedging; distill to 2–4 natural spoken sentences; no self-introduction or “this slide shows”.
+**Narration prompt:** `NARRATION_PROMPT` asks for one spoken sentence (two at most): keep a leading pleasantry if present, state the main point, cut code, lists, caveats and filler. OpenAI and Anthropic condensation is capped at 60 output tokens.
 
 **Provider IDs:** `'openai'` and `'google'` (not `'gemini'`) — match the values in `client/src/providers.ts`.
 
@@ -953,19 +1048,19 @@ A microphone button sits left of the Send button in the Coding Assistant input r
 
 | File | Role |
 |------|------|
-| `server/src/routes/stt.ts` | `POST /api/stt/transcribe` — accepts `{ audioBase64, mimeType, provider }`. OpenAI: forwards to Whisper (`whisper-1`) via `toFile` helper. Google: sends audio as `inlineData` to `gemini-2.0-flash` with a transcription-only prompt. Returns `{ text }`. |
+| `server/src/routes/stt.ts` | `POST /api/stt/transcribe` — accepts `{ audioBase64, mimeType, provider }`. OpenAI: forwards to Whisper (`whisper-1`) via `toFile` helper. Google: sends audio as `inlineData` to `gemini-2.5-flash` with a transcription-only prompt. Returns `{ text }`. |
 | `server/src/app.ts` | Registers `sttRouter` at `/api`. |
-| `client/src/components/right/CodingAssistant.tsx` | `isRecording` / `isTranscribing` states + `mediaRecorderRef`, `audioChunksRef`, `silenceTimerRef`, `recordingStreamRef`. `startRecording` requests mic permission, attaches a `MediaRecorder` and an `AnalyserNode` for per-frame RMS silence detection (threshold RMS < 5, 1.5 s hold). `stopRecording` clears the silence timer and stops the recorder. `onstop` closes the `AudioContext`, stops the stream tracks, and calls `transcribeAndSend`. `transcribeAndSend` base64-encodes the blob, POSTs to the server, and calls `sendMessage` directly on success. `MicIcon` SVG renders the button; button turns red while recording. |
+| `client/src/components/right/CodingAssistant.tsx` | `isRecording` / `isTranscribing` states + `mediaRecorderRef`, `audioChunksRef`, `silenceTimerRef`, `recordingStreamRef`. `startRecording` requests mic permission, attaches a `MediaRecorder` and an `AnalyserNode` for per-frame RMS silence detection (threshold RMS < 5, 1.5 s hold). `stopRecording` clears the silence timer and stops the recorder. `onstop` closes the `AudioContext`, stops the stream tracks, and calls `transcribeAndSend`. `transcribeAndSend` base64-encodes the blob, POSTs to the server with the Voice Memo speech provider, and submits the text through `submitMessageRef` (the same path as typed messages) on success. `MicIcon` SVG renders the button; button turns red while recording. |
 
 **Silence detection:** `AnalyserNode` with `fftSize = 1024` reads byte time-domain data each animation frame. RMS below 5 starts a 1.5 s countdown; any louder frame resets it. Stops the recorder when the countdown expires.
 
-**Provider support:** OpenAI and Google only — same restriction as Verbally. Anthropic users see the existing "switch provider" dialog.
+**Provider support:** transcription uses `voice.ttsProvider` (Google or OpenAI), independent of the chat provider.
 
-**Auto-send:** After transcription succeeds, `sendMessage` is called directly with the transcribed text; the textarea is not populated.
+**Auto-send:** After transcription succeeds, the text is submitted like a typed message (attachments, context chips and queueing behave the same); the textarea is not populated.
 
 ## Live Meeting
 
-A real-time bidirectional voice session powered by the Gemini Live API (BidiGenerateContent WebSocket). A **Start a meeting** button appears above the chat textarea once the Google provider is active and at least one assistant reply exists in the current thread. Clicking it opens a floating draggable card over the editor with a continuous monochrome waveform, a mute toggle, and a close button. When the meeting ends the transcript is injected into the chat as an assistant message and also passed as context to the next API call.
+A real-time bidirectional voice session powered by the Gemini Live API (BidiGenerateContent WebSocket). A **Start a meeting** button appears above the chat textarea once at least one assistant reply exists in the current thread (see **Provider restriction** below). Clicking it opens a floating draggable card over the editor with a continuous monochrome waveform, a mute toggle, and a close button. When the meeting ends the transcript is injected into the chat as an assistant message and also passed as context to the next API call.
 
 | File | Role |
 |------|------|
@@ -977,7 +1072,7 @@ A real-time bidirectional voice session powered by the Gemini Live API (BidiGene
 | `client/src/components/layout/EditorArea.tsx` | Renders `<LiveMeetingCard>` as `position:absolute; inset:0; zIndex:10` overlay when `activeMeeting` is true. |
 | `client/src/components/layout/WorkbenchLayout.tsx` | Mounts `useLiveMeeting(provider.id, onTranscriptReady)`. `onTranscriptReady` calls `rightPanelRef.current?.injectProactiveMessage(transcript, async () => transcript)` so the transcript is both visible in the UI and passed as context to the next agent call. |
 | `client/src/components/layout/RightPanel.tsx` | `meetingActive` prop locks the panel to the Coding Assistant tab (other tabs disabled). Threads `onMeetingStart` and `meetingError` to `CodingAssistant`. |
-| `client/src/components/right/CodingAssistant.tsx` | **Start a meeting** button above the textarea — shown when provider is Google + at least one assistant reply exists + no active meeting. Formats `uiMessages` into `User: … / Assistant: …` blocks and passes them to `onMeetingStart(context)`. During an active meeting: textarea, send, mic, Conversations button, and clear button are all disabled; a teal banner with an orange pulsing dot is shown. |
+| `client/src/components/right/CodingAssistant.tsx` | **Start a meeting** button above the textarea — shown when at least one assistant reply exists + no active meeting. Formats `uiMessages` into `User: … / Assistant: …` blocks and passes them to `onMeetingStart(context)`. During an active meeting: textarea, send, mic, Conversations button, and clear button are all disabled; a teal banner with an orange pulsing dot is shown. |
 
 **Audio graph:**
 ```
@@ -990,7 +1085,7 @@ The waveform visualises Gemini's audio output, not the user's mic.
 
 **Chat freeze during meeting:** All interactive chat controls are disabled while `meetingActive` is true. The Conversations list is closed automatically, and switching to Build or Iogram tabs is prevented.
 
-**Provider restriction:** Google only. Attempting to start with a different provider surfaces an error in the chat input area.
+**Provider restriction:** the meeting itself always runs on Gemini Live (`GEMINI_LIVE_MODEL = 'models/gemini-live-1'` in `geminiMessage.ts`; `POST /api/meeting/session` accepts only `google`). The button shows for any chat provider: with Google selected it starts immediately; otherwise a dialog asks to use Gemini, or says a Google API key is required when none is configured.
 
 ### Live Meeting — Message Handling & Voice Tools
 
