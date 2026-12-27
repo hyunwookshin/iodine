@@ -14,6 +14,7 @@
     "@anthropic-ai/sdk": "^0.111.0",
     "@google/genai": "^2.17.1",
     "cors": "^2.8.5",
+    "diff": "^9.0.0",
     "dotenv": "^16.6.1",
     "express": "^4.19.0",
     "fastembed": "^3.0.0",

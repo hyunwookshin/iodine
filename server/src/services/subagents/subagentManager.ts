@@ -15,6 +15,15 @@ import {
 } from '../conversationStore';
 import { isPlanning, onPlanningModeChange, planningTool } from '../planning';
 import { executeTool, type ToolResult } from '../fileTools';
+import {
+  beginCommandCapture,
+  clearPendingCliWritesForConversation,
+  endCommandCapture,
+  onCliToolCall,
+  onCliToolResult,
+  type AttributionRuntimeKind,
+  type AttributionWriterContext,
+} from '../attribution';
 import { holdAgentLock } from '../agentLock';
 import {
   FILE_CONFLICT_GUARDED_TOOLS,
@@ -462,6 +471,33 @@ export class SubagentManager {
     }
   }
 
+  private attributionWriterFor(callerId: string): AttributionWriterContext {
+    if (callerId === this.options.rootConversationId) {
+      return {
+        kind: 'tool',
+        conversationId: callerId,
+        rootConversationId: callerId,
+        agentLabel: 'Parent agent',
+        runtime: 'local',
+      };
+    }
+    const session = this.sessions.get(callerId);
+    const rec = session?.record;
+    const rawRuntime = rec?.runtime;
+    const runtime: AttributionRuntimeKind =
+      rawRuntime === 'claude-code' || rawRuntime === 'antigravity' ? rawRuntime : 'local';
+    const agentLabel = rec?.role?.title
+      ?? `Subagent (${rec?.model ?? runtime})`;
+    return {
+      kind: 'tool',
+      conversationId: callerId,
+      rootConversationId: this.options.rootConversationId,
+      agentLabel,
+      ...(rec?.role?.id ? { roleId: rec.role.id } : {}),
+      runtime,
+    };
+  }
+
   /** Executes a read_file / write_file / edit_file tool guarded by ephemeral concurrent-edit markers. */
   async executeFileToolForAgent(
     callerId: string,
@@ -469,12 +505,13 @@ export class SubagentManager {
     input: Record<string, unknown>,
     toolCallId?: string,
   ): Promise<ToolResult> {
+    const writer = this.attributionWriterFor(callerId);
     return this.fileConflictGuard.runGuardedFileTool({
       workspacePath: this.options.workspacePath,
       callerId,
       toolName,
       input,
-      execute: () => executeTool(toolName, input, toolCallId, this.options.workspacePath),
+      execute: () => executeTool(toolName, input, toolCallId, this.options.workspacePath, writer, this.options.cacheRoot),
     });
   }
 
@@ -713,7 +750,31 @@ export class SubagentManager {
             if (rawPath && this.options.workspacePath) {
               const absPath = canonicalizeWorkspaceFilePath(this.options.workspacePath, rawPath);
               this.fileConflictGuard.recordModification(absPath, session.record.id, toolName);
+              const toolId = typeof evt.data.id === 'string' && evt.data.id ? evt.data.id : `${session.record.id}-${Date.now()}`;
+              void onCliToolCall({
+                workspacePath: this.options.workspacePath,
+                cacheRoot: this.options.cacheRoot,
+                toolId,
+                filePath: rawPath,
+                writer: {
+                  ...this.attributionWriterFor(session.record.id),
+                  toolName,
+                },
+              }).catch(() => {});
             }
+          }
+        }
+        if (evt.type === 'tool_result' && (runtimeKind === 'claude-code' || runtimeKind === 'antigravity')) {
+          const toolId = typeof evt.data.tool_use_id === 'string'
+            ? evt.data.tool_use_id
+            : typeof evt.data.id === 'string'
+              ? evt.data.id
+              : '';
+          if (toolId) {
+            void onCliToolResult({
+              toolId,
+              error: Boolean(evt.data.error),
+            }).catch(() => {});
           }
         }
         if (evt.type === 'state_snapshot') {
@@ -783,6 +844,23 @@ export class SubagentManager {
     }
     if (toolName === 'set_plan_step' || toolName === 'append_plan_note') {
       return this.handleSignedTaskUpdate(caller, toolName, input);
+    }
+    if (toolName === '__command_capture') {
+      const phase = input.phase;
+      const cmdId = toolCallId || (typeof input.toolCallId === 'string' ? input.toolCallId : '');
+      if (cmdId && this.options.workspacePath) {
+        if (phase === 'start') {
+          beginCommandCapture({
+            workspacePath: this.options.workspacePath,
+            cacheRoot: this.options.cacheRoot,
+            toolCallId: cmdId,
+            writer: { ...this.attributionWriterFor(callerId), kind: 'command', toolName: 'run_terminal_command' },
+          });
+        } else if (phase === 'end') {
+          await endCommandCapture(cmdId);
+        }
+      }
+      return { content: 'ok', preview: 'ok', error: false };
     }
     if (FILE_CONFLICT_GUARDED_TOOLS.has(toolName)) {
       return this.executeFileToolForAgent(callerId, toolName as GuardedFileToolName, input, toolCallId);
@@ -857,6 +935,23 @@ export class SubagentManager {
     }
     if (toolName === 'check_cli_quota') {
       return this.checkCliQuota(input);
+    }
+    if (toolName === '__command_capture') {
+      const phase = input.phase;
+      const cmdId = toolCallId || (typeof input.toolCallId === 'string' ? input.toolCallId : '');
+      if (cmdId && this.options.workspacePath) {
+        if (phase === 'start') {
+          beginCommandCapture({
+            workspacePath: this.options.workspacePath,
+            cacheRoot: this.options.cacheRoot,
+            toolCallId: cmdId,
+            writer: { ...this.attributionWriterFor(callerId), kind: 'command', toolName: 'run_terminal_command' },
+          });
+        } else if (phase === 'end') {
+          await endCommandCapture(cmdId);
+        }
+      }
+      return { content: 'ok', preview: 'ok', error: false };
     }
     if (FILE_CONFLICT_GUARDED_TOOLS.has(toolName)) {
       return this.executeFileToolForAgent(callerId, toolName as GuardedFileToolName, input, toolCallId);
@@ -1502,6 +1597,7 @@ export class SubagentManager {
     for (const id of toCancel) {
       this.deletedIds.add(id);
       this.fileConflictGuard.endAgentTurn(id);
+      clearPendingCliWritesForConversation(id);
       const session = this.sessions.get(id);
       if (session) {
         stopSessionHandle(session);
@@ -1527,6 +1623,7 @@ export class SubagentManager {
     for (const session of this.sessions.values()) {
       session.uncollected = false;
       this.fileConflictGuard.endAgentTurn(session.record.id);
+      clearPendingCliWritesForConversation(session.record.id);
       if (session.handle) {
         try { session.handle.abort(); } catch { /* ignore */ }
         try { session.handle.dispose(); } catch { /* ignore */ }
@@ -1551,6 +1648,7 @@ export class SubagentManager {
   abortAll() {
     for (const session of this.sessions.values()) {
       this.fileConflictGuard.endAgentTurn(session.record.id);
+      clearPendingCliWritesForConversation(session.record.id);
       session.handle?.abort();
       if (session.pendingHandle) {
         void session.pendingHandle.then(h => {
@@ -1572,6 +1670,9 @@ export class SubagentManager {
     this.rootTurnActive = false;
     this.resolveRootTurnEnded?.();
     this.fileConflictGuard.clearAll();
+    for (const id of this.sessions.keys()) {
+      clearPendingCliWritesForConversation(id);
+    }
     for (const file of this.cliMarkerFiles.values()) {
       try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
     }

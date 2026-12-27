@@ -145,12 +145,32 @@ export async function fetchFileDiff(filePath: string): Promise<DiffData> {
   return request<DiffData>(`/api/git/diff?path=${encodeURIComponent(filePath)}`);
 }
 
+export interface WorkingDiffWriter {
+  kind: 'tool' | 'user' | 'external' | 'command' | 'base';
+  label: string;
+  toolName?: string;
+  toolCallId?: string;
+  conversationId?: string;
+  rootConversationId?: string;
+  roleId?: string;
+  runtime?: 'local' | 'claude-code' | 'antigravity';
+  ambiguous?: boolean;
+  ambiguousWith?: string;
+  at?: number;
+}
+
 /** Diff the provided in-memory content against HEAD without requiring a disk save. */
 export interface DiffLine {
   type: 'context' | 'add' | 'del';
   text: string;
   oldLine?: number;
   newLine?: number;
+  /** add lines: the line's writer; del lines: the tombstone's writer. Absent for context. */
+  writer?: string;
+  /** Earlier writers overwritten on this line, newest first. */
+  over?: string[];
+  /** True when overlapping external/command windows could not separate writers. */
+  ambiguous?: boolean;
 }
 
 export interface DiffFile {
@@ -169,6 +189,8 @@ export interface WorkingDiff {
   repo: boolean;
   files: DiffFile[];
   truncated?: boolean;
+  /** Every writer referenced in hunk lines, keyed by WriterId. */
+  writers?: Record<string, WorkingDiffWriter>;
 }
 
 export function fetchWorkingDiff(): Promise<WorkingDiff> {

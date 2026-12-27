@@ -9,6 +9,8 @@ import { buildTree, readFileContent, writeFileContent, readExternalFile, writeEx
 import { rootPath, setRootPath, clearRootPath } from '../state';
 import { deleteIogram, isStoredGraph, listIograms, readIogram, saveIogram } from '../services/iogramStore';
 import { workingDiff } from '../services/workingDiff';
+import { withFileLock } from '../services/fileLocks';
+import { getAttributionStore, onWorkspaceFileChanged } from '../services/attribution';
 import { parseContextInput, rankIograms, resolveGitContext, resolveIogramContext } from '../services/iogramMatch';
 
 const execAsync = promisify(exec);
@@ -258,8 +260,29 @@ router.put('/files/content', async (req, res) => {
   if (!filePath || content === undefined) {
     return res.status(400).json({ error: 'path and content are required' });
   }
+  const wsRoot = rootPath;
   try {
-    await writeFileContent(filePath, content, rootPath);
+    const absPath = resolveWorkspacePath(filePath, wsRoot);
+    await withFileLock(absPath, async () => {
+      let before = '';
+      try {
+        before = await fs.promises.readFile(absPath, 'utf-8');
+      } catch {
+        before = '';
+      }
+      await writeFileContent(absPath, content, wsRoot);
+      try {
+        await getAttributionStore(wsRoot).recordWrite({
+          filePath: absPath,
+          before,
+          after: content,
+          writerId: 'user',
+          writer: { kind: 'user', agentLabel: 'You' },
+        });
+      } catch {
+        // Best-effort attribution on user save.
+      }
+    });
     return res.json({ path: filePath, savedAt: new Date().toISOString() });
   } catch (err: unknown) {
     const e = err as NodeJS.ErrnoException & { code?: string };
@@ -1034,10 +1057,10 @@ router.get('/files/watch', (req, res) => {
   try {
     watcher = fs.watch(watchRoot, { recursive: true }, (_eventType, filename) => {
       if (!filename) return;
-      // Skip noise from git internals and dependency directories
-      if (filename.startsWith('.git' + path.sep) || filename.startsWith('node_modules' + path.sep)) return;
-
       const absPath = path.join(watchRoot, filename);
+      onWorkspaceFileChanged(watchRoot, absPath);
+      // Skip noise from git internals and dependency directories for client SSE
+      if (filename.startsWith('.git' + path.sep) || filename === '.git' || filename.startsWith('node_modules' + path.sep)) return;
       const existing = debounceMap.get(absPath);
       if (existing) clearTimeout(existing);
       debounceMap.set(absPath, setTimeout(() => {

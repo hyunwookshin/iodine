@@ -1,5 +1,6 @@
 import path from 'path';
 import type { ToolResult } from '../fileTools';
+import { withFileLock } from '../fileLocks';
 import { isPlanning, planPath } from '../planning';
 
 export const FILE_CONFLICT_GUARDED_TOOLS = new Set<string>(['read_file', 'write_file', 'edit_file']);
@@ -87,7 +88,6 @@ export function canonicalizeWorkspaceFilePath(workspacePath: string, inputPath: 
 export class FileConflictGuard {
   private readonly activeTurns = new Map<string, TrackedTurn>();
   private readonly markers = new Map<string, FileModificationMarker>();
-  private readonly fileLocks = new Map<string, Promise<void>>();
   private readonly revisions = new Map<string, number>();
   /** Orders turn starts against modifications; a counter avoids same-millisecond ties. */
   private clock = 0;
@@ -178,27 +178,6 @@ export class FileConflictGuard {
     return !callerTurn || callerTurn.startedAt < marker.sequence;
   }
 
-  /** Serializes concurrent operations targeting the same canonical file path. */
-  private async withFileLock<T>(filePath: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.fileLocks.get(filePath) ?? Promise.resolve();
-    let release!: () => void;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    const tail = prev.then(() => gate);
-    this.fileLocks.set(filePath, tail);
-
-    await prev;
-    try {
-      return await fn();
-    } finally {
-      release();
-      if (this.fileLocks.get(filePath) === tail) {
-        this.fileLocks.delete(filePath);
-      }
-    }
-  }
-
   async runGuardedFileTool(params: {
     workspacePath: string;
     callerId: string;
@@ -214,7 +193,7 @@ export class FileConflictGuard {
     const canonicalPath = canonicalizeWorkspaceFilePath(params.workspacePath, rawPath);
     const relPath = path.relative(params.workspacePath, canonicalPath).replace(/\\/g, '/') || rawPath;
 
-    return this.withFileLock(canonicalPath, async () => {
+    return withFileLock(canonicalPath, async () => {
       const marker = this.getMarker(canonicalPath);
       if (marker && marker.agentId !== params.callerId && this.blocksCaller(marker, params.callerId)) {
         const ack = typeof params.input.acknowledge_modified_by === 'string'

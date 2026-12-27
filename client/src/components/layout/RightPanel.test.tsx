@@ -144,4 +144,15 @@ describe('RightPanel model info banner', () => {
       }
     },
   );
+
+  it('switches back to the Conversation tab when iodine:reveal-tool-call fires', () => {
+    renderRightPanel('anthropic');
+    fireEvent.click(screen.getByRole('button', { name: 'Iogram' }));
+    expect(screen.getByRole('button', { name: 'Iogram' }).getAttribute('aria-selected')).toBe('true');
+
+    window.dispatchEvent(new CustomEvent('iodine:reveal-tool-call', {
+      detail: { conversationId: 'sub-1', rootConversationId: 'root-1', toolCallId: 'tc-1' },
+    }));
+    expect(screen.getByRole('button', { name: 'Conversation' }).getAttribute('aria-selected')).toBe('true');
+  });
 });

@@ -106,6 +106,15 @@ function RightPanel({ width, animated, workspacePath, activeFilePath, iogramOpen
     if (meetingActive) setActiveTab('assistant');
   }, [meetingActive]);
 
+  // Switch to the Conversation tab when a Diff Mode attribution chip jumps to a tool call.
+  useEffect(() => {
+    const onReveal = () => {
+      flushSync(() => setActiveTab('assistant'));
+    };
+    window.addEventListener('iodine:reveal-tool-call', onReveal);
+    return () => window.removeEventListener('iodine:reveal-tool-call', onReveal);
+  }, []);
+
   const handleOpenNode = useCallback((_nodeName: string, _nodeId?: string) => {
     // flushSync commits the tab switch synchronously so the SVG has real
     // clientWidth/clientHeight before focusSelected reads them.

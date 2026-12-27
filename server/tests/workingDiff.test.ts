@@ -96,8 +96,8 @@ describe('workingDiff', () => {
     expect(byPath['src/edit.ts'].hunks).toHaveLength(1);
     expect(byPath['src/edit.ts'].hunks[0].lines.map(l => l.newLine ?? l.oldLine)).toEqual([7, 8, 9, 10, 10, 11, 12, 13]);
     expect(byPath['src/new.ts'].hunks[0].lines).toEqual([
-      { type: 'add', text: 'one', newLine: 1 },
-      { type: 'add', text: 'two', newLine: 2 },
+      { type: 'add', text: 'one', newLine: 1, writer: 'external' },
+      { type: 'add', text: 'two', newLine: 2, writer: 'external' },
     ]);
   });
 

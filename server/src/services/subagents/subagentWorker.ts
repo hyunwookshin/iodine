@@ -328,6 +328,9 @@ async function handleTurn(turnId: string, message: string) {
       if (!RPC_TOOLS.has(toolName)) return undefined;
       return callParentRpc(toolName, input, toolCallId);
     },
+    onCommandCapture: async (phase, toolCallId) => {
+      await callParentRpc('__command_capture', { phase, toolCallId }, toolCallId);
+    },
   };
 
   try {

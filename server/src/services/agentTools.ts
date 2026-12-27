@@ -9,6 +9,7 @@ import { executeWebFetch } from './webFetch';
 import { MAX_BLOCKING_SLEEP_SECONDS, blockingSleepSeconds, formatDuration, parseTimerRequest } from './timers';
 import { rootPath } from '../state';
 import { createStreamingRedactor, redactSecrets } from './redactSecrets';
+import { beginCommandCapture, endCommandCapture, type AttributionWriterContext } from './attribution';
 import {
   SUBAGENT_BLOCKED_TOOLS,
   type ExistingSubagentSummary,
@@ -24,6 +25,10 @@ export interface AgentLoopOptions {
   isSubagent?: boolean;
   /** Optional interceptor for orchestration / IPC-routed tools (e.g., fork_subagent, plan progress RPC). */
   onToolIntercept?: (name: string, input: Record<string, unknown>, toolCallId?: string) => Promise<ToolResult | undefined>;
+  /** Attribution metadata for terminal commands run by this agent. */
+  attributionWriter?: AttributionWriterContext;
+  /** Optional callback to open/close server-side command capture (used by worker processes over IPC). */
+  onCommandCapture?: (phase: 'start' | 'end', toolCallId: string) => Promise<void>;
   /** Subagent configuration surfaced to the parent agent's system prompt. */
   subagentConfig?: SubagentConfig;
   /** Existing direct child subagents hydrated from disk so the parent can resurrect/reuse them. */
@@ -230,10 +235,29 @@ async function executeAgentToolRaw(
   const stdoutRedactor = createStreamingRedactor(redact, data => emitStreamChunk('stdout', data));
   const stderrRedactor = createStreamingRedactor(redact, data => emitStreamChunk('stderr', data));
 
-  const cmdResult = await runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {
-    if (stream === 'stdout') stdoutRedactor.push(data);
-    else stderrRedactor.push(data);
-  });
+  if (options?.onCommandCapture) {
+    try { await options.onCommandCapture('start', id); } catch { /* best effort */ }
+  } else if (rootPath && options?.attributionWriter && !longRunning) {
+    beginCommandCapture({
+      workspacePath: rootPath,
+      toolCallId: id,
+      writer: options.attributionWriter,
+    });
+  }
+
+  let cmdResult: ToolResult;
+  try {
+    cmdResult = await runTerminalCommand({ id, command, reason, longRunning, planning }, (stream, data) => {
+      if (stream === 'stdout') stdoutRedactor.push(data);
+      else stderrRedactor.push(data);
+    });
+  } finally {
+    if (options?.onCommandCapture) {
+      try { await options.onCommandCapture('end', id); } catch { /* best effort */ }
+    } else if (rootPath && options?.attributionWriter && !longRunning) {
+      try { await endCommandCapture(id); } catch { /* best effort */ }
+    }
+  }
   stdoutRedactor.flush();
   stderrRedactor.flush();
   return cmdResult;

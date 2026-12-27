@@ -3,6 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { validatePath, writeFileContent } from './fileSystem';
+import { withFileLock } from './fileLocks';
+import { getAttributionStore } from './attribution';
 
 const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 
@@ -85,20 +87,43 @@ async function currentHash(absolutePath: string): Promise<string> {
   }
 }
 
-export async function revertEdit(workspacePath: string, toolCallId: string, force: boolean): Promise<RevertResult> {
+export async function revertEdit(workspacePath: string, toolCallId: string, force: boolean, cacheRoot?: string): Promise<RevertResult> {
   const snapshot = await readSnapshot(workspacePath, toolCallId);
   if (!snapshot) return { outcome: 'not-found' };
 
   validatePath(snapshot.path, workspacePath);
-  if (!force && await currentHash(snapshot.path) !== snapshot.afterHash) {
-    return { outcome: 'stale', path: snapshot.path };
-  }
+  return withFileLock(snapshot.path, async () => {
+    if (!force && await currentHash(snapshot.path) !== snapshot.afterHash) {
+      return { outcome: 'stale', path: snapshot.path };
+    }
 
-  if (snapshot.existed) {
-    await writeFileContent(snapshot.path, snapshot.before, workspacePath);
-  } else {
-    await fs.promises.rm(snapshot.path, { force: true });
-  }
-  await fs.promises.rm(snapshotFile(workspacePath, toolCallId), { force: true });
-  return { outcome: snapshot.existed ? 'reverted' : 'deleted', path: snapshot.path };
+    let before = '';
+    try {
+      before = await fs.promises.readFile(snapshot.path, 'utf-8');
+    } catch {
+      before = '';
+    }
+
+    const after = snapshot.existed ? snapshot.before : '';
+    if (snapshot.existed) {
+      await writeFileContent(snapshot.path, snapshot.before, workspacePath);
+    } else {
+      await fs.promises.rm(snapshot.path, { force: true });
+    }
+    await fs.promises.rm(snapshotFile(workspacePath, toolCallId), { force: true });
+
+    try {
+      await getAttributionStore(workspacePath, cacheRoot).recordWrite({
+        filePath: snapshot.path,
+        before,
+        after,
+        writerId: 'user',
+        writer: { kind: 'user', agentLabel: 'You' },
+      });
+    } catch {
+      // Best-effort attribution update.
+    }
+
+    return { outcome: snapshot.existed ? 'reverted' : 'deleted', path: snapshot.path };
+  });
 }

@@ -3,6 +3,7 @@ import path from 'path';
 import { buildTree, readFileContent, writeFileContent, validatePath } from './fileSystem';
 import { saveSnapshot } from './editSnapshots';
 import { gitCommit } from './gitTools';
+import { getAttributionStore, type AttributionWriterContext } from './attribution';
 import { rootPath } from '../state';
 import { imageMediaType, readToolImage, type ToolImage } from './toolImages';
 
@@ -95,6 +96,8 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
         input: Record<string, unknown>,
         toolCallId?: string,
         workspaceRootOverride?: string,
+        writer?: AttributionWriterContext,
+        attributionCacheRoot?: string,
       ): Promise<ToolResult> {
         const wsRoot = workspaceRootOverride ?? rootPath;
         try {
@@ -142,8 +145,26 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
                   return { content: `Access denied: "${filePath}" is restricted by .NO_AGENT_ACCESS.`, preview: 'Access denied', error: true };
                 }
                 await fs.promises.mkdir(path.dirname(abs), { recursive: true });
+                let before = '';
+                try {
+                  before = await fs.promises.readFile(abs, 'utf-8');
+                } catch {
+                  before = '';
+                }
                 if (toolCallId) await saveSnapshot(wsRoot, toolCallId, abs, content, name);
                 await writeFileContent(abs, content, wsRoot);
+                if (writer) {
+                  try {
+                    await getAttributionStore(wsRoot, attributionCacheRoot).recordWrite({
+                      filePath: abs,
+                      before,
+                      after: content,
+                      writer: { ...writer, toolCallId, toolName: name },
+                    });
+                  } catch {
+                    // Attribution is best-effort and must never fail a successful file write.
+                  }
+                }
                 return { content: `File written: ${filePath}`, preview: `File written: ${filePath}`, error: false };
               }
 
@@ -168,6 +189,18 @@ function isAgentAccessBlocked(absPath: string, workspaceRoot: string, patterns: 
                   const updated = original.replace(oldString, newString);
                   if (toolCallId) await saveSnapshot(wsRoot, toolCallId, abs, updated, name);
                   await writeFileContent(abs, updated, wsRoot);
+                  if (writer) {
+                    try {
+                      await getAttributionStore(wsRoot, attributionCacheRoot).recordWrite({
+                        filePath: abs,
+                        before: original,
+                        after: updated,
+                        writer: { ...writer, toolCallId, toolName: name },
+                      });
+                    } catch {
+                      // Attribution is best-effort and must never fail a successful file edit.
+                    }
+                  }
                   const added = newString.split('\n').length - oldString.split('\n').length;
                   const summary = added === 0 ? 'lines replaced' : added > 0 ? `+${added} lines` : `${added} lines`;
                   return { content: `Edited ${filePath} (${summary})`, preview: `Edited ${filePath} (${summary})`, error: false };

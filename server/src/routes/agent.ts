@@ -198,6 +198,13 @@ router.post('/agent/chat', async (req, res) => {
     subagentConfig,
     existingSubagents: subagentManager?.getDirectChildrenSummaries(rootConversationId) ?? [],
     totalSubagentsUsed: subagentManager?.getSubagentCount() ?? 0,
+    attributionWriter: {
+      kind: 'command',
+      conversationId: rootConversationId,
+      rootConversationId,
+      agentLabel: 'Parent agent',
+      runtime: 'local',
+    },
     onToolIntercept: async (name, input, toolCallId) => {
         if (SUBAGENT_ORCHESTRATION_TOOLS.has(name)) {
           if (!subagentManager) {
