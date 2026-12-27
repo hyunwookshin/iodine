@@ -1046,7 +1046,7 @@ export const EditorArea = forwardRef<EditorAreaHandle, EditorAreaProps>(
               />
             )
           ) : (
-            <WelcomeScreen />
+            <WelcomeScreen diffMode={viewMode === 'diff'} />
           )}
           </div>
 

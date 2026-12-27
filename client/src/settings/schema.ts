@@ -198,7 +198,7 @@ export const SETTINGS = {
       { value: 'file', label: 'File Mode' },
       { value: 'diff', label: 'Diff Mode' },
     ],
-    default: 'file',
+    default: 'diff',
   },
   'voice.ttsProvider': {
     type: 'select',

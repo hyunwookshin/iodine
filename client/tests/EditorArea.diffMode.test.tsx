@@ -251,4 +251,13 @@ describe('EditorArea Diff Mode', () => {
     await waitFor(() => expect(screen.getByTestId('diff-status').textContent).toBe('Diff Mode · not a git repository'));
     expect(screen.getByTestId('monaco')).toBeTruthy();
   });
+
+  it('shows diff-mode copy on the welcome screen when no file is open', () => {
+    renderArea('', 'diff', { openFiles: [] });
+    expect(screen.getByText('Start conversations with agents to see the diffs.')).toBeTruthy();
+    cleanup();
+
+    renderArea('', 'file', { openFiles: [] });
+    expect(screen.getByText('Open a folder and select a file to start editing.')).toBeTruthy();
+  });
 });

@@ -1,4 +1,8 @@
-export function WelcomeScreen() {
+interface WelcomeScreenProps {
+  diffMode?: boolean;
+}
+
+export function WelcomeScreen({ diffMode = false }: WelcomeScreenProps) {
   return (
     <div
       style={{
@@ -13,7 +17,11 @@ export function WelcomeScreen() {
       }}
     >
       <img src="/logo.png" alt="Iodine" style={{ width: 120, opacity: 0.9 }} />
-      <p style={{ fontSize: 13, marginTop: 8 }}>Open a folder and select a file to start editing.</p>
+      <p style={{ fontSize: 13, marginTop: 8 }}>
+        {diffMode
+          ? 'Start conversations with agents to see the diffs.'
+          : 'Open a folder and select a file to start editing.'}
+      </p>
     </div>
   );
 }

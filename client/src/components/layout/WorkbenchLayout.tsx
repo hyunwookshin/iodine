@@ -67,7 +67,9 @@ function playBell() {
 }
 
 export function WorkbenchLayout() {
-  const [activeView, setActiveView] = useState<SidebarView>('explorer');
+  const [viewMode] = useSetting('editor.viewMode');
+  const defaultSidebarView: SidebarView = viewMode === 'diff' ? 'scm' : 'explorer';
+  const [activeView, setActiveView] = useState<SidebarView>(defaultSidebarView);
   const [currentEditorView, setCurrentEditorView] = useState('source');
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [summaryOutlineContent, setSummaryOutlineContent] = useState('');
@@ -475,9 +477,9 @@ export function WorkbenchLayout() {
   /** Shared handler — opens a server-side workspace from any entrypoint
    *  (menu bar, sidebar, or Coding Assistant inline input). */
   const handleWorkspaceOpen = useCallback((path: string) => {
-    // If it's the same workspace, just make sure the explorer is visible
+    // If it's the same workspace, just make sure the default sidebar view is visible
     if (path === workspacePath) {
-      setActiveView('explorer');
+      setActiveView(defaultSidebarView);
       return;
     }
 
@@ -485,7 +487,7 @@ export function WorkbenchLayout() {
       closeAllFiles();
       setWorkspacePath(path);
       syncWorkspaceUrl(path);
-      setActiveView('explorer');
+      setActiveView(defaultSidebarView);
     };
 
     if (openFiles.length > 0) {
@@ -504,7 +506,7 @@ export function WorkbenchLayout() {
     }
 
     doSwitch();
-  }, [workspacePath, openFiles, closeAllFiles]);
+  }, [workspacePath, openFiles, closeAllFiles, defaultSidebarView]);
 
   const handleCloseProject = useCallback(() => {
     closeAllFiles();

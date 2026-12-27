@@ -43,6 +43,7 @@ describe('settings schema', () => {
     const defaults = getDefaultSettings();
     for (const key of SETTING_KEYS) expect(defaults[key]).toEqual(SETTINGS[key].default);
     expect(defaults['editor.vimMode']).toBe(false);
+    expect(defaults['editor.viewMode']).toBe('diff');
     expect(defaults['assistant.subagentDelegationLevel']).toBe(3);
     expect(defaults['assistant.subagentMaxDepth']).toBe(2);
     expect(defaults['assistant.subagentMaxCount']).toBe(10);
