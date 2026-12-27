@@ -86,4 +86,33 @@ describe('SourceControlPanel pull menu', () => {
     expect(container.querySelector('[data-scm-file="a.ts"]')?.getAttribute('data-active')).toBeNull();
     expect(container.querySelector('[data-scm-file="staged.ts"]')?.getAttribute('data-active')).toBe('true');
   });
+
+  it('keeps staged and unstaged file rows at a fixed height on hover', () => {
+    const stagedChange = { path: '/project/staged.ts', relPath: 'staged.ts', status: 'M' } as unknown as GitChange;
+    scState = makeState({ staged: [stagedChange], unstaged: [change] });
+    const { container } = render(
+      <SourceControlPanel workspacePath="/project" onFileOpen={vi.fn()} />,
+    );
+
+    for (const relPath of ['staged.ts', 'a.ts']) {
+      const row = container.querySelector(`[data-scm-file="${relPath}"]`) as HTMLElement;
+      expect(row.style.height).toBe('22px');
+      expect(row.style.minHeight).toBe('');
+      expect(row.style.paddingTop).toBe('0px');
+      expect(row.style.paddingBottom).toBe('0px');
+
+      fireEvent.mouseEnter(row);
+      expect(row.style.height).toBe('22px');
+      expect(row.style.paddingTop).toBe('0px');
+      expect(row.style.paddingBottom).toBe('0px');
+      const buttons = Array.from(row.querySelectorAll('button'));
+      expect(buttons).toHaveLength(2);
+      for (const btn of buttons) {
+        expect(Number.parseFloat(btn.style.height)).toBeLessThanOrEqual(22);
+      }
+
+      fireEvent.mouseLeave(row);
+      expect(row.style.height).toBe('22px');
+    }
+  });
 });

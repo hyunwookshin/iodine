@@ -130,6 +130,8 @@ function EmptyState({ children }: { children: React.ReactNode }) {
 
 // ─── file change rows ─────────────────────────────────────────────────────────
 
+const FILE_ROW_ACTION_STYLE: React.CSSProperties = { width: 18, height: 18 };
+
 function FileRow({ item, isActive, actionIcon, actionTitle, onAction, onDiscard, onOpen }: {
   item: GitChange;
   isActive?: boolean;
@@ -176,10 +178,10 @@ function FileRow({ item, isActive, actionIcon, actionTitle, onAction, onDiscard,
       onClick={handleOpen}
       style={{
         display: 'flex', alignItems: 'center',
-        padding: '2px 8px 2px 24px', gap: 6,
+        padding: '0 8px 0 24px', gap: 6,
         background: isActive ? 'var(--color-bg-selected)' : hovered ? 'var(--color-bg-hover)' : 'transparent',
         boxShadow: isActive ? 'inset 2px 0 0 var(--color-accent)' : 'none',
-        cursor: 'pointer', fontSize: 13, minHeight: 22,
+        cursor: 'pointer', fontSize: 13, height: 22, boxSizing: 'border-box',
       }}
       title={item.relPath}
     >
@@ -197,10 +199,11 @@ function FileRow({ item, isActive, actionIcon, actionTitle, onAction, onDiscard,
 
       {hovered ? (
         <div style={{ display: 'flex', gap: 1, flexShrink: 0 }} onClick={e => e.stopPropagation()}>
-          <IconButton onClick={handleDiscard} title="Discard Changes">↺</IconButton>
+          <IconButton onClick={handleDiscard} title="Discard Changes" style={FILE_ROW_ACTION_STYLE}>↺</IconButton>
           <IconButton
             onClick={e => { e.stopPropagation(); onAction(item.relPath); }}
             title={actionTitle}
+            style={FILE_ROW_ACTION_STYLE}
           >
             {actionIcon}
           </IconButton>
